@@ -510,11 +510,15 @@ def _human(n: int) -> str:
 # 页面统一带的安全头。CSP 里保留 'unsafe-inline' 是因为 ui.html 是单文件内联脚本，
 # 换成 nonce 要动整个前端；这样至少把「连到外部域名」这条路封死 —— XSS 想外传
 # 数据（token、文件内容）会被 connect-src/img-src 挡住，与同源读取 file:// 也断。
+#
+# 2026-11-29：不再发 X-Frame-Options，frame-ancestors 从 'none' 改成只认本机 ——
+# 装配台（Tauri 外壳）要把工作台页嵌进自己中间那块。远端站点照旧进不来（ancestor
+# 匹配不上），本机任意端口的页面可以嵌（预览用 `python3 -m http.server 8901`）。
+# Rust 那份见 rust/moshan-server/src/routes/u/util.rs::sec_headers，两处要一起改。
 _SEC_HEADERS = {
     "Cache-Control": "no-store, max-age=0",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
     "Content-Security-Policy": (
         "default-src 'self'; "
         "img-src 'self' data: blob:; media-src 'self' blob:; "
@@ -522,7 +526,9 @@ _SEC_HEADERS = {
         "connect-src 'self'; "
         "frame-src 'self' http://127.0.0.1:* http://localhost:* "
         "https://127.0.0.1:* https://localhost:*; "
-        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        "frame-ancestors 'self' tauri: http://tauri.localhost "
+        "http://127.0.0.1:* http://localhost:*; "
+        "base-uri 'none'; form-action 'self'"
     ),
 }
 

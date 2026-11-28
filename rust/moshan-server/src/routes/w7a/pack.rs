@@ -938,8 +938,22 @@ fn install_tree(
         }
     }
 
-    // manifest 回写：{**m, installed_at, source} + "\n"
-    let mut mm = m.as_object().cloned().unwrap_or_default();
+    // manifest 回写：{**原始清单, **归一化, installed_at, source} + "\n"
+    //
+    // 为什么不是 {**m}：`m` 是 norm_manifest 的白名单产出，app / category / dev /
+    // schema / kind / open / nav 都不在里面。直接拿它覆写，装完 run.py 就读不到
+    // app，一起来就报「plugin.json 没有 app」—— 而用户看不到终端，只觉得「装上了
+    // 但打不开」。新协议（moshan.plugin/1）的插件全靠这几个字段，一条都不能丢。
+    // 落盘那份是刚拷进去的原件，从它读回来才对。
+    let raw_m = manifest_of(&dest)
+        .map(|(_, v, _)| v)
+        .unwrap_or_else(|_| m.clone());
+    let mut mm = raw_m.as_object().cloned().unwrap_or_default();
+    if let Some(o) = m.as_object() {
+        for (k, v) in o {
+            mm.insert(k.clone(), v.clone());
+        }
+    }
     mm.insert("installed_at".into(), sv(&util::now_iso()));
     mm.insert("source".into(), sv(source));
     let _ = std::fs::write(
