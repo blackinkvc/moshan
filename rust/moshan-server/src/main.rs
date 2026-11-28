@@ -94,12 +94,16 @@ async fn main() {
             ctx.state_dir.display()
         );
         start_background(ctx.clone());
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-            .expect("server");
+        // 挂 ConnectInfo：`/px` 反代要拿真实对端地址写给插件（见 px.rs::peer_ip）。
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .expect("server");
         return;
     }
 
@@ -305,11 +309,14 @@ async fn main() {
             Some(cfg) => tasks.push(tokio::spawn(serve_tls(b.listener, cfg, app, rx))),
             None => tasks.push(tokio::spawn(async move {
                 let mut rx = rx;
-                let _ = axum::serve(b.listener, app)
-                    .with_graceful_shutdown(async move {
-                        let _ = rx.changed().await;
-                    })
-                    .await;
+                let _ = axum::serve(
+                    b.listener,
+                    app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(async move {
+                    let _ = rx.changed().await;
+                })
+                .await;
             })),
         }
     }
@@ -334,8 +341,8 @@ async fn serve_tls(
             r = listener.accept() => r,
             _ = stop.changed() => break,
         };
-        let tcp = match accepted {
-            Ok((s, _peer)) => s,
+        let (tcp, peer) = match accepted {
+            Ok(v) => v,
             Err(e) => {
                 eprintln!("[moshan-rs] TLS 接入失败：{e}");
                 continue;
@@ -347,6 +354,9 @@ async fn serve_tls(
             let Ok(stream) = acceptor.accept(tcp).await else {
                 return;
             };
+            // TLS 这条路径是手喂 hyper 的，`into_make_service_with_connect_info`
+            // 用不上，就把 ConnectInfo 直接塞进请求扩展里 —— `/px` 反代要读它。
+            let app = app.layer(axum::Extension(axum::extract::ConnectInfo(peer)));
             let io = hyper_util::rt::TokioIo::new(stream);
             let svc = hyper_util::service::TowerToHyperService::new(app);
             let _ = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
