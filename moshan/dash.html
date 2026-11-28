@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-28b">
+<meta name="moshan-page" content="2026-11-29b">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -4727,6 +4727,7 @@ body.v-more .page-tabs{grid-column:1/-1}
 body[data-page="flow"] .app-b[data-page="flow"],
 body[data-page="host"] .app-b[data-page="host"],
 body[data-page="dev"] .app-b[data-page="dev"],
+body[data-page="nest"] .app-b[data-page="nest"],
 body[data-page="ops"] .app-b[data-page="ops"]{
   background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri);
 }
@@ -4751,6 +4752,27 @@ body[data-page="ops"] .app-b[data-page="ops"]{
 .page-tabs .pt.on{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
 .page-tabs .pt.sub{font-weight:520;opacity:.9}
 .page-tabs .pt-sep{width:1px;height:16px;background:var(--line);margin:0 4px;flex:0 0 auto}
+/* 整页内嵌的页（虫巢思维，2026-11-29）：页壳/标签/回工作台都跟别的页一样，
+   中间那块就是插件本体 —— 它自己有一套界面，重画一遍只会变成两份不同步的实现。 */
+.more-emb{grid-column:1/-1;display:flex;flex-direction:column;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+  height:calc(100vh - 210px);min-height:520px}
+.more-emb .me-h{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:9px 12px;
+  border-bottom:1px solid var(--line2);background:var(--card2)}
+.more-emb .me-h b{font-size:12.5px;font-weight:660;white-space:nowrap}
+.more-emb .me-s{font-size:11.5px;color:var(--tx3);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-emb .me-st{margin-left:auto;font-size:11.5px;color:var(--tx3);white-space:nowrap}
+.more-emb .me-b{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);font-size:11.5px;
+  font-family:inherit;text-decoration:none;cursor:pointer;white-space:nowrap}
+.more-emb .me-b:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+/* `hidden` 是 UA 的 display:none，被上面 display:inline-flex 盖掉了 ——
+   不加这条，「启动它」永远挂在那儿（虫巢明明在线也让人以为没开）。 */
+.more-emb .me-b[hidden]{display:none}
+.more-emb .me-f{flex:1 1 auto;min-height:0;background:var(--bg)}
+.more-emb iframe{display:block;width:100%;height:100%;border:0}
+@media (max-width:760px){.more-emb{height:calc(100vh - 240px);min-height:420px}}
 /* 内容页里这些卡片本身就是「目的地」，标题再指向自己只会让人以为点坏了：
    箭头收掉、不可点，但名字还得留着当标题 */
 body.v-more .more-wrap .cto{pointer-events:none;cursor:default}
@@ -19290,8 +19312,11 @@ async function launchEntry(id, isBuiltin) {
   // 主工作台内部的页面：切页，不新开窗口、也不去拉服务
   if (a.kind === 'page' || PAGE_OF[id]) {
     const pg = a.kind === 'page' ? a.page : PAGE_OF[id];
-    if (VIEW_PAGE === pg) { focusCard(id); return; }   // 已经在这一页：滚过去就行
-    location.href = pageHref(pg, a.kind === 'page' ? '' : id);
+    // 这一页里真有这张卡才滚过去。整页内嵌的页（虫巢思维）没有卡，
+    // 不带 id 也不会去 focusCard 一张不存在的卡（那会弹「被收起来了」）。
+    const has = ((PAGES[pg] && PAGES[pg].ids) || []).indexOf(id) >= 0;
+    if (VIEW_PAGE === pg) { if (has) focusCard(id); return; }   // 已经在这一页：滚过去就行
+    location.href = pageHref(pg, (has && a.kind !== 'page') ? id : '');
     return;
   }
   if (!isBuiltin && a.kind === 'url') { window.open(a.target, '_blank', 'noopener'); return; }
@@ -20684,13 +20709,21 @@ const PAGES = {
   // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
   // 跟服务的死活是同一个问题；「谁在吃内存」另有进程榜（hwproc）留在本机工作。
   // 机器规格（mspec）2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」
-  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm'] }
+  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm'] },
+  /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
+     软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
+     中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。
+     ids 留空 = 这一页没有卡（buildMorePage 见到 embed 就改铺 .more-emb）。 */
+  nest: { title: '虫巢思维', ids: [],
+          embed: { pid: 'nest', url: 'http://127.0.0.1:8782/fleet',
+                   note: '电脑巡检 / 软件清单 / 远程锁定重启' } }
 };
 const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  hostwork: 'host', ops: 'ops', inspect: 'ops'   // inspect 是顶栏那颗「巡检」的 id
+  hostwork: 'host', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
+  nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };
 
 const CARD_GO = {
@@ -20812,6 +20845,48 @@ document.addEventListener('click', e => {
   wlGo(a.url, id, false);
 });
 
+/* 整页内嵌的舞台（虫巢思维）：只建一次 DOM，切页重建也无所谓 —— 主要是 iframe 重载一次。
+   地址走 /px/<pid>/ 同源反代，插件页里的 /api/x 自动打给反代那头。
+   没在线就把「启动它」摆出来：跟点卡片一个后果（起服务、起来后重载 iframe）。 */
+function embedPageBlock(pg) {
+  const cfg = PAGES[pg].embed;
+  const a = (APPS.builtin || []).find(x => x.id === cfg.pid) || {};
+  const raw = cfg.url || a.url || ('/px/' + encodeURIComponent(cfg.pid) + '/');
+  const box = document.createElement('div');
+  box.className = 'more-emb';
+  box.innerHTML = '<div class="me-h"><b>' + esc(PAGES[pg].title) + '</b>'
+    + '<span class="me-s">' + esc(a.note || cfg.note || '') + '</span>'
+    + '<span class="me-st" id="meSt"></span>'
+    + '<button type="button" class="me-b" id="meStart" hidden>启动它</button>'
+    + '<button type="button" class="me-b" id="meReload">刷新</button>'
+    + '<a class="me-b" href="' + esc(raw) + '" target="_blank" rel="noopener">新窗口打开</a></div>'
+    + '<div class="me-f"><iframe title="' + esc(PAGES[pg].title) + '" '
+    + 'referrerpolicy="no-referrer"></iframe></div>';
+  const fr = box.querySelector('iframe');
+  const st = box.querySelector('#meSt');
+  const btnStart = box.querySelector('#meStart');
+  const load = () => { fr.src = embedUrl(cfg.pid, raw); };
+  load();
+  box.querySelector('#meReload').addEventListener('click', () => {
+    const u = embedUrl(cfg.pid, raw);
+    fr.src = 'about:blank';
+    setTimeout(() => { fr.src = u; }, 60);
+  });
+  if (a.up === false) { st.textContent = '没在线'; btnStart.hidden = false; }
+  btnStart.addEventListener('click', async () => {
+    btnStart.hidden = true;
+    st.textContent = '正在启动…';
+    try {
+      const r = await api('/api/apps/launch', { method: 'POST', body: JSON.stringify({ id: cfg.pid, builtin: true }) });
+      if (!r.ok) { st.textContent = r.error || '没启动起来'; btnStart.hidden = false; return; }
+      st.textContent = '起来了';
+      setTimeout(load, 1200);
+      loadAll();
+    } catch (e) { st.textContent = '启动失败：' + e.message; btnStart.hidden = false; }
+  });
+  return box;
+}
+
 function buildMorePage() {
   const main = document.querySelector('main');
   if (!main) return;
@@ -20867,7 +20942,8 @@ function buildMorePage() {
     return raw.trim().replace(/\s*进入\s*$/, '') || id;
   });
   const title = VIEW_PAGE ? PAGES[VIEW_PAGE].title : '内容';
-  const sub = names.filter(Boolean).filter(n => n !== title).join(' · ');
+  let sub = names.filter(Boolean).filter(n => n !== title).join(' · ');
+  if (!sub && VIEW_PAGE && PAGES[VIEW_PAGE].embed) sub = PAGES[VIEW_PAGE].embed.note || '';
   hero.innerHTML = '<a class="mb" href="' + esc(dashHref()) + '">← 回工作台</a>'
     + '<span class="mt">' + esc(title) + '</span>'
     + '<span class="mn">' + esc(sub) + '</span>';
@@ -20890,9 +20966,13 @@ function buildMorePage() {
         : '');
     hero.after(tabs);
   }
+  // 整页内嵌的页（虫巢思维）：没有卡可搬，铺一块占满画面的舞台
+  const emb = (VIEW_PAGE && PAGES[VIEW_PAGE].embed) ? embedPageBlock(VIEW_PAGE) : null;
   // 页脚（数据根 / 导出备份）要留在最下面：插在它前面，不然会跑到十张卡上头
   const foot = main.querySelector(':scope > .foot');
-  if (foot) main.insertBefore(wrap, foot); else main.appendChild(wrap);
+  const add = (n) => { if (foot) main.insertBefore(n, foot); else main.appendChild(n); };
+  if (ids.length || !emb) add(wrap);
+  if (emb) add(emb);
 }
 
 /* 页内胶囊点的是 #card=xxx：同文档只改 hash 不会重载，得自己滚过去 */

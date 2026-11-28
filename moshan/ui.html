@@ -42,6 +42,16 @@ header{
 main{flex:1 1 auto;position:relative;overflow:hidden}
 .view{position:absolute;inset:0;display:none;flex-direction:column}
 .view.active{display:flex}
+/* 虫巢思维（2026-11-29）：底栏一级页，整页内嵌 8782 那套页面。
+   不自己重画一份设备墙 —— 虫巢的卡片、权限、远程操作都在它自己页面里，
+   搬过来只会变成两份不同步的实现。iframe 走 /px/nest 同源反代（服务端去请求）。 */
+#v-nest .nest-h{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 14px;
+  font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+#v-nest .nest-h b{color:var(--text);font-size:12.5px}
+#v-nest .nest-h .grow{flex:1}
+#v-nest .nest-h button{font-size:12px;padding:5px 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--bg);color:var(--text)}
+#nestFrame{flex:1 1 auto;min-height:0;width:100%;border:0;background:var(--bg)}
 
 /* ---------- 通用按钮 ---------- */
 button{font-family:inherit;font-size:15px;border:none;border-radius:11px;cursor:pointer;
@@ -425,6 +435,14 @@ body.subpage nav{display:none}
       <button class="send" id="btnSend">发送</button>
     </div>
   </section>
+
+  <!-- ⑤ 虫巢思维：整页内嵌（底栏一级页）。第一次点进来才设 src，
+       没人看就不下那 170KB。 -->
+  <section class="view" id="v-nest">
+    <div class="nest-h"><b>虫巢思维</b><span id="nestState">电脑巡检 / 软件清单 / 远程锁定</span>
+      <span class="grow"></span><button id="nestReload">刷新</button></div>
+    <iframe id="nestFrame" title="虫巢思维" referrerpolicy="no-referrer"></iframe>
+  </section>
 </main>
 
 <nav>
@@ -439,6 +457,10 @@ body.subpage nav{display:none}
   <button data-view="chat">
     <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-3.4-.6L3 21l1.7-4.6A8.4 8.4 0 1 1 21 11.5z"/></svg>
     <span>对话</span>
+  </button>
+  <button data-view="nest">
+    <svg viewBox="0 0 24 24"><path d="M12 3l7.5 4.3v8.6L12 20.2 4.5 15.9V7.3z"/><path d="M12 8.6l3.4 2v3.9L12 16.5l-3.4-2v-3.9z"/></svg>
+    <span>虫巢</span>
   </button>
 </nav>
 
@@ -1514,8 +1536,22 @@ function goView(name,path){
   if(name==='files') loadDir(path||curPath);
   if(name==='chat') setTimeout(()=>$('#input').focus(),80);
   if(name==='tidy') loadTidy();
+  if(name==='nest') loadNest();
   if(name==='save'){ loadReadTopics(); loadReadList(); }
 }
+/* 虫巢思维：底栏一级页，整页内嵌。地址走 /px/nest 同源反代 ——
+   服务端去请求 8782，所以手机上不需要能直连那个端口，也不会有混合内容拦截。
+   第一次进来才设 src：页面本体 170KB，不点不下载。 */
+let nestOn=false;
+function loadNest(){
+  const f=$('#nestFrame'); if(!f) return;
+  if(!nestOn){ f.src='/px/nest/fleet?k='+q(token); nestOn=true; }
+}
+$('#nestReload').onclick=()=>{
+  const f=$('#nestFrame');
+  if(!f||!nestOn) return;
+  f.src='/px/nest/fleet?k='+q(token)+'&_='+Date.now();
+};
 $('#btnBack').onclick=()=>goView('files');
 document.querySelectorAll('nav button').forEach(b=>{
   b.onclick=()=>goView(b.dataset.view);
