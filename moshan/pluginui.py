@@ -148,6 +148,7 @@ HTML = r"""
   </div>
   <div id="mpk-tabs">
     <button type="button" data-t="install" class="on">装插件</button>
+    <button type="button" data-t="store">仓库 <b id="mpk-n-store">0</b></button>
     <button type="button" data-t="have">已装 <b id="mpk-n-have">0</b></button>
     <button type="button" data-t="upd">更新 <b id="mpk-n-upd">0</b></button>
   </div>
@@ -190,7 +191,21 @@ HTML = r"""
       <input type="file" id="mpk-f-dir" webkitdirectory directory multiple hidden>
     </div>
 
-    <!-- ② 已装 -->
+    <!-- ② 仓库：连插件仓库，有简介、一点就装 -->
+    <div data-p="store" hidden>
+      <div class="mpk-url" style="margin-top:0">
+        <input class="mpk-in" id="mpk-store-q" type="search" autocomplete="off" spellcheck="false"
+               placeholder="搜名字 / 分类 / 一句话">
+        <button class="mpk-b" id="mpk-store-re" style="flex:none;padding:0 10px">刷新</button>
+      </div>
+      <div id="mpk-store"></div>
+      <div class="mpk-hint">
+        索引来自 <code id="mpk-store-src">…</code>。包里就是仓库里那份
+        <code>plugin.json</code>，装完与这里显示的是同一个东西；想改，改仓库再装一次。
+      </div>
+    </div>
+
+    <!-- ③ 已装 -->
     <div data-p="have" hidden>
       <div class="mpk-list" id="mpk-have"></div>
     </div>
@@ -270,6 +285,7 @@ JS = r"""
     [].forEach.call(document.querySelectorAll('#mpk-body > div[data-p]'), function (p) {
       p.hidden = p.dataset.p !== t;
     });
+    if (t === 'store') loadStore(false);   // 仓库页第一次打开才去拉索引，不抢首屏
   }
   document.querySelectorAll('#mpk-tabs button').forEach(function (b) {
     b.addEventListener('click', function () { setTab(b.dataset.t); });
@@ -506,7 +522,7 @@ JS = r"""
   }
   var HAVE = [];
   function loadHave() {
-    api('/api/pack/list').then(function (d) {
+    return api('/api/pack/list').then(function (d) {
       HAVE = d.plugins || [];
       $('mpk-n-have').textContent = HAVE.length;
       var box = $('mpk-have');
@@ -546,6 +562,127 @@ JS = r"""
       })
       .catch(function (err) { say('卸载失败：' + err.message); b.disabled = false; });
   });
+
+  /* ---------- 仓库 ----------
+     索引是一份静态 store.js（`window.MOSHAN_STORE = {…}`），不是 JSON。
+     为什么不用 fetch：中台页面跑在 127.0.0.1 上，fetch 一个 github.io 的
+     JSON 会被 CORS 挡掉；<script> 不受同源限制 —— 没有服务端时这是唯一的路。
+     地址能用 ?store= 或 localStorage 的 mpk_store 换，方便对着本地文件调。 */
+  var STORE_URL = 'https://blackinkvc.github.io/moshan-assembly/plugins/store.js';
+  var STORE = null;
+
+  function storeUrl() {
+    try {
+      var q = new URLSearchParams(location.search).get('store');
+      if (q) return q;
+    } catch (e) { }
+    try {
+      var l = localStorage.getItem('mpk_store');
+      if (l) return l;
+    } catch (e) { }
+    return STORE_URL;
+  }
+
+  function loadStore(force) {
+    var box = $('mpk-store');
+    if (STORE && !force) { renderStore(); return; }
+    var url = storeUrl();
+    $('mpk-store-src').textContent = url.replace(/^https?:\/\//, '');
+    box.innerHTML = '<div class="mpk-empty">正在读仓库…</div>';
+    var s = document.createElement('script');
+    // 加时间戳：索引天天变，不能吃一天的缓存
+    s.src = url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now();
+    s.onload = function () {
+      if (s.parentNode) s.parentNode.removeChild(s);
+      STORE = window.MOSHAN_STORE || null;
+      if (!STORE || !STORE.plugins) {
+        box.innerHTML = '<div class="mpk-empty">这个地址上不是插件索引（没有 MOSHAN_STORE）。</div>';
+        return;
+      }
+      $('mpk-n-store').textContent = STORE.plugins.length;
+      loadHave().then(renderStore);
+    };
+    s.onerror = function () {
+      if (s.parentNode) s.parentNode.removeChild(s);
+      box.innerHTML = '<div class="mpk-empty">读不到仓库。<br>'
+        + '可能没网，或者仓库地址变了（' + esc(url) + '）。<br>'
+        + '先用「装插件」页的「选文件夹 / 选文件」也能装。</div>';
+    };
+    document.head.appendChild(s);
+  }
+
+  function instOf(id) {
+    for (var i = 0; i < HAVE.length; i++) if (HAVE[i].id === id) return HAVE[i];
+    return null;
+  }
+
+  function renderStore() {
+    var box = $('mpk-store');
+    if (!STORE) return;
+    var q = ($('mpk-store-q').value || '').trim().toLowerCase();
+    var cats = STORE.categories || [];
+    var list = (STORE.plugins || []).filter(function (p) {
+      if (!q) return true;
+      var hay = [p.name, p.id, p.summary, p.category_name, (p.tags || []).join(' ')]
+        .join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    if (!list.length) {
+      box.innerHTML = '<div class="mpk-empty">' + (q ? '没有匹配「' + esc(q) + '」的插件' : '仓库里还没有插件') + '</div>';
+      return;
+    }
+    var html = '';
+    cats.forEach(function (c) {
+      var rows = list.filter(function (p) { return p.category === c.id; });
+      if (!rows.length) return;
+      html += '<div class="mpk-sec">' + esc(c.name) + '</div>';
+      html += rows.map(function (p) {
+        var have = instOf(p.id);
+        var same = have && String(have.version) === String(p.version);
+        var btn = same
+          ? '<button class="b" disabled>已装</button>'
+          : '<button class="b" data-act="inst" data-id="' + esc(p.id) + '">'
+            + (have ? '更新' : '安装') + '</button>';
+        var kb = Math.max(1, Math.round((p.size || 0) / 1024));
+        return '<div class="mpk-li" data-id="' + esc(p.id) + '">'
+          + '<span class="ic">' + esc((p.name || p.id).slice(0, 1)) + '</span>'
+          + '<span class="mn"><span class="nm">' + esc(p.name)
+          + ' <span class="tag">v' + esc(p.version) + '</span></span>'
+          + '<span class="sub" title="' + esc(p.summary) + '">' + esc(p.summary)
+          + ' · ' + kb + ' KB</span></span>' + btn + '</div>';
+      }).join('');
+    });
+    box.innerHTML = html;
+  }
+
+  $('mpk-store').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act="inst"]');
+    if (!b || b.disabled) return;
+    var id = b.dataset.id;
+    var p = (STORE.plugins || []).filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    b.disabled = true; b.textContent = '装着…';
+    busy(true);
+    log('正在从仓库装 ' + (p.name || p.id) + ' v' + p.version + '…');
+    api('/api/pack/install-url', { method: 'POST', body: JSON.stringify({ url: p.pack }) })
+      .then(function (r) {
+        busy(false);
+        if (!r.ok) {
+          b.disabled = false; b.textContent = '重试';
+          log('装不上：' + (r.error || '未知原因'), 'bad');
+          return;
+        }
+        afterInstall(r);
+        loadHave().then(renderStore);
+      })
+      .catch(function (err) {
+        busy(false); b.disabled = false; b.textContent = '重试';
+        log('装不上：' + err.message, 'bad');
+      });
+  });
+
+  $('mpk-store-q').addEventListener('input', renderStore);
+  $('mpk-store-re').addEventListener('click', function () { loadStore(true); });
 
   /* ---------- 更新 ---------- */
   var UPD = { self: null, plugins: [], updates: 0 };
