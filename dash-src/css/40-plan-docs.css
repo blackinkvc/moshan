@@ -1,0 +1,900 @@
+  height:30px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);
+  color:var(--tx);font-size:12.5px;font-family:inherit;outline:none;min-width:0;width:100%;
+  font-variant-numeric:tabular-nums;transition:.16s var(--ease);
+}
+.evp-fields input:focus{border-color:var(--pri-line)}
+.evp-fields .unit{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--tx3);font-style:normal}
+.evp-fields .unit input{flex:1 1 auto;width:auto}
+
+.evp-foot{display:flex;gap:6px;justify-content:flex-end;margin-top:10px}
+.evp-foot button{
+  height:30px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);
+  font-size:12px;color:var(--tx2);font-weight:520;
+}
+.evp-foot button:hover{background:var(--chip);color:var(--tx)}
+.evp-foot button.pri{background:var(--pri-solid);border-color:transparent;color:#fff;box-shadow:var(--sh-pri)}
+.evp-foot button.pri:hover{filter:brightness(1.06);color:#fff}
+
+.ev{display:flex;gap:9px;align-items:flex-start;padding:9px 13px;border-top:1px solid var(--line2);transition:background .12s var(--ease),opacity .2s var(--ease)}
+.ev:first-child{border-top:0}
+.ev:hover{background:var(--card2)}
+.ev .ev-d{flex:0 0 44px;display:flex;flex-direction:column;gap:1px;padding-top:1px;line-height:1.35}
+.ev .ev-d b{font-size:11.5px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.ev .ev-d i{font-style:normal;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.ev.today .ev-d b{color:var(--pri)}
+.ev .ev-b{flex:1;min-width:0}
+.ev .ev-b .tx{font-size:13px;line-height:1.5;word-break:break-word}
+.ev .ev-b .sub{display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap;font-size:11.5px;color:var(--tx2)}
+.ev .ev-b .sub .wd{color:var(--tx3)}
+/* 路线：出发 → 途经 → 到达，箭头用极淡的字符，别抢戏 */
+.ev .route{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:2px;font-size:11.5px;color:var(--tx2);line-height:1.5}
+.ev .route .arw{color:var(--tx3);font-size:9.5px;opacity:.85}
+.ev .route .mid{color:var(--tx3)}
+.ev .route .fl{
+  margin-left:2px;padding:0 4px;border-radius:4px;background:var(--chip);color:var(--tx2);
+  font-size:10px;font-weight:600;letter-spacing:.02em;font-variant-numeric:tabular-nums;
+}
+.ev .ev-b .sub .fee{color:var(--tx2);font-variant-numeric:tabular-nums}
+.ev .ev-b .sub .arr{color:var(--tx3);font-variant-numeric:tabular-nums}
+.ev .chip{
+  display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;
+  font-size:10.5px;font-weight:600;background:var(--chip);color:var(--tx3);white-space:nowrap;
+}
+.ev .chip.pri{background:var(--pri-soft);color:var(--pri)}
+.ev .chip.bad{background:var(--bad-soft);color:var(--bad)}
+.ev .chip.ok{background:var(--ok-soft);color:var(--ok)}
+.ev.done .tx{color:var(--tx3);text-decoration:line-through;text-decoration-color:var(--line)}
+.ev.done .ev-d b,.ev.done .ev-d i{color:var(--tx3)}
+.ev.done .chip{background:var(--chip);color:var(--tx3)}
+.ev.past{opacity:.6}
+
+/* —— 备忘 —— */
+.memo-add{display:flex;gap:8px;padding:11px 13px}
+.memo-add input{
+  flex:1;min-width:0;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--bg);color:var(--tx);font-size:16px;outline:none;
+  transition:border-color .16s var(--ease),background .16s var(--ease),box-shadow .16s var(--ease);
+}
+.memo-add input::placeholder{color:var(--tx3)}
+.memo-add input:focus{
+  border-color:var(--pri);background:var(--card);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent);
+}
+.memo-add button{
+  width:38px;height:38px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--tx2);
+  display:inline-flex;align-items:center;justify-content:center;transition:.16s var(--ease);
+}
+.memo-add button:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.memo-add button svg{width:15px;height:15px}
+.memo{display:flex;gap:9px;padding:8px 13px;font-size:12.5px;align-items:flex-start;border-top:1px solid var(--line2);transition:background .12s var(--ease)}
+.memo:first-child{border-top:0}
+.memo:hover{background:var(--card2)}
+.memo .tx{flex:1;min-width:0;word-break:break-word;line-height:1.55}
+.memo .at{color:var(--tx3);font-size:10.5px;white-space:nowrap;padding-top:2px;font-variant-numeric:tabular-nums}
+.memo .del{width:22px;height:22px;border:0;background:transparent;color:var(--tx3);opacity:0;border-radius:6px;padding:0;display:inline-flex;align-items:center;justify-content:center;transition:.14s var(--ease)}
+.memo:hover .del{opacity:.7}
+.memo .del:hover{opacity:1;color:var(--bad);background:var(--bad-soft)}
+.memo .del svg{width:12px;height:12px}
+
+/* —— 日记 —— */
+.diary-h{display:flex;align-items:center;gap:6px;padding:10px 14px 0;font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.diary-h .sp{flex:1}
+.mini{
+  height:26px;padding:0 9px;border:1px solid var(--line);background:var(--card);border-radius:7px;
+  font-size:11px;color:var(--tx2);display:inline-flex;align-items:center;gap:4px;
+  transition:.16s var(--ease);
+}
+.mini:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.mini.on{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri);font-weight:600}
+.mini svg{width:12px;height:12px}
+#diary{
+  display:block;width:100%;min-height:96px;max-height:340px;resize:vertical;
+  padding:12px 15px;border:0;border-top:1px solid var(--line2);background:transparent;color:var(--tx);
+  font-size:14px;line-height:1.75;outline:none;transition:background .16s var(--ease);
+}
+#diary:focus{background:var(--card2)}
+#diary::placeholder{color:var(--tx3)}
+
+/* —— 折叠 —— */
+details{border-top:1px solid var(--line2)}
+details:first-child{border-top:0}
+summary{
+  padding:10px 15px;font-size:12px;font-weight:550;color:var(--tx2);cursor:pointer;list-style:none;
+  display:flex;align-items:center;gap:7px;transition:background .12s var(--ease),color .12s var(--ease);
+}
+summary:hover{background:var(--card2);color:var(--tx)}
+summary::-webkit-details-marker{display:none}
+summary svg{width:11px;height:11px;color:var(--tx3);transition:transform .18s var(--ease)}
+details[open] summary svg{transform:rotate(90deg)}
+details[open] summary{color:var(--tx)}
+.chk{display:flex;align-items:flex-start;gap:9px;padding:7px 15px;font-size:12px;line-height:1.55}
+.chk .b{width:7px;height:7px;border-radius:50%;flex:0 0 auto;margin-top:5px;background:var(--ok)}
+.chk.bad .b{background:var(--bad)}
+.chk.warn .b{background:var(--warn)}
+.chk .d{color:var(--tx2);flex:1;min-width:0}
+.chk .n{font-weight:600;color:var(--tx)}
+
+/* —— 系统地图（2026-11-20 十四改：巡检的子卡）——
+   原来是独立文件 _图/流程总图.html，用户要求「实装一下，是巡检的子卡之一」。
+   所以它现在就是工作台里的一张普通卡：同一套 token、同一个主题、同一套卡头。
+   两个视图共用一块画布（分段切换在卡体顶部，不占卡头 —— 390 宽时卡头塞不下）：
+     全链路   —— 八条业务线，线上的光点就是「这一趟正在搬的东西」
+     打开即直达 —— 看图 / 阅读在打开那一刻判一次（设计稿，判定还没写进 py）
+   数据口径：骨架（业务线名字、六阶段、落盘目录）是写死的 —— 这些语义后端扫不出来；
+   但「插件扩展」和「系统自愈」两条的实况格子吃 S.services / APPS.custom，
+   所以**加一个插件、掉一个服务，这张图当轮就变**，不用再改图。
+   八条线的颜色只活在这张卡里（--c-*），不往全局 token 里塞。 */
+.sysmap{--c-pic:#6d5cf0;--c-file:#0e8ba8;--c-read:#2563eb;--c-follow:#b45309;
+  --c-dev:#0d9f6e;--c-ops:#e11d48;--c-host:#db2777;--c-plug:#64748b;--c-media:#c2410c;--lift:#ffffff}
+:root[data-theme="dark"] .sysmap{--c-pic:#a78bfa;--c-file:#22d3ee;--c-read:#60a5fa;
+  --c-follow:#fbbf24;--c-dev:#4ade80;--c-ops:#fb7185;--c-host:#f472b6;--c-plug:#94a3b8;--c-media:#fb923c;
+  --lift:#232833}
+
+.sysmap > .card-b{padding:0}
+.smap-bar{display:flex;align-items:center;gap:10px;padding:10px 14px 0}
+.smap-seg{display:inline-flex;gap:2px;padding:3px;background:var(--chip);border-radius:10px;
+  box-shadow:inset 0 1px 2px rgba(17,20,32,.05);flex:0 0 auto}
+:root[data-theme="dark"] .smap-seg{box-shadow:inset 0 1px 2px rgba(0,0,0,.4)}
+.smap-seg button{appearance:none;-webkit-appearance:none;border:0;background:transparent;
+  color:var(--tx2);font:inherit;font-size:11.5px;line-height:1;padding:6px 11px;border-radius:7px;
+  cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+  transition:background .16s var(--ease),color .16s var(--ease),box-shadow .16s var(--ease)}
+.smap-seg button svg{width:12px;height:12px;opacity:.8}
+.smap-seg button:hover{color:var(--tx)}
+.smap-seg button.on{background:var(--card);color:var(--pri);font-weight:600;
+  box-shadow:var(--sh1),inset 0 0 0 1px var(--pri-line)}
+.smap-seg button.on svg{opacity:1}
+.smap-seg button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
+.smap-meta{margin-left:auto;font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:10.5px;
+  color:var(--tx3);letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.smap-wrap{position:relative;margin-top:9px}
+/* 图比卡宽时（小窗 / 手机）右边会滑出去，给一层渐隐说「还没到头」 */
+.smap-wrap.can-x::after{content:'';position:absolute;top:0;right:0;bottom:0;width:46px;
+  pointer-events:none;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--card) 82%,transparent))}
+.smap-scroll{padding:2px 6px 10px;overflow-x:auto;overscroll-behavior-x:contain;
+  background-image:radial-gradient(color-mix(in srgb,var(--pri) 16%,transparent) 1px,transparent 1px);
+  background-size:18px 18px;background-position:0 0}
+:root[data-theme="dark"] .smap-scroll{
+  background-image:radial-gradient(color-mix(in srgb,var(--pri) 22%,transparent) 1px,transparent 1px)}
+.smap-scroll svg{width:100%;min-width:1140px;display:block}
+.smap-foot{margin:0;padding:0 15px 13px;font-size:11.5px;color:var(--tx3);line-height:1.6}
+
+/* ============ 功能文档：巡检页上的三份静态说明（2026-11-21） ============
+   用户：「全景 / 实现 / 释义，三个卡片统一放到巡检里面」。
+   文件在 _工作台/docs/，由口袋 /docs/<name> 提供（server.py 白名单路由，
+   不做通用静态目录，免得把 .bak-* 备份也暴露出去）。卡片只在 ?v=ops 出现。 */
+.fd-note{margin:0 0 9px;font-size:11.5px;color:var(--tx3);line-height:1.55}
+.fd-row{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--line);
+  border-radius:8px;text-decoration:none;color:inherit;
+  transition:border-color .18s var(--ease),background .18s var(--ease)}
+.fd-row+.fd-row{margin-top:6px}
+.fd-row:hover{border-color:var(--pri-line);background:var(--pri-soft)}
+.fd-k{flex:0 0 auto;font-size:10px;font-weight:700;letter-spacing:.06em;padding:3px 6px;
+  border-radius:4px;background:#eef2f7;color:#475569}
+.fd-t{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.fd-t b{font-size:12.5px;font-weight:650;letter-spacing:-.1px}
+.fd-t i{font-style:normal;font-size:10.5px;color:var(--tx3);line-height:1.45}
+.fd-go{flex:0 0 auto;font-size:10.5px;color:var(--tx3)}
+.fd-row:hover .fd-go{color:var(--pri)}
+
+/* SVG 里的小排版。前缀统一 smap-：dash.html 里 .ph / .lname 这些太容易撞名 */
+.sysmap svg text{font-family:inherit}
+.smap-ph{font-size:10.4px;fill:var(--tx3);letter-spacing:3px}
+.smap-lname{font-size:13px;font-weight:700;letter-spacing:.3px}
+.smap-stname{font-size:11.8px;fill:var(--tx)}
+.smap-mono{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:9.9px;fill:var(--tx3);
+  letter-spacing:.2px}
+.sysmap .ln .halo{fill:none;stroke:var(--lc);stroke-width:9;stroke-opacity:.11;stroke-linecap:round}
+.sysmap .ln .main{fill:none;stroke:var(--lc);stroke-width:3.4;stroke-linecap:round;
+  transition:stroke-width .18s var(--ease)}
+.sysmap .ln .beam{fill:none;stroke:#fff;stroke-width:3.4;stroke-linecap:round;stroke-opacity:.85}
+@supports (stroke:color-mix(in srgb,#fff 50%,red)){
+  .sysmap .ln .beam{stroke:color-mix(in srgb,#fff 66%,var(--lc));stroke-opacity:.95}
+}
+.sysmap g.ln:hover .main{stroke-width:4.6}
+.sysmap g.ln:hover .dot{r:2.8}
+.sysmap .dot{transition:r .18s var(--ease)}
+.sysmap .bt{transition:stroke .16s var(--ease)}
+.sysmap .lane:hover .bt{stroke:var(--lc)}
+.sysmap a{cursor:pointer}
+.sysmap a:hover text{opacity:.72}
+.sysmap .pin{animation:smapIn .26s var(--ease) both}
+@keyframes smapIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){
+  .sysmap .pin{animation:none}
+  .sysmap .beam{display:none}          /* 关掉动画时别留一条静止的白杠 */
+}
+@media (max-width:760px){
+  .smap-bar{flex-wrap:wrap;gap:7px;padding:9px 12px 0}
+  .smap-meta{margin-left:0;width:100%}
+}
+
+/* —— 使用报告入口（挂在系统巡检卡底部）——
+   只放一行：日期 · 一句话 · 打开。报告正文是 10-系统记录/使用报告/ 里的 md，
+   工作台不重复渲染一份，点「打开」交给系统默认程序。 */
+.rep{display:flex;align-items:center;gap:9px;padding:9px 15px 10px;
+     border-top:1px dashed var(--line);margin-top:2px}
+.rep-l{flex:0 0 auto;color:var(--tx3);font-size:12px}
+.rep-t{flex:1;min-width:0;color:var(--tx2);font-size:12px;
+       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rep-b{flex:0 0 auto;font:inherit;font-size:12px;color:var(--pri);cursor:pointer;
+       background:var(--pri-soft);border:1px solid var(--pri-line);border-radius:7px;
+       padding:3px 10px;transition:background .16s var(--ease)}
+.rep-b:hover{background:var(--pri-line)}
+
+/* ---- 巡检日志（2026-11-21）----
+   巡检在 8774 原来还有一张自己的页面，收敛成 ?v=ops 这页的第四张卡：
+   上面一排常驻状态 + 两个动作，下面是每轮一条的紧凑流水，点一行摊开当轮报告。
+   「一排 + 一条」是有意的 —— 这张卡的用处是「昨天到底断了多久、哪一轮修了什么」，
+   不是再铺一遍服务矩阵（那是上两张卡的事）。 */
+.ilg-top{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  flex-wrap:wrap;padding:12px 15px 9px}
+/* 列表自己滚：顶上的常驻状态和中断条不跟着走 —— 滚到第 10 条时还看得见「现在断没断」 */
+[data-card="inspLog"] > .card-b{display:flex;flex-direction:column;padding:0;min-height:0}
+.ilg-live{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--tx2)}
+.ilg-live b{color:var(--tx);font-weight:600}
+.ilg-act{display:flex;gap:6px;flex:0 0 auto}
+.ilg-b{font:inherit;font-size:12px;color:var(--tx);cursor:pointer;
+  background:var(--card2);border:1px solid var(--line);border-radius:7px;padding:3px 10px;
+  transition:background .16s var(--ease),border-color .16s var(--ease)}
+.ilg-b:hover{background:var(--chip)}
+.ilg-b.pri{color:var(--pri);background:var(--pri-soft);border-color:var(--pri-line)}
+.ilg-b.pri:hover{background:var(--pri-line)}
+.ilg-b:disabled{opacity:.5;cursor:default}
+
+/* ---- 风暴看门狗（2026-11-25）----
+   平时是一只趴着睡的狗 + 一行「此刻/基线」，出事才抬头。
+   颜色只借 --ok / --bad，跟着明暗主题走，不另开一套。 */
+[data-card="storm"] > .card-b{display:flex;flex-direction:column;gap:11px;
+  padding:12px 15px 14px;min-height:0}
+.sw-top{display:flex;align-items:center;gap:13px;flex:0 0 auto}
+.sw-dog{width:54px;height:54px;flex:0 0 54px;color:var(--tx2);opacity:.9;
+  transition:color .2s var(--ease),opacity .2s var(--ease),transform .2s var(--ease)}
+[data-card="storm"].hot .sw-dog{color:var(--bad);opacity:1;transform:translateY(-1px)}
+.sw-stat{display:flex;flex-direction:column;gap:3px;min-width:0}
+.sw-stat b{font-size:20px;font-weight:650;letter-spacing:-.015em;line-height:1.05}
+.sw-stat b.hi{color:var(--bad)}
+.sw-stat i{font-size:11.5px;font-style:normal;color:var(--tx3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 列表自己滚，狗和数字固定在上面 —— 滚到第 6 条时还看得见「现在多少」 */
+.sw-list{display:flex;flex-direction:column;gap:7px;min-height:0;overflow-y:auto;flex:1}
+.sw-i{display:grid;grid-template-columns:auto 1fr auto;gap:2px 9px;
+  padding:7px 9px 6px;border-radius:9px;background:var(--card2);
+  border:1px solid var(--line2);cursor:default}
+.sw-i .t{font-size:11.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.sw-i .m{grid-column:3;font-size:12.5px;font-weight:650;color:var(--bad);text-align:right;
+  font-variant-numeric:tabular-nums}
+.sw-i .k{grid-column:1/-1;font-size:11.5px;color:var(--tx2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sw-bar{grid-column:1/-1;height:3px;border-radius:2px;background:var(--line);overflow:hidden}
+.sw-bar i{display:block;height:100%;border-radius:2px;background:var(--bad);opacity:.75}
+.sw-empty{display:flex;flex-direction:column;justify-content:center;gap:5px;flex:1;
+  padding:6px 2px;font-size:12.5px;color:var(--tx3);text-align:center}
+.sw-empty b{display:block;color:var(--ok);font-weight:600;font-size:13.5px}
+
+/* 中断条：一条**已经结束**的历史事件（这行记录本来就是「恢复的那一刻」才补写的），
+   所以默认压成一行，跟下面每轮流水共用同一条网格 —— 它回答的是「上次断了多久」，
+   不是「现在断没断」（那是上面那行常驻状态）。点一下才摊开原因：
+   那段话是留给人排查用的，常驻摆着要占三四行，把真正要看的流水往下推。 */
+.ilg-down{display:grid;grid-template-columns:84px 52px 1fr auto;gap:10px;align-items:center;
+  width:100%;padding:5px 15px;border:0;border-bottom:1px solid var(--line2);
+  background:transparent;font:inherit;font-size:12px;color:var(--tx2);
+  text-align:left;cursor:pointer;transition:background .14s var(--ease)}
+/* 不铺红底：这事已经过去了，一条红带子横在那儿比流水本身还抢眼。
+   认它靠「中断」两个红字和末尾的「已恢复」（绿），跟下面每轮一个节奏。 */
+.ilg-down:hover{background:var(--card2)}
+.ilg-down .ilg-m b{color:var(--bad);font-weight:650}
+.ilg-down .ilg-x{display:inline-flex;align-items:center;gap:3px;color:var(--ok)}
+.ilg-down .ilg-x i{font-style:normal;display:inline-block;transition:transform .16s var(--ease)}
+.ilg-down[aria-expanded="true"] .ilg-x i{transform:rotate(90deg)}
+.ilg-why{padding:8px 15px 9px;background:var(--bad-soft);
+  border-bottom:1px solid var(--line2);font-size:11.5px;color:var(--tx2);line-height:1.7}
+.ilg-why[hidden]{display:none}
+/* 原因 / 解决 两行对齐：左列两个字固定宽，换行时正文不会缩进到标签底下 */
+.ilg-why .wrow{display:grid;grid-template-columns:32px 1fr;gap:8px}
+.ilg-why .wrow + .wrow{margin-top:3px}
+.ilg-why .wk{color:var(--tx3);font-weight:600;white-space:nowrap}
+.ilg-why .wv.fx{white-space:pre-line}      /* 解决那条是分条写的，换行得留住 */
+.ilg-why .wfoot{margin-top:5px;padding-left:40px;color:var(--tx3);font-size:11px}
+
+.ilg{border-top:1px solid var(--line);flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain}
+.ilg-i{display:grid;grid-template-columns:84px 52px 1fr auto;gap:10px;align-items:center;
+  padding:6px 15px;border-bottom:1px solid var(--line2);cursor:pointer;
+  transition:background .14s var(--ease)}
+.ilg-i:last-child{border-bottom:0}
+.ilg-i:hover,.ilg-i.open{background:var(--card2)}
+.ilg-i.norep{cursor:default}
+.ilg-t{font-size:12px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ilg-v{font-size:12px;font-weight:650;white-space:nowrap}
+.ilg-v.ok{color:var(--ok)}.ilg-v.warn{color:var(--warn)}.ilg-v.bad{color:var(--bad)}
+.ilg-m{font-size:12px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ilg-m em{font-style:normal;color:var(--tx3);margin-left:7px}
+.ilg-x{font-size:11px;color:var(--tx3);white-space:nowrap}
+.ilg-x.on{color:var(--pri)}
+.ilg-body{grid-column:1/-1;margin:9px 0 2px;padding:11px 13px;border-radius:9px;
+  background:var(--card);border:1px solid var(--line);max-height:330px;overflow:auto;
+  font-size:12.5px;line-height:1.7;color:var(--tx2);cursor:auto}
+.ilg-body h3,.ilg-body h4{margin:10px 0 5px;font-size:12.5px;color:var(--tx);font-weight:650}
+.ilg-body h3:first-child,.ilg-body h4:first-child{margin-top:0}
+.ilg-body ul{margin:4px 0 6px;padding-left:17px}
+.ilg-body li{margin:2px 0}
+.ilg-body table{border-collapse:collapse;margin:7px 0;font-size:12px}
+.ilg-body th,.ilg-body td{border:1px solid var(--line);padding:3px 8px;text-align:left}
+.ilg-body th{background:var(--card2);font-weight:600;color:var(--tx)}
+.ilg-body code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+  background:var(--card2);padding:1px 4px;border-radius:4px}
+.ilg-body .err{color:var(--bad)}
+@media(max-width:640px){
+  .ilg-top{padding:11px 11px 9px}
+  /* 时间列按 11px 字号实测给 74px：再窄「11-20 22:27」会顶到结论那一列上
+     （390 下第一版就是这样叠成「11-20 22:2通过」） */
+  .ilg-i{grid-template-columns:74px 42px 1fr;gap:8px;padding:7px 11px}
+  .ilg-down{grid-template-columns:74px 42px 1fr;gap:8px;padding:6px 11px}
+  .ilg-why{padding:6px 11px 8px}
+  .ilg-t{font-size:11px}
+  .ilg-v,.ilg-m{font-size:11.5px}
+  .ilg-x{display:none}
+  .ilg-down .ilg-x{display:none}      /* 得比上面那条 .ilg-down .ilg-x 更具体，否则窄屏还占一格 */
+}
+
+/* —— 进度条 —— */
+.bar{height:8px;border-radius:6px;background:var(--ring);overflow:hidden}
+.bar .fill{
+  display:block;height:100%;border-radius:6px;
+  background:linear-gradient(90deg,var(--pri-hi),var(--pri));
+  transition:width .6s var(--ease);
+}
+.bar .fill.warn{background:linear-gradient(90deg,#e9b463,var(--warn))}
+.bar .fill.bad{background:linear-gradient(90deg,#f98076,var(--bad))}
+.bar-h{display:flex;justify-content:space-between;font-size:11px;color:var(--tx2);margin-bottom:6px;font-variant-numeric:tabular-nums}
+
+/* —— 底部 —— */
+.foot{
+  max-width:1280px;margin:20px auto 0;padding:14px 20px 0;border-top:1px solid var(--line);
+  display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:11.5px;color:var(--tx3);
+}
+.foot a{
+  color:var(--tx2);padding:4px 8px;border-radius:6px;
+  transition:background .14s var(--ease),color .14s var(--ease);
+}
+.foot a:hover{background:var(--chip);color:var(--pri)}
+.foot .sp{flex:1}
+.toast{
+  position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));
+  transform:translateX(-50%) translateY(14px);
+  background:rgba(17,20,32,.93);color:#fff;padding:10px 16px;border-radius:12px;font-size:12.5px;
+  box-shadow:0 14px 34px -10px rgba(0,0,0,.45);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  opacity:0;pointer-events:none;transition:.24s var(--ease);z-index:60;max-width:86vw;
+}
+:root[data-theme="dark"] .toast{background:rgba(233,236,243,.95);color:#0b0d12}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+/* 编辑态底部被编辑条和收起池占着，提示语改从顶部下来 */
+body.editing .toast{bottom:auto;top:calc(62px + env(safe-area-inset-top));transform:translateX(-50%) translateY(-12px)}
+body.editing .toast.on{transform:translateX(-50%) translateY(0)}
+
+@media(max-width:760px){
+  .top-in{padding:9px 13px;gap:10px}
+  /* 窄屏只留最要紧的：品牌 + 同步状态 + 刷新 */
+  .brand-tx b{font-size:15px}
+  .brand-tx i{font-size:10.5px}
+  main{padding:12px 12px 32px}
+  /* 「今日」条在手机上的折行在 ≤820 那档已经定好了（问候+笔 / 时间条 / 剩余+数字），
+     这里只管它自己的字号与间距。 */
+  .stat{padding:9px 11px}
+  .stat .v{font-size:21px}
+  .ring{width:72px;height:72px}
+  /* 手机上点得准比排得紧重要：勾选框/删除/翻页都放大到接近 44px 的触控区 */
+  .todo,.ev{padding:12px 12px}
+  :is(.todo,.ev) .box{width:26px;height:26px;border-radius:7px;position:relative}
+  /* 视觉还是 26px，但用透明伪元素把热区扩到 44px，手指偏一点也能点中 */
+  :is(.todo,.ev) .box::after{content:'';position:absolute;inset:-9px;border-radius:12px}
+  :is(.todo,.ev) .del{width:34px;height:34px;opacity:.7}
+  :is(.todo,.ev):hover .del{opacity:.7}
+  /* 日期/时间用系统原生的选择器，手机上直接弹滚轮，比自造控件省事也更准 */
+  .ev .ev-d{flex:0 0 46px}
+  .ev-when input{height:38px;font-size:16px}
+  .ev-when button{height:38px;padding:0 15px}
+  .memo{padding:10px 12px}
+  .memo .del{width:30px;height:30px;opacity:.7}
+  .memo:hover .del{opacity:.7}
+  .mini{height:30px;padding:0 9px}
+  #diary{font-size:16px}
+  .li{padding:10px 13px}
+  .foot{margin-top:16px;padding:12px 12px 0}
+}
+
+/* ============================================================
+   顶栏工具组 / 设置抽屉 / 布局编辑（2026-11-18 加）
+   ============================================================ */
+.tools{display:flex;align-items:center;gap:6px}
+
+/* —— 设置抽屉 —— */
+.scrim{
+  position:fixed;inset:0;z-index:40;background:rgba(10,13,19,.34);
+  backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);
+  opacity:0;transition:opacity .2s var(--ease);
+}
+.scrim.on{opacity:1}
+.scrim[hidden]{display:none}
+.drawer{
+  position:fixed;top:0;right:0;bottom:0;z-index:41;width:380px;max-width:94vw;
+  display:flex;flex-direction:column;
+  background:var(--card);border-left:1px solid var(--line);box-shadow:var(--sh2);
+  transform:translateX(100%);transition:transform .26s var(--ease);
+}
+.drawer.on{transform:none}
+.drawer[hidden]{display:none}
+.dr-h{
+  display:flex;align-items:center;gap:10px;padding:13px 14px 13px 18px;
+  border-bottom:1px solid var(--line2);
+}
+.dr-h b{font-size:15px;font-weight:680;letter-spacing:-.005em}
+.dr-h .icon{margin-left:auto}
+.dr-b{flex:1;overflow:auto;padding:2px 18px 20px;overscroll-behavior:contain}
+.set-grp{padding:15px 0 6px;border-bottom:1px solid var(--line2)}
+.set-grp:last-child{border-bottom:0}
+.set-t{font-size:11px;font-weight:650;color:var(--tx3);letter-spacing:.08em;margin-bottom:2px}
+.set-row{display:flex;align-items:center;gap:12px;padding:9px 0}
+.set-row .sl{flex:1;min-width:0}
+.set-row .sl b{display:block;font-size:13px;font-weight:600;line-height:1.35}
+.set-row .sl span{display:block;font-size:11.5px;color:var(--tx2);line-height:1.4;margin-top:2px}
+.dr-f{padding:11px 18px calc(11px + env(safe-area-inset-bottom));border-top:1px solid var(--line2);font-size:11px;color:var(--tx3);line-height:1.6}
+
+/* ---- 皮肤 + 强调色（2026-11-22） ----
+   缩略图里的颜色是**写死的**，跟着各皮肤自己的样子走，不跟当前皮肤变 ——
+   否则选中液态玻璃之后，另外三张预览也全变成玻璃，就没得比了。 */
+.set-row.set-col{display:block;padding:7px 0 0}
+.set-row.set-col .sl span{margin-top:3px}
+.skins{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 0 12px}
+.sk{
+  display:block;text-align:left;padding:7px;border:1px solid var(--line);border-radius:12px;
+  background:var(--card);transition:border-color .16s var(--ease),box-shadow .16s var(--ease);
+}
+.sk:hover{border-color:var(--pri-line)}
+.sk.on{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri)}
+.sk b{display:block;font-size:11.5px;font-weight:620;margin-top:7px;color:var(--tx);line-height:1.3}
+.sk-pv{display:flex;align-items:flex-end;gap:4px;height:40px;border-radius:8px;padding:6px;overflow:hidden}
+.sk-pv i{flex:1;height:12px;border-radius:3px;display:block}
+.sk[data-skin="classic"] .sk-pv{background:linear-gradient(140deg,#e9ebfd,#f3f4f8 70%)}
+.sk[data-skin="classic"] .sk-pv i{background:#fff;border:1px solid #e5e8ef;box-shadow:0 1px 2px rgba(17,20,32,.06)}
+.sk[data-skin="classic"] .sk-pv i:first-child{background:#4f46e5;border-color:#4f46e5}
+.sk[data-skin="g1"] .sk-pv{
+  background:repeating-linear-gradient(90deg,rgba(0,0,0,.035) 0 1px,transparent 1px 3px),
+             linear-gradient(#efeade,#cfc9b6);
+}
+.sk[data-skin="g1"] .sk-pv i{background:linear-gradient(#fdfcf8,#e4dfcd);border:1px solid #8f8773;
+  box-shadow:inset 0 1px 0 #fff}
+.sk[data-skin="g1"] .sk-pv i:first-child{background:linear-gradient(#9fc4f0,#2f6fd0 60%,#24559b);border-color:#1d4a86}
+.sk[data-skin="g2"] .sk-pv{background:linear-gradient(140deg,#dbe7fb,#efe6fd)}
+.sk[data-skin="g2"] .sk-pv i{background:rgba(255,255,255,.86);border:1px solid rgba(16,24,40,.10);
+  border-radius:6px;box-shadow:inset 0 1px 0 #fff}
+.sk[data-skin="g2"] .sk-pv i:first-child{background:#0a84ff;border-color:#0a84ff}
+.sk[data-skin="g3"] .sk-pv{background:linear-gradient(140deg,#cfe2ff,#e7dcff 55%,#d6f6ee)}
+.sk[data-skin="g3"] .sk-pv i{background:rgba(255,255,255,.62);border:1px solid rgba(255,255,255,.9);
+  border-radius:7px;box-shadow:inset 0 1.5px 1px #fff}
+.sk[data-skin="g3"] .sk-pv i:first-child{background:#0a84ff;border-color:rgba(255,255,255,.7)}
+
+.accs{display:flex;gap:9px;flex-wrap:wrap;padding:10px 0 14px}
+.ac{
+  width:25px;height:25px;padding:0;border-radius:50%;border:1px solid rgba(0,0,0,.12);
+  background:var(--c);position:relative;transition:transform .14s var(--ease);
+}
+.ac:hover{transform:scale(1.08)}
+.ac.on::after{content:'';position:absolute;inset:-3px;border-radius:50%;border:2px solid var(--c)}
+.ac.on::before{content:'';position:absolute;inset:0;margin:auto;width:7px;height:7px;border-radius:50%;
+  background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.ac-free{background:conic-gradient(#f87171,#fbbf24,#34d399,#60a5fa,#a78bfa,#f87171);overflow:hidden}
+.ac-free input{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;opacity:0;cursor:pointer}
+.acs.off{opacity:.45;pointer-events:none}
+.ac-note{font-size:11px;color:var(--tx3);line-height:1.5;padding:0 0 12px;display:none}
+
+/* —— 背景壁纸（2026-11-22 晚）——
+   跟强调色并排的第二组选择器，但语义相反：强调色四套皮肤天生共用，
+   背景默认各用各的（auto），也可以挑一张让四套共用。
+   缩略图就是真图（同一张 jpg 缩到 46px 高），不做手工预览图 ——
+   别处再画一遍就会跟真身不一样。 */
+.walls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:9px 0 14px}
+.wl{
+  position:relative;padding:0;overflow:hidden;cursor:pointer;
+  border:1px solid var(--line);border-radius:10px;background:var(--card);
+  transition:border-color .16s var(--ease),box-shadow .16s var(--ease);
+}
+.wl:hover{border-color:var(--pri-line)}
+.wl.on{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri)}
+.wl>i{
+  display:block;height:44px;background-size:cover;background-position:center;
+  background-color:var(--chip);border-bottom:1px solid var(--line);
+}
+/* 「跟随皮肤」：把三套皮肤的默认底并排拼出来，一眼看出它代表三张。
+   两张图之间那条白缝靠伪元素画 —— 背景层之间没法加分隔线，
+   而 33.4% 的贴图本身又不会自己留缝。 */
+.wl[data-bg="auto"]>i{
+  position:relative;
+  background-image:url(/__wall/dawn.jpg),url(/__wall/mist.jpg),url(/__wall/glass.jpg);
+  background-size:33.4% 100%;background-repeat:no-repeat;
+  background-position:0 0,50% 0,100% 0;background-color:transparent;
+}
+.wl[data-bg="auto"]>i::after{
+  content:'';position:absolute;inset:0;
+  background:linear-gradient(90deg,
+    transparent 32.5%,rgba(255,255,255,.94) 32.5% 33.4%,
+    transparent 33.4% 65.8%,rgba(255,255,255,.94) 65.8% 66.7%,transparent 66.7%);
+}
+.wl>b{display:block;font-size:10.5px;font-weight:560;line-height:1.5;padding:3px 2px 4px;
+  text-align:center;color:var(--tx2);letter-spacing:0}
+.wl.on>b{color:var(--pri)}
+/* 选中勾：右上角一颗小圆点，比描边更容易一眼扫到 */
+.wl.on::after{
+  content:'';position:absolute;right:5px;top:5px;width:13px;height:13px;border-radius:50%;
+  background:var(--pri) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'><path d='M4 12.5l5.5 5.5L20 6.5'/></svg>") center/9px 9px no-repeat;
+  box-shadow:0 1px 3px rgba(0,0,0,.3);
+}
+.wl.no>i{opacity:.35}
+.wl.no{opacity:.55;cursor:not-allowed}
+/* 自定义那张的右下角「换一张」：不做二级菜单，点角标=换图，点中间=选它 */
+.wl-pick{
+  position:absolute;right:4px;bottom:27px;width:16px;height:16px;border-radius:5px;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+  background:rgba(20,24,32,.58);color:#fff;
+  box-shadow:0 1px 2px rgba(0,0,0,.25);
+}
+.wl-pick svg{width:9px;height:9px}
+.wl-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}
+.wl-empty>i{
+  background-image:none;
+  background:
+    repeating-linear-gradient(45deg,rgba(120,130,150,.13) 0 6px,transparent 6px 12px),
+    var(--chip);
+  display:flex;align-items:center;justify-content:center;
+}
+.wl-empty>i::before{content:'＋';font-size:16px;color:var(--tx3);line-height:1}
+/* 还没传过图时整格就是上传按钮 */
+.wl-upload{cursor:pointer}
+.wl-upload>input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;border:0;padding:0}
+.wl-upload:hover{border-color:var(--pri-line)}
+.bg-busy{position:relative}
+.bg-busy::before{
+  content:'';position:absolute;inset:0;border-radius:inherit;z-index:3;
+  background:rgba(255,255,255,.55) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'><circle cx='25' cy='25' r='18' fill='none' stroke='%23888' stroke-width='4' stroke-dasharray='26 88'><animateTransform attributeName='transform' type='rotate' from='0 25 25' to='360 25 25' dur='0.9s' repeatCount='indefinite'/></circle></svg>") center/22px 22px no-repeat;
+}
+
+/* 分段控件（主题 / 刷新间隔） */
+.seg{display:flex;gap:2px;padding:2px;background:var(--chip);border-radius:9px;flex:0 0 auto}
+.seg button{
+  height:26px;padding:0 9px;border:0;background:transparent;border-radius:7px;
+  font-size:11.5px;font-weight:520;color:var(--tx2);white-space:nowrap;
+  transition:background .15s var(--ease),color .15s var(--ease);
+}
+.seg button:hover{color:var(--tx)}
+.seg button.on{background:var(--pri-soft);color:var(--pri);font-weight:620}
+.seg button:focus-visible{outline:2px solid var(--pri);outline-offset:1px}
+
+/* 开关 */
+.sw{
+  width:42px;height:24px;flex:0 0 auto;padding:0;position:relative;
+  border:1px solid var(--line);background:var(--chip);border-radius:100px;
+  transition:background .18s var(--ease),border-color .18s var(--ease);
+}
+.sw::after{
+  content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+  background:var(--card);box-shadow:var(--sh1);transition:left .18s var(--ease),background .18s;
+}
+.sw[data-on="1"]{background:var(--pri-solid);border-color:transparent}
+.sw[data-on="1"]::after{left:20px;background:#fff}
+.sw:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+
+.btn-line{
+  height:30px;padding:0 12px;flex:0 0 auto;
+  border:1px solid var(--line);background:var(--card);border-radius:8px;
+  font-size:12px;font-weight:520;color:var(--tx2);
+  transition:border-color .15s var(--ease),background .15s var(--ease),color .15s var(--ease);
+}
+.btn-line:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+
+/* —— 布局编辑条 —— */
+.editbar{
+  position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));z-index:46;
+  transform:translateX(-50%);max-width:calc(100vw - 24px);
+  display:flex;align-items:center;gap:6px;padding:7px 8px 7px 14px;
+  background:color-mix(in srgb,var(--card) 92%,transparent);
+  border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh2);
+  backdrop-filter:blur(18px) saturate(1.6);-webkit-backdrop-filter:blur(18px) saturate(1.6);
+}
+.editbar[hidden]{display:none}
+
+/* —— 插件卡片（iframe 嵌插件页里的单卡）—— 2026-11-20 加
+   卡身不留内边距：iframe 自己铺满，里面的插件页只管渲染那张卡。 */
+.pxc .pxc-b{padding:0;overflow:hidden;flex:1 1 auto;min-height:0;position:relative}
+.pxc iframe{display:block;width:100%;height:100%;border:0;background:var(--card)}
+/* 还在加载时先铺一层淡的，避免白块闪一下 */
+.pxc .pxc-b::before{
+  content:"";position:absolute;inset:0;background:var(--card2);opacity:1;
+  transition:opacity .2s var(--ease);pointer-events:none;
+}
+.pxc.pxready .pxc-b::before{opacity:0}
+.pxc-x{
+  width:20px;height:20px;border:0;background:none;padding:0;border-radius:6px;cursor:pointer;
+  color:var(--tx3);font-size:14px;line-height:1;display:none;
+}
+body.editing .pxc-x{display:inline-flex;align-items:center;justify-content:center}
+.pxc-x:hover{background:var(--bad-soft);color:var(--bad)}
+
+/* 选择弹层 */
+.pin-list{display:flex;flex-direction:column;gap:10px;max-height:min(58vh,460px);overflow:auto}
+.pin-grp{border:1px solid var(--line2);border-radius:10px;padding:7px 8px 8px}
+.pin-gn{font-size:12px;font-weight:650;color:var(--tx);display:flex;align-items:baseline;gap:7px;padding:1px 2px 6px}
+.pin-gd{font-weight:400;font-size:10.5px;color:var(--tx3)}
+.pin-item{
+  display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;
+  padding:6px 8px;border-radius:7px;border:1px solid transparent;background:transparent;
+  font-family:inherit;font-size:12.5px;color:var(--tx);cursor:pointer;
+}
+.pin-item:hover{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
+.pin-item b{font-weight:560}
+.pin-item span{margin-left:auto;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.pin-empty{padding:16px 4px;text-align:center;font-size:12px;color:var(--tx3)}
+.eb-t{font-size:12px;color:var(--tx2);white-space:nowrap}
+.eb-sep{width:1px;height:18px;background:var(--line);margin:0 2px;flex:0 0 auto}
+.eb-b{
+  height:28px;padding:0 10px;border:1px solid transparent;background:transparent;border-radius:8px;
+  font-size:12px;font-weight:520;color:var(--tx2);white-space:nowrap;
+}
+.eb-b:hover{background:var(--chip);color:var(--tx)}
+.eb-b.pri{background:var(--pri-solid);color:#fff;box-shadow:var(--sh-pri)}
+.eb-b.pri:hover{background:var(--pri-solid);color:#fff;filter:brightness(1.06)}
+.eb-b b{font-variant-numeric:tabular-nums}
+
+/* 隐藏卡片池 */
+.hiddenpool{
+  position:fixed;left:50%;transform:translateX(-50%);z-index:46;
+  bottom:calc(72px + env(safe-area-inset-bottom));
+  display:flex;flex-wrap:wrap;gap:6px;justify-content:center;
+  padding:10px;max-width:min(720px,calc(100vw - 24px));
+  background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh2);
+}
+.hiddenpool[hidden]{display:none}
+.hiddenpool button{
+  height:30px;padding:0 11px;border:1px dashed var(--line);background:transparent;border-radius:9px;
+  font-size:12px;color:var(--tx2);
+}
+.hiddenpool button:hover{border-style:solid;border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.hp-empty{font-size:12px;color:var(--tx3);padding:2px 4px}
+
+/* 编辑态 */
+/* 编辑态。选择器一律按 [data-card] 认卡，不用 .card。
+   2026-11-19 起「今日」不是卡片了（搬进顶栏），所以这里不再有例外。 */
+body.editing [data-card]{
+  position:relative;cursor:grab;
+  /* 以前每张卡套一圈 1.5px 虚线（还 offset 3px），跟卡片自己的边框叠成双线，又碎又脏。
+     现在平时不动边框（全页 18 张卡都染紫 + 导轨，会变成一片紫线网），
+     只在鼠标进卡片时把描边染紫 —— 安静，且够明确。 */
+}
+body.editing [data-card]:hover{border-color:color-mix(in srgb,var(--pri) 55%,var(--line))}
+body.editing [data-card].dragging{opacity:.4}
+/* 编辑时卡片里的表单/链接不该响应点击，否则一按就进输入框、拖不动 */
+body.editing [data-card] :is(a,input,textarea,select,button){pointer-events:none}
+body.editing [data-card] .card-tools button{pointer-events:auto}
+body.editing [data-card] .cisw{pointer-events:auto;cursor:pointer}
+body.editing .card-h{cursor:grab}
+body.editing [data-card] :is(input,textarea){opacity:.62}
+/* 编辑条固定在底部，末行卡片的 ⤢ / × 会被压在它下面，编辑态先给它让出位置 */
+body.editing .grid{padding-bottom:76px}
+.card-tools{display:none;margin-left:6px;align-items:center;gap:2px;flex:0 0 auto}
+body.editing .card-tools{display:flex}
+.card-tools button{
+  width:22px;height:22px;padding:0;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--card);border-radius:6px;
+  font-size:11px;line-height:1;color:var(--tx2);
+}
+.card-tools button:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.card-tools button[data-mv="h"]{font-size:13px}
+.card-tools button[data-mv="h"]:hover{
+  border-color:color-mix(in srgb,var(--bad) 42%,transparent);background:var(--bad-soft);color:var(--bad);
+}
+/* 形态切换（2026-11-20 十二改）：不再单独占一颗按钮 —— **卡头那颗图标就是开关**。
+   点一下往下走一格：展开 → 胶囊 → 横条 → 展开。
+   十一改那颗小圆圈夹在「图标 → 名称」中间，两颗方块并排像两个同款按钮，
+   用户说违和，于是把它收进图标里：图标本来就是这张卡的身份，点它换形态不占地方。
+   图标画的是卡自己的图形，不能改成「点完会变成什么」，所以提示只靠 title /
+   aria-label（收成胶囊 / 收成横条 / 展开）＋ 鼠标进卡片时的一圈描边。 */
+.card-h .ci.cisw,.foldbar .ci.cisw{
+  border:0;padding:0;font:inherit;line-height:1;cursor:pointer;
+  -webkit-appearance:none;appearance:none;
+  transition:box-shadow .16s var(--ease),transform .16s var(--ease),background .14s var(--ease);
+}
+/* 描边走 inset，不改变 26px 的盒子 —— 一加外框，卡头就会往下挪 1.5px */
+[data-card]:hover .ci.cisw{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--pri) 30%,transparent)}
+.card-h .ci.cisw:hover,.foldbar .ci.cisw:hover{
+  background:color-mix(in srgb,var(--pri) 16%,var(--pri-soft));
+  box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--pri) 55%,transparent);
+  transform:scale(1.05);
+}
+.ci.cisw:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+@media(hover:none){.ci.cisw{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--pri) 22%,transparent)}}
+/* 改大小的把手：四边 + 四角，一共 8 个（2026-11-19 六改）。
+   以前只有右下角一颗，往上、往左都收不回去，宽高只能变大不能变小。
+   把手层本身不吃事件（pointer-events:none），只有 6px 边条 / 14px 角块可拖，
+   所以标题栏该能拖还是能拖。卡是 overflow:hidden，把手贴内侧放，探出去会被裁。 */
+body.editing [data-card]{position:relative}
+/* 把手（2026-11-20 八改：重做视觉）。
+   旧版是 5px 实心紫条 + 13px 紫方块、常驻 32% 不透明度 —— 一屏蓝条子，像贴了胶带。
+   现在：平时完全隐形，鼠标进卡片才淡入一圈细描边和八个把手；
+   边条是 26×3 的圆头短棒，四角是「白心蓝圈」的 8px 小圆点；
+   i 只当命中区（14px 厚，不用瞄得准），看得见的那一笔画在 ::before 上。 */
+.rsz{
+  display:none;position:absolute;inset:0;z-index:6;pointer-events:none;
+  border-radius:inherit;touch-action:none;
+}
+body.editing .rsz{display:block}
+.rsz i{position:absolute;pointer-events:auto;touch-action:none}
+.rsz i::before{
+  content:'';position:absolute;inset:0;margin:auto;
+  background:var(--pri);border-radius:99px;
+  opacity:0;transform:scale(.7);
+  transition:opacity .16s var(--ease),transform .16s var(--ease),background .16s var(--ease);
+}
+body.editing [data-card]:hover > .rsz i::before{opacity:.55;transform:scale(1)}
+.rsz i:hover::before,.rsz i.on::before{opacity:1;transform:scale(1.1)}
+/* 边条：只改一个方向，视觉是一条 26×3 的圆头短棒 */
+.rsz .rz-n,.rsz .rz-s{left:50%;width:64px;height:14px;margin-left:-32px}
+.rsz .rz-n{top:2px;cursor:ns-resize}
+.rsz .rz-s{bottom:2px;cursor:ns-resize}
+.rsz .rz-w,.rsz .rz-e{top:50%;height:64px;width:14px;margin-top:-32px}
+.rsz .rz-w{left:2px;cursor:ew-resize}
+.rsz .rz-e{right:2px;cursor:ew-resize}
+/* 那一笔：30×3 的圆头短棒，压在描边内侧 4px 处，像一枚小握把 */
+.rsz .rz-n::before,.rsz .rz-s::before{width:30px;height:3px}
+.rsz .rz-w::before,.rsz .rz-e::before{width:3px;height:30px}
+/* 角：同时改宽高。白心 + 1.6px 蓝圈的小圆点，比蓝方块干净，也不抢卡片内容 */
+.rsz .rz-nw,.rsz .rz-ne,.rsz .rz-sw,.rsz .rz-se{width:16px;height:16px}
+.rsz .rz-nw{top:0;left:0;cursor:nwse-resize}
+.rsz .rz-ne{top:0;right:0;cursor:nesw-resize}
+.rsz .rz-sw{bottom:0;left:0;cursor:nesw-resize}
+.rsz .rz-se{bottom:0;right:0;cursor:nwse-resize}
+.rsz :is(.rz-nw,.rz-ne,.rz-sw,.rz-se)::before{
+  width:8px;height:8px;border-radius:50%;background:var(--card);
+  box-shadow:inset 0 0 0 1.5px var(--pri),0 1px 2px rgba(10,14,26,.14);
+}
+.rsz :is(.rz-nw,.rz-ne,.rz-sw,.rz-se):hover::before{
+  background:var(--pri);box-shadow:inset 0 0 0 1.6px var(--pri),0 2px 6px rgba(10,14,26,.24);
+}
+/* 拖动中：别的把手退场，只留被拖那张卡的描边和投影，视线不散 */
+body.rszing .rsz i::before{opacity:0!important;transition:none}
+body.editing [data-card].rszing{
+  border-color:transparent;transition:none;
+  box-shadow:0 24px 48px -22px rgba(12,18,38,.5),0 0 0 1.5px var(--pri);
+}
+/* 触屏：手指没那么细，命中区和那一笔都放大，而且没有 hover，直接常显 */
+@media(hover:none){
+  .rsz .rz-n,.rsz .rz-s{width:96px;height:24px;margin-left:-48px}
+  .rsz .rz-w,.rsz .rz-e{height:96px;width:24px;margin-top:-48px}
+  .rsz .rz-n::before,.rsz .rz-s::before{width:40px;height:4px}
+  .rsz .rz-w::before,.rsz .rz-e::before{width:4px;height:40px}
+  .rsz .rz-nw,.rsz .rz-ne,.rsz .rz-sw,.rsz .rz-se{width:28px;height:28px}
+  .rsz :is(.rz-nw,.rz-ne,.rz-sw,.rz-se)::before{width:11px;height:11px}
+  body.editing .rsz i::before{opacity:.45;transform:scale(1)}
+}
+/* 拖动时统一游标由 JS 内联写（每个方向不一样），这里只禁选中 */
+body.rszing,body.rszing *{user-select:none!important}
+body.editing .card[data-empty="1"]{display:block}
+/* 拖动时跟在指尖的尺寸气泡 —— 只写「半列 · 3 格高」，不写像素 */
+/* 拖动时跟在指尖的尺寸气泡。数字放大加粗、单位压灰，
+   深底 + 一圈白色 hairline + 一点毛玻璃，浮在卡片上也不糊。 */
+.rztip{
+  position:fixed;z-index:95;pointer-events:none;
+  display:inline-flex;align-items:center;white-space:nowrap;
+  background:color-mix(in srgb,#0b1020 86%,transparent);color:#fff;
+  padding:5px 10px 6px;border-radius:11px;
+  font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;
+  box-shadow:0 12px 28px -12px rgba(8,12,28,.62),inset 0 0 0 1px rgba(255,255,255,.1);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  animation:tipIn .13s var(--ease) both;
+}
+@keyframes tipIn{from{opacity:0;transform:translateY(3px) scale(.96)}to{opacity:1;transform:none}}
+.rztip b{font-size:14px;font-weight:700;letter-spacing:-.01em}
+.rztip u{text-decoration:none;color:rgba(255,255,255,.46);font-size:10px;margin:0 4px 0 2px}
+.rztip s{text-decoration:none;color:rgba(255,255,255,.3);margin-right:4px}
+.rztip[hidden]{display:none}
+/* 拖拽落点占位：插在哪一目了然。它跟着被拖的卡占同样列数 / 行数（JS 写 data-w、--hcell），
+   不然一张 6 列的宽卡拖到半行会看着像「只占一格」。 */
+.drop-ph{
+  --hcell:2;grid-row:span var(--hcell);
+  border-radius:var(--r);
+  border:1.5px dashed var(--pri);background:var(--pri-soft);opacity:.55;
+}
+.drop-ph[data-w="1"]{grid-column:span 1}
+.drop-ph[data-w="2"]{grid-column:span 2}
+.drop-ph[data-w="3"]{grid-column:span 3}
+.drop-ph[data-w="4"]{grid-column:span 4}
+.drop-ph[data-w="5"]{grid-column:span 5}
+.drop-ph[data-w="6"]{grid-column:1/-1}
+.drop-ph.chip-ph{height:auto;border-radius:9px}
+
+/* —— 拖卡片换位置（2026-11-22 重做）——
+   旧版是 HTML5 DnD：占位块 **插进网格**，每 dragover 一次整页重排一次，
+   落点算的是「重排之后」的位置，于是占位块在两张卡之间来回跳 —— 就是那个频闪。
+   现在拖动期间网格一格都不重算：落点是一个绝对定位的虚线框，只改 left/top，
+   被拖的那张卡只降不透明度（不做 cloneNode 快照，iframe 卡克隆一次就是几 MB）。 */
+/* 被拖的那张：几乎不透明。之前用 .52，卡里卡外的文字互相透出来，
+   看着像重影/频闪 —— 其实什么也没重算。改用「投影 + 描边 + 轻放大」表达拖起。 */
+.card.dragsrc{
+  opacity:.97!important;scale:1.006;
+  transition:opacity .12s var(--ease),scale .12s var(--ease);
+  box-shadow:0 26px 52px -22px rgba(12,18,38,.56),0 6px 16px -10px rgba(12,18,38,.3),
+             0 0 0 1.5px var(--pri-line)!important;
+}
+.card.dragsrc > .rsz{display:none}
+body.carddrag,body.carddrag *{cursor:grabbing!important;-webkit-user-select:none!important;user-select:none!important}
+/* 这层遮罩是「不占内存」的关键：拖动期间鼠标永远在它上面，不会进 iframe。
+   插件卡的 iframe 一旦被指针划过，每次 pointermove 都要跨文档命中测试。 */
+.dragshade{position:fixed;inset:0;z-index:86;background:transparent;cursor:grabbing;touch-action:none}
+.slot-ph{
+  position:absolute;z-index:2;pointer-events:none;border-radius:var(--r);
+  border:1.5px dashed color-mix(in srgb,var(--pri) 52%,transparent);
+  background:color-mix(in srgb,var(--pri) 6%,transparent);
+  transition:left .13s var(--ease),top .13s var(--ease),width .13s var(--ease),height .13s var(--ease);
+}
+/* 页面视图（一条竖列）里落点是一条线，不是框：那儿只有「插在哪两张之间」 */
+.slot-ph.line{
+  height:3px!important;border:0;border-radius:99px;background:var(--pri);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 16%,transparent);
+}
+body.editing .card.moving{box-shadow:0 22px 46px -24px rgba(12,18,38,.46),0 0 0 1.5px var(--pri-line)}
+/* 空位块（2026-11-19 五改）：一张没有内容的虚线卡，1~6 列 × 1~40 行。
+   用户要「可以空格」—— 不靠 grid 的偶然留白，想留空就自己摆一个。 */
+.card.gapph{
+  background:transparent;box-shadow:none;
+  border:1.5px dashed var(--line2);position:relative;
+}
+.card.gapph:hover{border-color:var(--pri-line);background:transparent}
+body.editing .card.gapph{border-color:var(--pri-line);background:var(--pri-soft);cursor:grab}
+.gapph::after{
+  content:'空位';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  font-size:11.5px;color:var(--tx3);letter-spacing:.08em;pointer-events:none;
+}
+body.editing .gapph::after{color:var(--pri);opacity:.72}
+.gapph .gdel{
+  display:none;position:absolute;right:4px;top:4px;width:20px;height:20px;padding:0;
+  border:1px solid var(--line);background:var(--card);border-radius:6px;
+  font-size:12px;line-height:1;color:var(--tx3);z-index:7;
+}
+body.editing .gapph .gdel{display:block}
+.gapph .gdel:hover{border-color:var(--bad);background:var(--bad-soft);color:var(--bad)}
+
+/* 动效开关：关掉后不再有淡入上浮 */
+:root[data-motion="off"] *,:root[data-motion="off"] *::before,:root[data-motion="off"] *::after{
+  animation:none!important;transition:none!important;
+}
+
+@media(max-width:760px){
+  /* 窄屏顶栏只有一行：副标题让位给按钮。同步文字留着 —— 这一行现在够宽（
+     今日条已经换到第二行），只留一个绿点反而像掉了字。 */
+  .brand-tx i{display:none}
+  /* 插件条一屏放不下：右边淡出，提示还能往左划 */
+  .appbar-in{
+    -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);
+    mask-image:linear-gradient(90deg,#000 calc(100% - 26px),transparent);
+  }
+  .pill.sync{padding:0 2px;border:0;background:transparent;box-shadow:none}
+  .meta{gap:6px}
+  .tools{gap:5px}
+  .icon{width:30px;height:30px}
+  .drawer{width:100%;max-width:100%;border-left:0}
+  .editbar{padding:6px 7px 6px 11px;gap:4px}
+  .eb-t{font-size:11px}
+  .eb-sep{display:none}
+  .eb-b{padding:0 8px;font-size:11.5px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+
+/* ============ 记账卡（2026-11-18 加） ============
+   一件商品＝一张小展示卡：产品图 + 名称 + 平台·日期 + 价格。
+   上面一行是钱（一共花的 / 卖回来的 / 净支出），钱的说数不看列表。
+   收窄靠容器查询：这卡可能躺在 400px 的列里，也可能被拉成通栏。 */
+.card.lg{container-type:inline-size}
+.lg-drop{

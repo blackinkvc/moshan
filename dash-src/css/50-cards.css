@@ -1,0 +1,631 @@
+  margin-left:auto;display:inline-flex;align-items:center;gap:4px;
+  height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--pri-line);
+  background:var(--pri-soft);color:var(--pri);font-size:11.5px;font-weight:600;font-family:inherit;
+  transition:background .16s var(--ease),color .16s var(--ease),border-color .16s var(--ease);
+}
+.lg-drop:hover{background:var(--pri-solid);border-color:var(--pri-solid);color:#fff}
+.lg-drop[disabled]{opacity:.55;pointer-events:none}
+.lg-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:12px 15px 10px}
+.lg-stats>div{min-width:0}
+.lg-stats b{
+  display:block;font-size:15.5px;font-weight:680;letter-spacing:-.012em;line-height:1.15;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.lg-stats b.ok{color:var(--ok)}
+.lg-stats span{display:block;font-size:10.5px;color:var(--tx3);margin-top:3px;line-height:1.2}
+.lg-grid{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px 10px;padding:2px 15px 4px;
+}
+.lg-item{
+  display:flex;flex-direction:column;gap:6px;min-width:0;text-align:left;
+  background:none;border:0;padding:0;border-radius:11px;font-family:inherit;color:inherit;
+}
+.lg-pic{
+  position:relative;display:block;aspect-ratio:1;border-radius:11px;overflow:hidden;
+  background:var(--card2);border:1px solid var(--line2);
+  transition:transform .18s var(--ease),border-color .18s var(--ease),box-shadow .18s var(--ease);
+}
+.lg-pic img{width:100%;height:100%;object-fit:contain;display:block}
+.lg-item:hover .lg-pic{border-color:var(--pri-line);box-shadow:var(--sh2);transform:translateY(-1px)}
+.lg-item:active .lg-pic{transform:none}
+.lg-pic.nf{display:grid;place-items:center;color:var(--tx3);font-size:10.5px;gap:4px}
+.lg-pic.nf svg{width:20px;height:20px;opacity:.5}
+.lg-info{display:flex;flex-direction:column;gap:4px;min-width:0}
+/* 奇数张时最后一张摊成整行：2 列网格里剩一个空位，比留白更像画错 */
+.lg-item.wide{grid-column:1/-1;flex-direction:row;align-items:center;gap:12px;text-align:left}
+.lg-item.wide .lg-pic{width:112px;flex:0 0 auto;aspect-ratio:1}
+.lg-item.wide .lg-info{flex:1}
+.lg-item.sold .lg-pic img{filter:grayscale(.35);opacity:.92}
+.lg-warn{
+  position:absolute;right:7px;top:7px;width:7px;height:7px;border-radius:50%;
+  background:var(--warn);box-shadow:0 0 0 2.5px var(--card);
+}
+.lg-badge{
+  position:absolute;left:6px;top:6px;font-style:normal;font-size:10px;font-weight:600;
+  padding:2px 6px;border-radius:6px;line-height:1.35;
+  background:rgba(12,15,24,.62);color:#fff;backdrop-filter:blur(3px);
+}
+.lg-nm{
+  font-size:12.5px;font-weight:566;line-height:1.35;color:var(--tx);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.lg-sub{
+  display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.lg-sub i{font-style:normal;width:2px;height:2px;border-radius:50%;background:currentColor;opacity:.6;flex:0 0 auto}
+.lg-pr{display:flex;align-items:baseline;gap:6px;font-size:12.5px;font-weight:650;font-variant-numeric:tabular-nums}
+.lg-pr em{font-style:normal;font-size:10.5px;font-weight:600}
+/* 盈亏按国内习惯：赚了红、亏了绿（不是语义色，别改成 --ok/--bad 互换） */
+.lg-pr em.up{color:var(--bad)}
+.lg-pr em.dn{color:var(--ok)}
+.lg-pr em.fl{color:var(--tx3);font-weight:500}
+.lg-empty{
+  margin:12px 15px;padding:24px 18px;border:1.5px dashed var(--line);
+  border-radius:var(--r-sm);background:var(--card2);text-align:center;
+}
+.lg-empty svg{width:26px;height:26px;color:var(--tx3);margin-bottom:8px}
+.lg-empty b{display:block;font-size:13px;font-weight:620}
+.lg-empty span{display:block;font-size:11.5px;color:var(--tx2);line-height:1.5;margin:5px 0 12px}
+.lg-foot{
+  display:flex;align-items:center;gap:10px;padding:10px 15px 12px;
+  border-top:1px solid var(--line2);margin-top:6px;
+  font-size:11px;color:var(--tx3);
+}
+.lg-foot .sp{flex:1}
+/* 这三样都是 flex/inline-flex，[hidden] 顶不掉，得明说 */
+.lg-foot[hidden],.lg-stats[hidden],.lg-drop[hidden]{display:none}
+.lg-foot button{background:none;border:0;padding:0;font-size:11px;color:var(--pri);font-family:inherit}
+.lg-foot button:hover{text-decoration:underline}
+.card.lg.busy .lg-grid,.card.lg.busy .lg-empty{opacity:.45;transition:opacity .2s}
+.lg-busybar{
+  display:flex;align-items:center;gap:8px;padding:0 15px 8px;font-size:11.5px;color:var(--pri);
+}
+.lg-busybar[hidden]{display:none}
+.lg-busybar .sp2{
+  width:12px;height:12px;border-radius:50%;flex:0 0 auto;
+  border:1.6px solid var(--pri-line);border-top-color:var(--pri);
+  animation:lgspin .8s linear infinite;
+}
+@keyframes lgspin{to{transform:rotate(360deg)}}
+.card.lg.dragging{outline:2px dashed var(--pri);outline-offset:-6px}
+@container (max-width:360px){
+  .lg-grid{grid-template-columns:1fr}
+  /* 半列只有 ~200px：三个金额挤在一行会把标签压成两截，字号降一档 */
+  .lg-stats b{font-size:13px;letter-spacing:-.02em}
+  .lg-stats span{font-size:10px}
+  /* 整行横向卡在这个宽度下没地方写字，退回竖排 */
+  .lg-item.wide{grid-column:auto;flex-direction:column;gap:6px}
+  .lg-item.wide .lg-pic{width:100%}
+}
+
+/* —— 记账抽屉（详情 / 编辑）—— */
+.lg-dr .dr-b{padding:0 18px 18px}
+.lg-shot{
+  position:relative;margin:14px 0 2px;aspect-ratio:4/3;border-radius:12px;overflow:hidden;
+  background:var(--card2);border:1px solid var(--line2);display:grid;place-items:center;
+}
+.lg-shot img{width:100%;height:100%;object-fit:contain}
+.lg-shot .ph{font-size:11.5px;color:var(--tx3);text-align:center;line-height:1.6;padding:0 20px}
+.lg-shot-btns{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+.lg-shot-btns button{
+  height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--line);
+  background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--tx2);
+  font-size:11px;font-family:inherit;backdrop-filter:blur(6px);
+}
+.lg-shot-btns button:hover{border-color:var(--pri-line);color:var(--pri);background:var(--card)}
+.lg-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lg-sell{
+  margin-top:16px;padding:12px 12px 13px;border:1px solid var(--line);
+  border-radius:var(--r-sm);background:var(--card2);
+}
+.lg-sell .lg-swt{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:560;cursor:pointer;user-select:none}
+.lg-sell .lg-swt input{width:15px;height:15px;accent-color:var(--pri-solid);margin:0}
+.lg-sell .lg-sellf{margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lg-pnlbig{
+  margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);
+  font-size:12px;color:var(--tx2);display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;
+}
+.lg-pnlbig b{font-size:14px;font-weight:680;font-variant-numeric:tabular-nums}
+.lg-pnlbig b.up{color:var(--bad)}
+.lg-pnlbig b.dn{color:var(--ok)}
+.lg-drf{display:flex;align-items:center;gap:8px;padding:11px 18px calc(11px + env(safe-area-inset-bottom));
+  border-top:1px solid var(--line2);background:var(--card)}
+.lg-drf .sp{flex:1}
+.lg-drf .del{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 30%,transparent)}
+.lg-drf .del:hover{background:var(--bad-soft);border-color:var(--bad);color:var(--bad)}
+.lg-drf .del.armed{background:var(--bad);border-color:var(--bad);color:#fff}
+.lg-note{min-height:96px;resize:vertical;line-height:1.55}
+.lg-tag{
+  display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 6px;border-radius:5px;
+  font-size:10px;font-weight:600;background:var(--warn-soft);color:var(--warn);vertical-align:1px;
+}
+
+/* ---- 卡片标题即入口（2026-11-19 改）----
+   原来在标题右边挂一颗「↗ 进入」胶囊，跟状态数字挤同一行，看着像个多余的按钮。
+   现在把图标和名字合成一个链接：名字本身就能点，箭头只是「能点」的提示。
+   服务型卡是 button（点了现解析地址，没起先拉起），内容型是 a（能中键新标签开）。 */
+.cto{
+  flex:0 1 auto;min-width:0;display:inline-flex;align-items:center;gap:9px;
+  margin:-4px -7px;padding:4px 7px;border-radius:8px;
+  font:inherit;font-weight:inherit;letter-spacing:inherit;line-height:1.4;
+  color:inherit;text-align:left;text-decoration:none;background:none;border:0;
+  cursor:pointer;
+}
+.cto i{display:inline-flex;flex:0 0 auto;margin-left:-3px;opacity:.42;transition:opacity .15s,transform .15s}
+.cto i svg{width:12px;height:12px}
+@media (hover:hover){
+  .cto:hover{color:var(--pri);background:var(--pri-soft)}
+  .cto:hover i{opacity:1;transform:translate(1.5px,-1.5px)}
+}
+.cto:focus-visible{color:var(--pri);outline:2px solid var(--pri-line);outline-offset:2px}
+.cto:focus-visible i{opacity:1}
+
+/* ---- 内容页（?v=more）----
+   待办 / 行程 / 日记 / 备忘 / 记账 / 任务清单 / 智能设备 / 工作流水 / 新闻磁盘 / 我的应用
+   十张「就是口袋自己数据」的卡合到一页：两列、卡片放开高度；服务型卡片不在这页出现
+   （它们各自有独立页面，从卡片的「进入」直接过去）。 */
+/* 顶栏在页面视图里留着当 tab 栏（切页用），主看板收掉 */
+body.v-more .topzone,
+body.v-more .grid{display:none!important}
+/* 每一页都能改卡片大小（2026-11-20 十六改）：原来只有巡检页例外，
+   用户要求「本机工作 / 工作流水 / 系统巡检 / 设备空间 各页都要跟主页一样」，
+   于是这里不再按页开关 —— 顶栏那颗「调整卡片大小 / 布局」在页面视图里常驻。 */
+body.v-more main{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));
+  grid-auto-rows:var(--row);gap:var(--ggap);align-items:stretch;
+  max-width:1280px;margin:0 auto;padding:14px 20px calc(56px + env(safe-area-inset-bottom));
+}
+/* .more-wrap 退成 display:contents：卡片重新变成 main 的网格项，
+   data-w（1~6 列）和 --hcell（几行）照旧生效，跟首页同一张方格纸 */
+body.v-more .more-wrap{display:contents}
+body.v-more .more-hero,
+body.v-more .page-tabs{grid-column:1/-1}
+/* 窄屏收列：`body.v-more main` 权重比通用那段 `main{...}` 高，
+   不加这里的话 420px 宽还硬排 6 列（每列 52px，字全挤成竖条） */
+@media (max-width:1180px){
+  body.v-more main{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  body.v-more main{grid-template-columns:minmax(0,1fr)}
+  body.v-more .more-wrap > .card{grid-column:1/-1 !important}
+}
+/* 当前这一页对应的胶囊亮着：切页时不用猜自己在哪 */
+body[data-page="flow"] .app-b[data-page="flow"],
+body[data-page="host"] .app-b[data-page="host"],
+body[data-page="dev"] .app-b[data-page="dev"],
+body[data-page="nest"] .app-b[data-page="nest"],
+body[data-page="ops"] .app-b[data-page="ops"]{
+  background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri);
+}
+.more-hero{display:flex;align-items:center;gap:10px;margin:2px 0 14px;flex-wrap:wrap}
+.more-hero .mb{
+  display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:9px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);
+  font-size:12px;font-weight:600;text-decoration:none;
+}
+.more-hero .mb:hover{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
+.more-hero .mt{font-size:13px;font-weight:650;color:var(--tx)}
+.more-hero .mn{font-size:11.5px;color:var(--tx3);margin-left:auto}
+@media(max-width:760px){.more-hero .mn{display:none}}   /* 窄屏下面已经有同一份胶囊了 */
+/* 页内一级/二级胶囊：页面之间切换、以及「工作流水」里那几个功能 */
+.page-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 14px}
+.page-tabs .pt{
+  display:inline-flex;align-items:center;height:26px;padding:0 11px;border-radius:999px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);
+  font-size:12px;font-weight:580;text-decoration:none;white-space:nowrap;
+}
+.page-tabs .pt:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.page-tabs .pt.on{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
+.page-tabs .pt.sub{font-weight:520;opacity:.9}
+.page-tabs .pt-sep{width:1px;height:16px;background:var(--line);margin:0 4px;flex:0 0 auto}
+/* 整页内嵌的页（虫巢思维，2026-11-29）：页壳/标签/回工作台都跟别的页一样，
+   中间那块就是插件本体 —— 它自己有一套界面，重画一遍只会变成两份不同步的实现。 */
+.more-emb{grid-column:1/-1;display:flex;flex-direction:column;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+  height:calc(100vh - 210px);min-height:520px}
+.more-emb .me-h{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:9px 12px;
+  border-bottom:1px solid var(--line2);background:var(--card2)}
+.more-emb .me-h b{font-size:12.5px;font-weight:660;white-space:nowrap}
+.more-emb .me-s{font-size:11.5px;color:var(--tx3);min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.more-emb .me-st{margin-left:auto;font-size:11.5px;color:var(--tx3);white-space:nowrap}
+.more-emb .me-b{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);font-size:11.5px;
+  font-family:inherit;text-decoration:none;cursor:pointer;white-space:nowrap}
+.more-emb .me-b:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+/* `hidden` 是 UA 的 display:none，被上面 display:inline-flex 盖掉了 ——
+   不加这条，「启动它」永远挂在那儿（虫巢明明在线也让人以为没开）。 */
+.more-emb .me-b[hidden]{display:none}
+.more-emb .me-f{flex:1 1 auto;min-height:0;background:var(--bg)}
+.more-emb iframe{display:block;width:100%;height:100%;border:0}
+@media (max-width:760px){.more-emb{height:calc(100vh - 240px);min-height:420px}}
+/* 内容页里这些卡片本身就是「目的地」，标题再指向自己只会让人以为点坏了：
+   箭头收掉、不可点，但名字还得留着当标题 */
+body.v-more .more-wrap .cto{pointer-events:none;cursor:default}
+body.v-more .more-wrap .cto i{display:none}
+.more-wrap{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+/* 这页的目的就是「看得完」，原来那几处为了塞进首页而设的限高都放开 */
+.more-wrap #atkList,.more-wrap .gt-scroll{max-height:none}
+.more-wrap #diary{max-height:none;min-height:190px}
+.more-wrap #todoList,.more-wrap #memoList{max-height:none}
+/* 记账原本固定两列：整行铺开后一件东西占半个屏幕，图还空着就很难看 —— 按宽度自动多列 */
+.more-wrap .lg-grid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
+@media (max-width:860px){
+  body.v-more main{padding:12px 12px calc(56px + env(safe-area-inset-bottom))}
+}
+/* —— 页面视图的方格纸现在所有页共用（2026-11-20 十六改），
+   下面那套 ops 专用规则已并进上面一段，不再重复 —— */
+
+
+/* ============ 文件传输助手（照微信那个做的） ============
+   规矩跟微信一样：只有一个方向 —— 你发，它收。所以气泡一律靠右，
+   左边永远空着。这不是「对话」，别改成左右分开的聊天界面。
+   数据在 <数据根>/14-传输/：消息.jsonl（只追加）+ 文件/年月/。 */
+.tf{display:flex;flex-direction:column;min-height:0;
+  --tf-bub:#d8f6c6;--tf-bub-tx:#16260f;--tf-in-bub:#ffffff;--tf-soft:#f2f3f7}
+:root[data-theme="dark"] .tf{--tf-bub:#2b4433;--tf-bub-tx:#e0f2e4;--tf-in-bub:#232833;--tf-soft:#11151c}
+.tf-body{
+  flex:1 1 auto;overflow:auto;overscroll-behavior:contain;
+  height:296px;min-height:170px;padding:10px 12px 8px;
+  background:var(--tf-soft);border-top:1px solid var(--line2);
+  transition:background .18s var(--ease);
+}
+.tf-body.tf-drop{background:var(--pri-soft)}
+/* 推送失败条：卡片照常说「发送成功」，但东西没到手机 —— 这条必须出现在人眼前。
+   2026-11-21 就是没这条：图片全被微信拒（sendMessage ret=-2 prepare failed），
+   页面一片正常，人要翻手机才发现「传输助手挂了」。琥珀色而不是红色：
+   东西还在传输助手里，只是没送出去，不是丢了。 */
+.tf-push{background:var(--warn-soft);border-top:1px solid var(--line2)}
+.tf-push[hidden]{display:none}
+.tfp-h{display:flex;align-items:center;gap:6px;width:100%;padding:6px 13px;
+  border:0;background:none;font:inherit;font-size:12px;color:var(--tx2);
+  text-align:left;cursor:pointer}
+.tfp-h b{color:var(--warn);font-weight:650;white-space:nowrap}
+/* 390 下这句会被压成「没推到手 / 机」两行 —— 固定的字一律 nowrap，
+   让它去挤后面那段可省略的文件名 */
+.tfp-h > span{white-space:nowrap}
+.tfp-h .why{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tfp-h i{flex:0 0 auto;margin-left:auto;font-style:normal;color:var(--tx3);
+  transition:transform .16s var(--ease)}
+.tfp-h[aria-expanded="true"] i{transform:rotate(90deg)}
+.tfp-b{padding:2px 13px 9px;font-size:11.5px;color:var(--tx2);line-height:1.7}
+.tfp-b[hidden]{display:none}
+.tfp-b .wrow{display:grid;grid-template-columns:32px 1fr;gap:8px}
+.tfp-b .wrow + .wrow{margin-top:3px}
+.tfp-b .wk{color:var(--tx3);font-weight:600;white-space:nowrap}
+.tfp-b .wv.fx{white-space:pre-line}
+.tfp-act{display:flex;align-items:center;gap:9px;margin-top:7px;padding-left:40px}
+.tfp-re{font:inherit;font-size:11.5px;color:var(--warn);cursor:pointer;
+  background:var(--card);border:1px solid var(--line);border-radius:7px;padding:2px 10px;
+  transition:background .16s var(--ease)}
+.tfp-re:hover{background:var(--chip)}
+.tfp-re:disabled{opacity:.5;cursor:default}
+.tfp-tip{font-size:11px;color:var(--tx3)}
+.tf-in{display:flex;flex-direction:column;gap:9px;max-width:760px;margin:0 auto;min-height:100%}
+.tf-day{align-self:center;font-size:11px;color:var(--tx3);background:var(--chip);
+  padding:2px 9px;border-radius:9px;margin:2px 0 1px}
+/* 群聊式左右分栏（2026-11-20 十四改）：本机发的靠右，别的设备发来的靠左。
+   判据只有一条 —— src 在 TF_SELF 白名单里就是本机，其余一律算「外面来的」，
+   所以以后加新设备（新 src）不用动这里，消息自动落到左边。 */
+.tf-row{display:flex;align-items:flex-start;gap:8px}
+.tf-row.out{justify-content:flex-end}
+.tf-stack{display:flex;flex-direction:column;gap:3px;min-width:0;max-width:86%}
+.tf-row.out .tf-stack{align-items:flex-end}
+.tf-row.in .tf-stack{max-width:calc(100% - 32px)}
+/* 设备头像：只有外面来的才有。本机发的像微信群聊那样不带头像 */
+.tf-av{
+  flex:0 0 auto;width:24px;height:24px;border-radius:7px;margin-top:16px;
+  display:grid;place-items:center;font-size:10.5px;font-weight:700;line-height:1;
+}
+.tf-time{font-size:10.5px;color:var(--tx3);letter-spacing:.2px;padding-right:2px}
+.tf-bub{
+  max-width:100%;padding:8px 11px;border-radius:12px 12px 3px 12px;
+  background:var(--tf-bub);color:var(--tf-bub-tx);
+  font-size:13px;line-height:1.55;word-break:break-word;white-space:pre-wrap;
+}
+/* 外面来的：白底描边、左下角收尖 —— 跟右边那颗绿气泡一眼分得开 */
+.tf-row.in .tf-bub{
+  background:var(--tf-in-bub);color:var(--tx);border:1px solid var(--line);
+  border-radius:12px 12px 12px 3px;
+}
+/* 链接 / 文件 / 音视频卡也是一颗气泡：靠哪边就收哪边的下角，不然左边那颗看着像浮在半空 */
+.tf-row.out .tf-link,.tf-row.out .tf-file,.tf-row.out .tf-media{border-bottom-right-radius:3px}
+.tf-row.in  .tf-link,.tf-row.in  .tf-file,.tf-row.in  .tf-media{border-bottom-left-radius:3px}
+.tf-bub a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.tf-img{max-width:min(200px,100%);max-height:168px;border-radius:11px;display:block;
+  cursor:zoom-in;border:1px solid rgba(0,0,0,.06);background:var(--card)}
+:root[data-theme="dark"] .tf-img{border-color:rgba(255,255,255,.08)}
+.tf-media{max-width:100%;border-radius:11px;background:var(--card);border:1px solid var(--line);padding:6px}
+.tf-media video,.tf-media audio{display:block;width:100%;max-width:280px;border-radius:8px}
+.tf-file{
+  display:flex;align-items:center;gap:9px;width:min(288px,100%);
+  padding:9px 10px;border-radius:11px;background:var(--card);
+  border:1px solid var(--line);color:var(--tx);text-decoration:none;
+  transition:border-color .16s var(--ease),box-shadow .16s var(--ease);
+}
+.tf-file:hover{border-color:var(--pri-line);box-shadow:var(--sh1)}
+.tf-ico{
+  flex:0 0 auto;width:34px;height:40px;border-radius:6px;display:grid;place-items:center;
+  background:var(--chip);color:var(--tx2);font-size:9.5px;font-weight:700;letter-spacing:.3px;
+  text-transform:uppercase;
+}
+.tf-fmain{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.tf-fname{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tf-fmeta{font-size:11px;color:var(--tx3)}
+.tf-link{
+  display:block;width:min(320px,100%);padding:9px 11px;border-radius:11px;
+  background:var(--card);border:1px solid var(--line);text-decoration:none;color:var(--tx);
+}
+.tf-link:hover{border-color:var(--pri-line)}
+.tf-lhost{font-size:11px;color:var(--pri);font-weight:650;margin-bottom:3px}
+.tf-lurl{font-size:11.5px;color:var(--tx2);word-break:break-all;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* 操作条：桌面悬停才出，触屏（hover:none）常显 —— 手机上没地方悬停 */
+.tf-acts{display:flex;gap:2px;opacity:0;transition:opacity .14s var(--ease)}
+.tf-row:hover .tf-acts,.tf-row:focus-within .tf-acts{opacity:1}
+@media (hover:none){.tf-acts{opacity:1}}
+.tf-acts button{
+  border:0;background:none;padding:1px 4px;border-radius:5px;
+  font-size:10.5px;color:var(--tx3);cursor:pointer;
+}
+.tf-acts button:hover{color:var(--pri);background:var(--pri-soft)}
+.tf-acts button.del:hover{color:var(--bad);background:var(--bad-soft)}
+.tf-empty{padding:22px 8px;text-align:center;color:var(--tx3);font-size:12px;line-height:1.75}
+/* 一条都没有的时候别占着一整屏高度：这块地方本来就该让给待办 */
+.tf.tf-none .tf-body{height:172px;min-height:172px}
+.tf-empty b{display:block;color:var(--tx2);font-size:12.5px;margin-bottom:3px;font-weight:600}
+/* 输入区：跟微信底部那一行一样 —— 附件、输入框、发送 */
+.tf-bar{display:flex;align-items:flex-end;gap:7px;padding:8px 11px;background:var(--card)}
+.tf-clip{
+  flex:0 0 auto;width:30px;height:30px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card2);color:var(--tx2);cursor:pointer;display:grid;place-items:center;
+}
+.tf-clip:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.tf-clip svg{width:15px;height:15px}
+.tf-bar textarea{
+  flex:1;min-width:0;resize:none;border:1px solid var(--line);border-radius:9px;
+  background:var(--card2);color:var(--tx);font:inherit;font-size:12.5px;line-height:1.5;
+  padding:6px 9px;max-height:88px;min-height:30px;outline:none;
+}
+.tf-bar textarea:focus{border-color:var(--pri-line);background:var(--card)}
+.tf-bar textarea::placeholder{color:var(--tx3)}
+.tf-send{
+  flex:0 0 auto;height:30px;padding:0 12px;border-radius:8px;border:1px solid transparent;
+  background:var(--pri-solid);color:#fff;font-size:12px;font-weight:600;cursor:pointer;
+}
+.tf-send:hover{filter:brightness(1.08)}
+.tf-send:disabled{opacity:.5;cursor:default}
+:root[data-theme="dark"] .tf-send{color:#0b0d12}
+.tf-hint{font-size:10.5px;color:var(--tx3);padding:0 11px 7px;background:var(--card)}
+/* 点图放大：整屏一层，点空白关掉 */
+.tf-view{position:fixed;inset:0;z-index:90;background:rgba(8,10,14,.82);
+  display:none;align-items:center;justify-content:center;padding:24px;cursor:zoom-out}
+.tf-view.on{display:flex}
+.tf-view img{max-width:100%;max-height:100%;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+/* 内容页：聊天区跟着卡片高度走（2026-11-20 十六改）
+   以前这里写 calc(100vh - 300px) —— 那是「两列 + 卡片高度随内容」时代的算法。
+   现在卡片自己有几行由 --hcell 定，聊天区再按 vh 算就会顶出卡片（拖小了尤其明显），
+   所以改成 flex:1 撑满卡片剩下的地方，拖大拖小都对。 */
+body.v-more .more-wrap > .card[data-card="transfer"] .tf-body{height:auto;flex:1 1 auto;min-height:120px}
+body.v-more .more-wrap > .card[data-card="transfer"] .tf-bub{font-size:13.5px}
+body.v-more .more-wrap > .card[data-card="transfer"] .tf-img{max-height:260px;max-width:min(300px,100%)}
+body.v-more .tf-acts{opacity:1}
+/* 内容页卡片是整行铺开的，气泡那列不用跟着拉到 760 —— 左右都空着反而像丢了半页 */
+body.v-more .more-wrap > .card[data-card="transfer"] .tf-in{max-width:620px}
+/* 一条都没有时也别撑满：卡片拖高了自己会留白，但别让空态也按满高算 */
+body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180px;min-height:180px;flex:0 0 auto}
+@media (max-width:700px){
+  .tf-body{height:250px}
+}
+
+/* ---- 每日简报（2026-11-21）----
+   五段账收在一张卡里：中台 / 昨日 token / 工作与计划 / 新闻 / 关注。
+   这一段最怕的是「一屏字」—— 五段全展开就是八百字。所以每段默认只留一行
+   摘要（点标题展开），第一段默认开着：早上进来第一眼要看到服务活没活。
+   推送那边是另一套：一段一条微信，见 pocket/brief.py。 */
+.bf-bar{display:flex;align-items:center;gap:7px;padding:0 11px 9px;flex-wrap:wrap}
+.bf-sel{
+  height:26px;border-radius:8px;border:1px solid var(--line);background:var(--card2);
+  color:var(--tx2);font:inherit;font-size:11.5px;padding:0 6px;cursor:pointer;outline:none;
+}
+.bf-sel:hover{border-color:var(--pri-line);color:var(--pri)}
+.bf-btn{
+  height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card2);color:var(--tx2);font:inherit;font-size:11.5px;cursor:pointer;
+}
+.bf-btn:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.bf-btn:disabled{opacity:.45;cursor:default}
+.bf-btn.pri{background:var(--pri-solid);border-color:transparent;color:#fff;font-weight:600}
+.bf-btn.pri:hover{filter:brightness(1.08);background:var(--pri-solid);color:#fff}
+:root[data-theme="dark"] .bf-btn.pri{color:#0b0d12}
+.bf-body{display:flex;flex-direction:column;gap:6px;padding:0 11px 11px}
+.bf-sec{border:1px solid var(--line);border-radius:10px;background:var(--card2);overflow:hidden}
+.bf-h{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;user-select:none}
+.bf-h:hover{background:var(--card)}
+.bf-n{
+  flex:0 0 auto;width:17px;height:17px;border-radius:50%;background:var(--pri-soft);
+  color:var(--pri);font-size:9.5px;font-weight:700;display:grid;place-items:center;
+}
+.bf-t{font-size:12.5px;font-weight:600;color:var(--tx);white-space:nowrap}
+.bf-s{
+  margin-left:auto;font-size:11px;color:var(--tx3);text-align:right;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:56%;
+}
+.bf-dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.bf-dot.warn{background:var(--warn)}
+.bf-l{
+  display:none;padding:1px 10px 9px 35px;font-size:12px;line-height:1.66;
+  color:var(--tx2);white-space:pre-wrap;word-break:break-word;
+  font-variant-numeric:tabular-nums;
+}
+.bf-sec.on .bf-l{display:block}
+.bf-sec.on .bf-h{background:var(--card);border-bottom:1px solid var(--line2)}
+.bf-empty{padding:16px 10px;text-align:center;color:var(--tx3);font-size:12px;line-height:1.8}
+
+/* ============ 节奏卡组（2026-11-22）============
+   月相 / 时间投入 / 活跃时段 / 知识地层 / 知识指数，五张卡同一套语言：
+   只用 --pri 一族 + 灰阶，不引第二套配色；数据全部来自 /api/pulse。
+   卡片宽高由 data-w / data-h 决定（高度是整数轨道），主体自己滚。 */
+.card[data-card="moon"],.card[data-card="hwtime"],.card[data-card="hwhour"],
+.card[data-card="hwstrat"],.card[data-card="hwindex"]{container-type:inline-size}
+
+/* —— 月相 —— */
+.mn-body{padding:4px 12px 4px;display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-height:0;overflow:auto}
+.mn-wk,.mn-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.mn-grid{flex:1 1 auto;grid-auto-rows:minmax(0,1fr);align-content:stretch}
+.mn-wk{font-size:9px;color:var(--tx3);text-align:center;line-height:1.15;flex:0 0 auto}
+.mn-cell{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;
+  padding:1px 0;border-radius:7px;min-width:0;min-height:0}
+.mn-cell.today{background:var(--pri-soft);box-shadow:inset 0 0 0 1px var(--pri-line)}
+.mn-cell.void{visibility:hidden}
+.mn-cell svg{width:24px;height:24px;display:block}
+.mn-cell i{font-style:normal;font-size:8px;line-height:1;color:var(--tx3);font-variant-numeric:tabular-nums}
+.mn-cell.today i{color:var(--pri);font-weight:700}
+.mn-cell.hot i{color:var(--tx2)}
+.mn-leg{display:flex;align-items:center;gap:5px;font-size:9.5px;color:var(--tx3);line-height:1.3;flex:0 0 auto}
+.mn-leg svg{width:13px;height:13px;flex:0 0 auto}
+.mn-leg .sp{flex:1}
+.mn-leg b{font-weight:600;color:var(--tx2);font-variant-numeric:tabular-nums}
+.mn-nav{
+  width:19px;height:19px;border:1px solid var(--line);border-radius:6px;background:var(--card);
+  color:var(--tx3);font:inherit;font-size:12px;line-height:1;display:grid;place-items:center;padding:0;
+}
+.mn-nav:hover:not(:disabled){border-color:var(--pri-line);color:var(--pri)}
+.mn-nav:disabled{opacity:.3;cursor:default}
+.mn-empty{padding:20px 8px;text-align:center;color:var(--tx3);font-size:12px}
+/* 空态（筛到没记录的范畴）：卡片是固定 5 行高，一句话堆在顶上会像「加载失败」，
+   撑满整块再居中，才读得出「这摊就是没数据」 */
+.pz-blank{flex:1 1 auto;display:flex;align-items:center;justify-content:center;
+  text-align:center;line-height:1.7;padding:0 20px;color:var(--tx3);font-size:12px}
+
+/* —— 时间投入 —— */
+.tm-body{padding:9px 13px 10px;display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-height:0;overflow:hidden}
+.tm-top{display:flex;align-items:baseline;gap:6px;flex:0 0 auto}
+.tm-big{font-size:25px;font-weight:680;letter-spacing:-.025em;line-height:1;font-variant-numeric:tabular-nums}
+.tm-big em{font-style:normal;font-size:11px;font-weight:500;color:var(--tx3);margin-left:3px;letter-spacing:0}
+.tm-side{margin-left:auto;text-align:right;font-size:10px;line-height:1.55;color:var(--tx3);
+  font-variant-numeric:tabular-nums}
+.tm-side b{font-weight:640;color:var(--tx2)}
+.tm-chart{position:relative;flex:1 1 auto;min-height:64px}
+.tm-chart svg{width:100%;height:100%;display:block}
+.tm-x{display:flex;justify-content:space-between;font-size:9px;color:var(--tx3);
+  flex:0 0 auto;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.tm-empty{padding:20px 8px;text-align:center;color:var(--tx3);font-size:12px}
+
+/* —— 活跃时段（7×24） —— */
+.hr-body{padding:8px 12px 9px;display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;overflow:auto}
+.hr-grid{display:grid;grid-template-columns:16px repeat(24,minmax(0,1fr));gap:1.5px;align-items:stretch;flex:1 1 auto;min-height:16px}
+.hr-w{font-size:8.5px;color:var(--tx3);text-align:center;line-height:1;font-variant-numeric:tabular-nums}
+.hr-lab{font-size:8.5px;color:var(--tx3);line-height:1}
+.hr-c{border-radius:2.5px;background:var(--chip);min-height:9px;max-height:22px}
+.hr-c.now{box-shadow:inset 0 0 0 1px var(--pri-line)}
+.hr-x{display:grid;grid-template-columns:16px repeat(24,minmax(0,1fr));gap:1.5px;font-size:8px;
+  color:var(--tx3);font-variant-numeric:tabular-nums;text-align:center}
+.hr-note{font-size:9.5px;color:var(--tx3);line-height:1.5;padding-top:1px}
+.hr-note b{font-weight:620;color:var(--tx2)}
+.hr-leg{display:flex;align-items:center;gap:3px;font-size:9px;color:var(--tx3);margin-top:1px}
+.hr-leg i{width:9px;height:9px;border-radius:2px;display:block}
+.hr-leg .hr-grad{width:56px;height:8px;border-radius:2px;
+  background:linear-gradient(90deg,var(--chip),color-mix(in srgb,var(--pri) 55%,var(--chip)),var(--pri))}
+
+/* —— 知识地层 —— */
+.stl-body{padding:8px 12px 9px;display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;overflow:auto}
+.stl-row{display:grid;grid-template-columns:38px minmax(0,1fr);gap:6px;align-items:center}
+.stl-w{font-size:8.5px;color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.stl-bar{display:flex;height:13px;border-radius:3px;overflow:hidden;background:var(--chip);gap:0}
+.stl-bar i{display:block;height:100%;min-width:1px}
+.stl-bar.now{box-shadow:inset 0 0 0 1px var(--pri-line)}
+.stl-leg{display:flex;flex-wrap:wrap;gap:2px 9px;font-size:9px;color:var(--tx3);padding-top:2px}
+.stl-leg span{display:inline-flex;align-items:center;gap:4px;max-width:46%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stl-leg i{width:7px;height:7px;border-radius:2px;flex:0 0 auto}
+.stl-note{font-size:9px;color:var(--tx3);line-height:1.5}
+
+/* —— 知识指数（每天四类动作） —— */
+.ix-body{padding:9px 13px 10px;display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-height:0;overflow:hidden}
+.ix-bars{display:flex;align-items:flex-end;gap:1.5px;flex:1 1 auto;min-height:70px}
+.ix-col{flex:1 1 0;display:flex;flex-direction:column;justify-content:flex-end;height:100%;
+  border-radius:2px;overflow:hidden}
+.ix-stack{display:flex;flex-direction:column-reverse;width:100%;min-height:1px}
+.ix-col i{display:block;width:100%}
+.ix-x{display:flex;justify-content:space-between;font-size:9px;color:var(--tx3);
+  flex:0 0 auto;font-variant-numeric:tabular-nums}
+.ix-leg{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:9.5px;color:var(--tx3);flex:0 0 auto}
+.ix-leg span{display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.ix-leg i{width:7px;height:7px;border-radius:2px;flex:0 0 auto}
+.ix-leg b{font-weight:640;color:var(--tx2)}
+.ix-empty{padding:20px 8px;text-align:center;color:var(--tx3);font-size:12px}
+
+/* —— 时间窗芯片 + 图例（2026-11-22）：五张卡共用一套 ——
+   时间窗：头右上那块「近 30 天」现在是按钮，点开挂 body 的小菜单选窗口。
+   数据一次取 180 天，切窗口只在前端切片，不再打接口。
+   图例：默认收起，卡上只留一行「图例」；展开才让图例占地方（用户要的）。 */
+.pz-win{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:transparent;
+  color:var(--tx3);font:inherit;font-size:10px;line-height:1;padding:3px 6px;border-radius:6px;
+  cursor:pointer;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 小三角用边框画：▾ 字符在系统字体里太小，暗色下几乎看不出是个箭头 */
+.pz-win::after{content:'';width:0;height:0;border-left:3.5px solid transparent;
+  border-right:3.5px solid transparent;border-top:4px solid currentColor;opacity:.9;margin-left:1px}
+.pz-win:hover,.pz-win.on{border-color:var(--pri-line);color:var(--pri)}
+.pz-win:disabled{opacity:.45;cursor:default}
+
+/* 范畴芯片（2026-11-22）：名字可能很长（「重庆超力产品&产业情况研究」），
+   超了省略、全名挂 title。里面的 .pz-sct 单独限宽 —— 直接在按钮上写
+   text-overflow 会把 ::after 那个 ▾ 三角一起裁掉，看着就像坏了。 */
+.pz-win.pz-sc{max-width:134px}
+.pz-sc .pz-sct{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:106px}
+.pz-win.pz-sc.on{background:color-mix(in srgb,var(--pri) 9%,transparent)}
+@container (max-width:560px){
+  .pz-win.pz-sc{max-width:86px}
+  .pz-sc .pz-sct{max-width:58px}
+}
+
+.pz-foot{display:flex;align-items:center;gap:7px;flex:0 0 auto;font-size:9.5px;color:var(--tx3);
+  line-height:1.4;min-height:13px}
+.pz-legt{display:inline-flex;align-items:center;gap:2px;border:0;background:none;padding:1px 0;
+  color:color-mix(in srgb,var(--tx3) 70%,var(--tx2));font:inherit;font-size:10px;cursor:pointer;flex:0 0 auto}
+.pz-legt:hover{color:var(--pri)}
+.pz-legt.on{color:var(--tx2)}
+.pz-legt svg{width:8px;height:8px;transition:transform .16s var(--ease)}
+.pz-legt.on svg{transform:rotate(90deg)}
+.pz-sum{margin-left:auto;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;font-variant-numeric:tabular-nums}
+.pz-sum b{font-weight:640;color:var(--tx2)}
+.pz-leg{display:none;flex:0 0 auto;padding-top:1px}
+.pz-leg.on{display:block}
+.pz-leg .mn-leg,.pz-leg .hr-leg,.pz-leg .stl-leg,.pz-leg .ix-leg{padding-top:0}
+.pz-leg p{margin:2px 0 0;font-size:9px;line-height:1.55;color:var(--tx3)}
+.pz-row{display:flex;flex-wrap:wrap;gap:1px 10px;font-size:9px;color:var(--tx3);line-height:1.5}
+.pz-it{display:inline-flex;align-items:center;gap:3px}
+.pz-it svg{width:11px;height:11px;flex:0 0 auto}
+.pz-ln{display:block;flex:0 0 auto;width:12px;height:2px;border-radius:1px;background:var(--pri-solid)}
+.pz-dot{display:block;flex:0 0 auto;width:5px;height:5px;border-radius:50%;background:var(--pri-solid)}
+.pz-leg .pz-line{display:flex;align-items:center;gap:4px;font-size:9px;color:var(--tx3);line-height:1.5}
+
+#pzPop{position:fixed;z-index:120;display:none;min-width:114px;padding:5px;border-radius:10px;
+  background:var(--card);border:1px solid var(--line);box-shadow:var(--sh2)}
+#pzPop.on{display:block}
+#pzPop .pz-ph{font-size:9px;color:var(--tx3);padding:2px 7px 5px;letter-spacing:.04em}
+#pzPop button{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;font:inherit;
+  font-size:11.5px;color:var(--tx2);padding:5px 8px;border-radius:6px;cursor:pointer;text-align:left;
+  white-space:nowrap}
+#pzPop button:hover{background:var(--chip);color:var(--tx)}
+#pzPop button.on{color:var(--pri);font-weight:640}
+#pzPop button.on::after{content:'✓';margin-left:auto;font-size:9px}
+/* 范畴菜单：右边放占比，比打勾有用（10 个空间里 6 个只占千分之几，
+   不写数字会以为它们是空壳）。有数字就不再打勾，两个挤一起太乱。 */
+#pzPop .pz-pc{margin-left:auto;padding-left:10px;font-size:9px;color:var(--tx3);
+  font-variant-numeric:tabular-nums}
+#pzPop button[data-pzsv].on::after{content:none;margin:0}
+#pzPop button[data-pzsv].on .pz-pc{color:var(--pri);opacity:.85}
+
+/* 窄卡：24 个格子再挤就成糊点，横轴只留 0/6/12/18/23，格子收窄；月相数字缩小一档 */
+@container (max-width:420px){
+  .hr-c{height:10px}
+  .hr-w:nth-child(even){visibility:hidden}
+  .stl-w{width:32px}
+  .mn-cell svg{width:20px;height:20px}
+  .tm-big{font-size:22px}
+}

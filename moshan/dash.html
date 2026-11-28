@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-29b">
+<meta name="moshan-page" content="2026-11-29c">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -6861,6 +6861,63 @@ async function loadAll(manual) {
   }
 }
 
+/* ---- 绘制闸（2026-11-29）----
+   refresh() 每 60 秒把整块看板重画一遍，一张卡就是一次 innerHTML 全量重建 ——
+   几百个节点分配出去、旧的变成垃圾，而 WebKit 的堆（bmalloc）**只增不还**：
+   跑一天能顶到几百 MB，内存一告警才被系统压缩回去。所以这里加两道闸。
+
+   闸一：这张卡现在到底看不看得见。不在当前页、被 display:none 收起、父级隐藏的，
+         直接不画 —— 翻回去的那一轮自然会补上（每 60 秒一轮，最多迟一分钟）。
+   闸二：画出来的内容跟上一次一模一样，就不碰 DOM。比的是整串 HTML 的哈希，
+         存成 JS 属性（不是 dataset —— 那是 DOM 属性，等于把整份 HTML 再存一遍）。
+
+   参考的是 Grafana 的 panel 生命周期与 Home Assistant Lovelace 的做法：
+   面板自己判断要不要重画，而不是外层无脑全量刷。 */
+function hash53(s) {
+  // 两个独立的 32 位滚动哈希拼一起：24 个字符，碰撞概率对「一天几千次重绘」可忽略
+  let a = 0x811c9dc5, b = 0x01000193;
+  for (let i = 0, n = s.length; i < n; i++) {
+    const c = s.charCodeAt(i);
+    a = ((a ^ c) * 16777619) >>> 0;
+    b = ((b + c) * 2654435761) >>> 0;
+  }
+  return a.toString(36) + '.' + b.toString(36) + '.' + s.length.toString(36);
+}
+/* shape：只用来算哈希的「形状」。默认就是 html 本身；但对那些
+   「结构不变、只有一个数字在涨」的块（计划树的 token 徽标），
+   传进来的 shape 会把那个数字抹掉 —— 于是数字涨不触发重画，
+   数字本身由调用方就地改 textContent。别把 shape 写进 DOM。 */
+function setHTML(box, html, shape) {
+  if (!box) return false;
+  if (!paintable(box)) return false;      // 这张卡这一轮不在屏幕上：连字符串都不必塞进 DOM
+  const k = hash53(shape === undefined ? html : shape);
+  if (box.__sig === k) return false;      // 形状没变：连 DOM 都不碰（数字另有人管）
+  box.__sig = k;
+  box.innerHTML = html;
+  return true;
+}
+/* 这一轮「哪些卡看得见」的快照。setHTML 靠它挡住藏起来的卡 ——
+   有些渲染是异步回来的（fetch 回调），拿不到 refresh() 的局部变量，所以放全局。
+   null 表示还没算过（首屏那一批）：那就一路放行，别把初始化画布也挡住。 */
+let VIS_NOW = null;
+function paintable(el) {
+  if (!VIS_NOW || !el.closest) return true;
+  const c = el.closest('[data-card]');
+  return !c || VIS_NOW.get(c.dataset.card) !== false;
+}
+/* 这一轮里哪些卡是看得见的。整页只量一次：getClientRects() 会强制一次排版，
+   分散到 20 张卡上就是 20 次强制排版 —— 那样省下的内存还不够赔 CPU。 */
+function visibleSet() {
+  const m = new Map();
+  const list = document.querySelectorAll('[data-card]');
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    m.set(c.dataset.card, c.style.display !== 'none' && !c.hidden
+      && c.getClientRects().length > 0);
+  }
+  return m;
+}
+
 /* ---- 唯一刷新入口：各渲染函数互不调用（避免环） ---- */
 /* 首页要不要拉 /api/overview？只要用户把「这台机器」或任何一张本机工作卡
    摆到首页了就得拉，否则那几张永远是空白。没摆就一分钱不花。 */
@@ -6876,33 +6933,40 @@ function needHostRes() {
   });
 }
 function refresh() {
+  /* on() 是「这张卡这一轮要不要画」：没登记过的（不在 DOM 里）一律放行 ——
+     那些渲染函数自己有 null 保护，放行才不会漏掉它们顺手更新的页脚/胶囊。 */
+  const vis = visibleSet();
+  VIS_NOW = vis;
+  const on = id => vis.get(id) !== false;
   renderClock();
   renderUrgent();
-  renderWorklog();
-  renderHost();
-  loadTasks();       // 任务清单：本机工作采集层，同源 /api/tasks，25 秒内复用缓存
+  if (on('pocketwork')) renderWorklog();
+  if (on('hostwork')) renderHost();
+  loadTasks();       // 任务清单：本机工作采集层，同源 /api/tasks，10 秒内复用缓存
   // 本机工作页的五张卡吃 /api/overview：进了这一页才拉，首页不用付这份开销
-  if (needHostRes()) { loadHostRes(); renderHW(); }
+  // renderHW 画的是「本机工作 / 巡检」那两页的二十张卡。首页上它们压根不在屏幕上
+  // （data-hostonly 把它们搬走了），以前也照画不误 —— 每轮白白重建几十 KB 的 DOM。
+  if (needHostRes()) { loadHostRes(); if (VIEW_PAGE) renderHW(); }
   loadTransfer();    // 文件传输助手：进来就拉最新 60 条
-  renderFlow();
-  renderTodo();
+  if (on('flowlog')) renderFlow();
+  if (on('todo')) renderTodo();
   loadPlan();        // AI 工作计划：服务端权威，一次拉整份视图
-  renderEvents();
-  renderMemo();
-  renderDiaryMeta();
-  renderLedger();
-  renderCollect();
+  if (on('event')) renderEvents();
+  if (on('memo')) renderMemo();
+  if (on('diary')) renderDiaryMeta();
+  if (on('ledger')) renderLedger();
+  if (on('collect')) renderCollect();
   loadBrief();       // 每日简报：一分钟内重复刷新不再拉（读的是当天落盘那一份）
-  renderRead();
-  renderMedia();
-  renderLlmcost();
-  renderOps();
-  renderSvcGrid();
-  renderSysMap();    // 系统地图：按签名跳过，服务没变就不重画（别把光带每轮重放一遍）
-  renderInspLog();   // 巡检日志：8774 收敛进工作台后的第四张卡
-  renderStorm();     // 风暴看门狗：终端有没有在疯长，只看这一个数
-  renderTrends();
-  renderApps();
+  if (on('read')) renderRead();
+  if (on('media')) renderMedia();
+  if (on('llmcost')) renderLlmcost();
+  if (on('ops')) renderOps();
+  if (on('svcgrid')) renderSvcGrid();
+  if (on('sysmap')) renderSysMap();   // 系统地图：按签名跳过，服务没变就不重画（别把光带每轮重放一遍）
+  if (on('inspLog')) renderInspLog(); // 巡检日志：8774 收敛进工作台后的第四张卡
+  if (on('storm')) renderStorm();     // 风暴看门狗：终端有没有在疯长，只看这一个数
+  if (on('trends')) renderTrends();
+  if (on('apps')) renderApps();
   renderFoot();
   paintFoldSums();    // 折叠条上那条数跟着数据变
   const hashCard = takeHashCard();   // 从 #card=xxx 进来的（记账入口）滚过去
@@ -6930,7 +6994,7 @@ async function loadBrief(force, day) {
     renderBrief();
   } catch (e) {
     const box = $('bfBody');
-    if (box) box.innerHTML = '<div class="bf-empty">读取失败：' + esc(e.message) + '</div>';
+    if (box) setHTML(box, '<div class="bf-empty">读取失败：' + esc(e.message) + '</div>');
   } finally {
     BF.busy = false;
   }
@@ -6941,7 +7005,7 @@ function renderBrief() {
   if (!box) return;
   const d = BF.data;
   if (!d || !Array.isArray(d.sections) || !d.sections.length) {
-    box.innerHTML = '<div class="bf-empty">还没有简报。点「重建」算一份。</div>';
+    setHTML(box, '<div class="bf-empty">还没有简报。点「重建」算一份。</div>');
     return;
   }
   const at = $('bfAt');
@@ -6961,7 +7025,7 @@ function renderBrief() {
 
   // 展开状态跟着卡片的 id 走：重建一次不要把用户刚展开的那段收回去
   const open = new Set((window.__bfOpen || []).concat(['middle']));
-  box.innerHTML = d.sections.map((s, i) => {
+  setHTML(box, d.sections.map((s, i) => {
     const cls = open.has(s.id) ? ' on' : '';
     return '<div class="bf-sec' + cls + '" data-sid="' + esc(s.id) + '">'
       + '<div class="bf-h">'
@@ -6972,7 +7036,7 @@ function renderBrief() {
       + '</div>'
       + '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>'
       + '</div>';
-  }).join('');
+  }).join(''));
 
   bindBrief();
 }
@@ -7184,7 +7248,7 @@ function renderTodo() {
   $('todoDemoClear').style.display = (N.todos.some(t => t.demo) || N.events.some(e => e.demo)
     || N.memo.some(m => m.demo)) ? '' : 'none';
   if (!N.todos.length) {
-    $('todoList').innerHTML = `<div class="empty">还没有待办。加一条试试，比如「把上周的截图归档」</div>`;
+    setHTML($('todoList'), `<div class="empty">还没有待办。加一条试试，比如「把上周的截图归档」</div>`);
     return;
   }
   const sorted = N.todos.slice().sort((a, b) => {
@@ -7192,7 +7256,7 @@ function renderTodo() {
     const ad = a.due || '9999', bd = b.due || '9999';
     return ad < bd ? -1 : ad > bd ? 1 : 0;
   });
-  $('todoList').innerHTML = sorted.map(t => {
+  setHTML($('todoList'), sorted.map(t => {
     const late = !t.done && t.due && t.due < TODAY();
     const isToday = t.due === TODAY();
     const label = t.done ? '' : (late ? '逾期 ' + daysBetween(t.due) + ' 天' : isToday ? '今天' : (t.due || ''));
@@ -7207,7 +7271,7 @@ function renderTodo() {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/></svg>
       </button>
     </div>`;
-  }).join('');
+  }).join(''));
 }
 
 /* ---- 行程：日期 + 可选时间 + 标题（+ 可选地点） ----
@@ -7368,7 +7432,7 @@ function renderCollect() {
   const g = S.gallery || {}, f = S.files || {}, r = S.reader || {}, t = S.trends || {};
   const st = t.stats || {};
   $('collectAt').textContent = g.index_at ? '索引 ' + g.index_at.slice(5, 16) : '';
-  $('collectStats').innerHTML = [
+  setHTML($('collectStats'), [
     `<div class="stat"><div class="k">存图 · 文章组</div><div class="v">${g.articles || 0}<small>组</small></div>
       <div class="sub">${g.images || 0} 张 · ${g.bytes_h || '0'} · 今日 +${g.today_new || 0}</div></div>`,
     `<div class="stat"><div class="k">存文件 · 收件箱</div><div class="v">${f.inbox || 0}<small>个</small></div>
@@ -7377,7 +7441,7 @@ function renderCollect() {
       <div class="sub">今日 +${r.today_new || 0} · 本周 +${r.week_new || 0}</div></div>`,
     `<div class="stat"><div class="k">新闻 · 今日简报</div><div class="v">${st.new || 0}<small>条</small></div>
       <div class="sub">${esc(t.status || '未跑')} · 新闻源 ${(t.sources || []).filter(s => s.ok).length}/${(t.sources || []).length}</div></div>`
-  ].join('');
+  ].join(''));
 
   const tags = [];
   if (g.live) tags.push(`<span class="tag solid">实况 ${g.live}</span>`);
@@ -7396,7 +7460,7 @@ function renderCollect() {
       <span class="t">${esc(x.name)}</span><span class="s">${esc(x.size)}</span>
     </div>`).join('');
 
-  $('collectList').innerHTML = `
+  setHTML($('collectList'), `
     ${tags.length ? `<div class="card-b" style="padding:0 15px 12px"><div class="tags">${tags.join('')}</div></div>` : ''}
     <details ${tags.length ? '' : 'open'}>
       <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>最近存进来的图（${(g.recent || []).length}）</summary>
@@ -7405,7 +7469,7 @@ function renderCollect() {
     <details>
       <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>最近进收件箱的文件（${(f.recent || []).length}）</summary>
       ${frec || '<div class="empty">暂无</div>'}
-    </details>`;
+    </details>`);
 }
 
 /* ---- 阅读进度 ---- */
@@ -7426,21 +7490,21 @@ function ring(pct) {
 function renderRead() {
   const r = S.reader || {};
   $('readAt').textContent = r.total ? r.read + '/' + r.total + ' 已读' : '';
-  $('readHead').innerHTML = `<div class="ringwrap">
+  setHTML($('readHead'), `<div class="ringwrap">
       ${ring(r.pct || 0)}
       <div class="kv" style="flex:1">
         <div class="row"><span class="k">未读</span><span class="v">${r.unread || 0} 篇${r.unread ? '，挑一篇读' : '，都读完了'}</span></div>
         <div class="row"><span class="k">总字数</span><span class="v">${esc(r.chars_h || '0 字')}</span></div>
         <div class="row"><span class="k">收藏</span><span class="v">${r.favs || 0} 篇</span></div>
       </div>
-    </div>`;
+    </div>`);
 
   const list = (r.unread_list && r.unread_list.length ? r.unread_list : (r.recent || [])).slice(0, 5);
   const isUnread = !!(r.unread_list && r.unread_list.length);
-  $('readList').innerHTML = list.length ? list.map(a => `<div class="li">
+  setHTML($('readList'), list.length ? list.map(a => `<div class="li">
       <span class="t">${esc(a.title)}</span>
       <span class="s">${isUnread ? '未读' : '已读'} · ${a.chars} 字 · ${esc(a.topic || '')}</span>
-    </div>`).join('') : '<div class="empty">阅读库还是空的，往口袋丢个链接就会入库</div>';
+    </div>`).join('') : '<div class="empty">阅读库还是空的，往口袋丢个链接就会入库</div>');
 }
 
 /* ---- 系统巡检 ---- */
@@ -7449,13 +7513,13 @@ function renderMedia() {
   const m = (S && S.media) || {};
   $('mediaAt').textContent = m.titles ? (m.up ? '服务在跑' : '服务未启动') : '';
   if (!m.titles) {
-    $('mediaBox').innerHTML = '<div class="empty">还没有片子。把视频放进 02-媒体/动漫 · 电影 · 剧集，再双击 _媒体墙.command</div>';
-    $('mediaList').innerHTML = '';
+    setHTML($('mediaBox'), '<div class="empty">还没有片子。把视频放进 02-媒体/动漫 · 电影 · 剧集，再双击 _媒体墙.command</div>');
+    setHTML($('mediaList'), '');
     return;
   }
-  $('mediaBox').innerHTML = `
+  setHTML($('mediaBox'), `
     <div class="mstat"><span class="k">片库</span><span class="v">${m.titles} 部 · ${m.episodes} 集 · ${esc(m.bytes_h || '')}</span></div>
-    <div class="mstat"><span class="k">刮削</span><span class="v">${m.pending ? m.pending + ' 部待刮削' : (m.library_at ? '已齐 · ' + String(m.library_at).slice(5, 16) : '—')}</span></div>`;
+    <div class="mstat"><span class="k">刮削</span><span class="v">${m.pending ? m.pending + ' 部待刮削' : (m.library_at ? '已齐 · ' + String(m.library_at).slice(5, 16) : '—')}</span></div>`);
 
   const cont = m.continue || [];
   const rows = cont.map(c => `<div class="li" style="flex-wrap:wrap">
@@ -7463,10 +7527,10 @@ function renderMedia() {
       <span class="s">第 ${c.ep} 集${c.pct ? ' · ' + c.pct + '%' : ''}</span>
       <div style="flex-basis:100%"><div class="mbar"><i style="width:${Math.max(2, Math.min(100, c.pct || 0))}%"></i></div></div>
     </div>`).join('');
-  $('mediaList').innerHTML = (rows || '<div class="empty" style="padding:12px 15px;text-align:left">还没有在看的，开一集就会出现在这里</div>')
+  setHTML($('mediaList'), (rows || '<div class="empty" style="padding:12px 15px;text-align:left">还没有在看的，开一集就会出现在这里</div>')
     + `<div class="media-go">${m.up
         ? '<a href="http://127.0.0.1:8773/" target="_blank" rel="noopener">打开媒体墙 →</a>'
-        : '<span class="off">双击 02-媒体/_媒体墙.command 起服务 →</span>'}</div>`;
+        : '<span class="off">双击 02-媒体/_媒体墙.command 起服务 →</span>'}</div>`);
 }
 
 /* ---- Token 价格追踪 ---- */
@@ -7596,7 +7660,7 @@ function renderSvcGrid() {
     + `<span data-sum>${nResUp}/${res.length} 常驻在线</span>`
     + (nDown ? `<span style="color:var(--bad)">· ${nDown} 掉线</span>` : '');
 
-  box.innerHTML = `<div class="svcgrid" id="svcGrid">${svcs.map(s => {
+  setHTML(box, `<div class="svcgrid" id="svcGrid">${svcs.map(s => {
     // 没装的格子（只有摊开「还有 N 项没装」时才在这里）不能画成掉线
     const st = s.up ? 'up' : (s.installed === false ? 'gone' : (s.lazy ? 'lazy' : 'down'));
     const tip = s.name + ' · 端口 ' + s.port + ' · ' + (s.up ? '在跑，点开页面'
@@ -7614,7 +7678,7 @@ function renderSvcGrid() {
     <span class="k lazy"><i></i><b>${nLazy}</b> 未开</span>
     ${nDown ? `<span class="k down"><i></i><b>${nDown}</b> 掉线</span>` : ''}
     <span class="r">PROBE 15S</span>
-  </div>`;
+  </div>`);
 
   if (!box.dataset.wired) {                  // 每次重绘都换 DOM，监听只挂一次
     box.dataset.wired = '1';
@@ -8110,7 +8174,7 @@ function renderOps() {
     + ((nHid || SVC_ALL) ? `<button class="svc-more" type="button" data-svcall="${SVC_ALL ? '0' : '1'}"
         title="${SVC_ALL ? '只显示这台机器装了的服务' : '这台机器上没装的收起来了，点开看是哪些'}">
         ${SVC_ALL ? '只看装了的' : '还有 ' + nHid + ' 项没装'}</button>` : '');
-  box.innerHTML = `<div class="svc">${svcs.map(s => `
+  setHTML(box, `<div class="svc">${svcs.map(s => `
     <div class="svc-i ${s.up ? '' : (s.why ? 'gone' : (s.lazy ? 'lazy' : 'down'))}"
          title="${esc(s.up ? (s.lazy ? '正在跑，点开页面' : '')
            : (s.why || (s.lazy ? '没开（正常）：打开它的页面才起，页面关掉就自己退'
@@ -8124,7 +8188,7 @@ function renderOps() {
       所以照常有数；但「跑一轮 / 自愈」得由 8774 接，现在点了没反应就是这个原因。
       想看它为什么没起：下方「巡检日志」里点一次「跑一轮」，失败原因会写在
       ${'<code>'}10-系统记录/巡检/${'</code>'}；或者直接双击
-      ${'<code>'}${esc((insp.why || '_巡检/_系统巡检.command').slice(0, 60))}${'</code>'}。</div>` : ''}`;
+      ${'<code>'}${esc((insp.why || '_巡检/_系统巡检.command').slice(0, 60))}${'</code>'}。</div>` : ''}`);
   // 「还有 N 项没装」：挂在卡头上（在 svcBox 之外），所以监听取最近的 .card。
   // 选择记在 localStorage：刷页面、切视图回来都还是用户选的那个。
   const cardEl = box.closest('.card') || box;
@@ -8151,7 +8215,7 @@ function renderOps() {
 
   const srcBad = (hl.sources && hl.sources.failed) ? hl.sources.failed : 0;
 
-  $('opsList').innerHTML = `
+  setHTML($('opsList'), `
     <details>
       <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
         心跳自检（${(hb.checks || []).filter(c => c.ok).length}/${(hb.checks || []).length} 通过）</summary>
@@ -8179,7 +8243,7 @@ function renderOps() {
       </div>
     </details>
     </details>
-    <div class="media-go"><a href="?v=ops#card=inspLog">巡检日志 · 跑一轮 / 自愈 →</a></div>`;
+    <div class="media-go"><a href="?v=ops#card=inspLog">巡检日志 · 跑一轮 / 自愈 →</a></div>`);
   renderReport();
 }
 
@@ -8340,14 +8404,14 @@ function renderStorm() {
   }
 
   if (!items.length) {
-    $('swList').innerHTML = sampled
+    setHTML($('swList'), sampled
       ? '<div class="sw-empty"><b>没发现终端风暴</b>'
         + '<span>终端一直在门槛以下</span></div>'
-      : '<div class="sw-empty"><span>采样刚接上，很快就会有数</span></div>';
+      : '<div class="sw-empty"><span>采样刚接上，很快就会有数</span></div>');
     return;
   }
   const max = Math.max.apply(null, items.map(x => Number(x.peak_mb) || 0).concat([1]));
-  $('swList').innerHTML = items.map(x => {
+  setHTML($('swList'), items.map(x => {
     const ps = (x.procs || []).map(p => `${p[0]} ${swMB(p[1])}`).join(' · ');
     const a = String(x.start || ''), b = String(x.end || '');
     const t0 = a.slice(5, 16);
@@ -8362,7 +8426,7 @@ function renderStorm() {
       + `<span class="k">${esc(ps || '终端类进程')}</span>`
       + `<span class="sw-bar"><i style="width:${w}%"></i></span>`
       + '</div>';
-  }).join('');
+  }).join(''));
 }
 
 function renderInspLog() {
@@ -8398,8 +8462,8 @@ function renderInspLog() {
       + '</div>'
     : '';
 
-  $('inspRows').innerHTML = rows.map(inspRowHtml).join('')
-    || '<div class="empty">还没跑过</div>';
+  setHTML($('inspRows'), rows.map(inspRowHtml).join('')
+    || '<div class="empty">还没跑过</div>');
 }
 
 async function toggleInspRow(el) {
@@ -8490,7 +8554,7 @@ function renderTrends() {
   $('trendsAt').textContent = t.next_at ? '下次 ' + String(t.next_at).slice(5, 16) : '';
   const chips = (t.sources || []).map(s => `<span class="tag ${s.ok ? 'ok' : 'bad'}">${esc(s.source)} ${s.ok ? s.items : '失败'}</span>`).join('');
   const pct = S.disk.used_pct || 0;
-  $('trendsBox').innerHTML = `
+  setHTML($('trendsBox'), `
     <div class="kv">
       <div class="row"><span class="k">今日简报</span><span class="v">${esc(t.date || '—')} · ${esc(t.status || '未跑')}
         ${st.new ? '· 新增 ' + st.new + ' 条' : ''}${t.llm_ok === false ? ' · 总览降级为按热度排序' : ''}</span></div>
@@ -8500,7 +8564,7 @@ function renderTrends() {
     <div style="margin-top:15px">
       <div class="bar-h"><span>磁盘</span><span>${pct}% · 剩 ${esc(S.disk.free_h)}</span></div>
       <div class="bar"><i class="fill ${pct >= 90 ? 'bad' : pct >= 80 ? 'warn' : ''}" style="width:${pct}%"></i></div>
-    </div>`;
+    </div>`);
 }
 
 /* ---- 中台在做的事（左卡） ----
@@ -8817,10 +8881,10 @@ function renderPKPlug(w) {
   const allN = ((w && w.items) || []).length;
   const chips = [{ id: 'all', name: '全部', n: allN }]
     .concat(list.map(p => ({ id: p.id, name: p.name, n: p.n })));
-  box.innerHTML = chips.map(c =>
+  setHTML(box, chips.map(c =>
     `<button type="button" class="wl-tab${c.id === wlPlugin ? ' on' : ''}"`
     + ` data-pkpg="${esc(c.id)}" aria-pressed="${c.id === wlPlugin}">`
-    + `<span class="d"></span>${esc(c.name)}<span class="n">${c.n || ''}</span></button>`).join('');
+    + `<span class="d"></span>${esc(c.name)}<span class="n">${c.n || ''}</span></button>`).join(''));
 }
 function renderWorklog() {
   const w = (S && S.worklog) || { items: [], total: 0 };
@@ -8881,7 +8945,7 @@ function renderWorklog() {
     });
     html = html || empty;
   }
-  $('wlList').innerHTML = html;
+  setHTML($('wlList'), html);
 
   const more = $('wlMore');
   more.hidden = list.length <= WL_PAGE;
@@ -8908,18 +8972,18 @@ function fwMonthMeta(m) {
 function fwRenderMonths() {
   const list = (S && S.flow && S.flow.months) || [];
   if (!list.length) {
-    $('fwMonths').innerHTML = '<span class="fw-hint">还没导入流水</span>';
+    setHTML($('fwMonths'), '<span class="fw-hint">还没导入流水</span>');
     return;
   }
   const all = (S && S.flow && S.flow.items) || 0;
   const head = `<button type="button" class="wl-tab${FW.month === 'all' ? ' on' : ''}"`
     + ` data-fwm="all" title="全部 ${all} 条：跨月看未完成 / 搜关键词">全部<span class="n">${all}</span></button>`;
-  $('fwMonths').innerHTML = head + list.map(m => {
+  setHTML($('fwMonths'), head + list.map(m => {
     const lab = m.month ? (+m.month.slice(5)) + '月' : '—';
     return `<button type="button" class="wl-tab${m.month === FW.month ? ' on' : ''}"`
       + ` data-fwm="${esc(m.month)}" title="${esc(m.month)}：${m.items || 0} 条，未完成 ${m.open || 0}">`
       + `${lab}<span class="n">${m.items || 0}</span></button>`;
-  }).join('');
+  }).join(''));
 }
 
 /* 一条记录是什么：服务端已标 kind，旧数据按文字兜底 */
@@ -8949,7 +9013,7 @@ function fwRenderCats() {
   ];
   keys.forEach(k => chips.push(
     `<button type="button" class="wl-tab${FW.cat === k ? ' on' : ''}" data-fwc="${esc(k)}">${esc(k)}<span class="n">${cnt[k]}</span></button>`));
-  $('fwCats').innerHTML = chips.join('');
+  setHTML($('fwCats'), chips.join(''));
 }
 
 function fwText(t) {
@@ -9024,7 +9088,7 @@ function fwUndatedBlocks(flat, q) {
 function fwRenderBody() {
   const body = $('fwBody');
   if (!FW.days.length && !(FW.undated || []).length) {
-    body.innerHTML = '<div class="wl-empty">这个月没有记录</div>';
+    setHTML(body, '<div class="wl-empty">这个月没有记录</div>');
     $('fwHint').textContent = '';
     $('fwMore').hidden = true;
     return;
@@ -9049,13 +9113,13 @@ function fwRenderBody() {
   const vis = FW.open ? days : days.slice(0, FW.month === 'all' ? 2 : FW_PAGE)   // 全部视图一天动辄十来条，只铺两天;
   const undHtml = fwUndatedBlocks(flat, q);
   if (!total && !undHtml) {
-    body.innerHTML = `<div class="wl-empty">${q ? '没搜到「' + esc(q) + '」' : '这个筛选项下没有记录'}</div>`;
+    setHTML(body, `<div class="wl-empty">${q ? '没搜到「' + esc(q) + '」' : '这个筛选项下没有记录'}</div>`);
     $('fwHint').textContent = '';
     $('fwMore').hidden = true;
     return;
   }
 
-  body.innerHTML = vis.map(d => fwDayBlock(d, flat)).join('') + undHtml;
+  setHTML(body, vis.map(d => fwDayBlock(d, flat)).join('') + undHtml);
 
   const undN = (FW.undated || []).reduce((n, u) => n + (u.items || []).length, 0);
   $('fwHint').textContent = `${vis.length} / ${days.length} 天 · ${nTask} 条`
@@ -9084,7 +9148,7 @@ async function loadFlow(month) {
     fwRenderMonths(); fwRenderCats(); fwRenderBody();
   } catch (e) {
     FW.loaded = '';
-    $('fwBody').innerHTML = `<div class="wl-empty">读不到流水：${esc(e.message)}</div>`;
+    setHTML($('fwBody'), `<div class="wl-empty">读不到流水：${esc(e.message)}</div>`);
   } finally {
     FW.loading = false;                 // 无论成败都要放开，否则之后再也不会重拉
   }
@@ -10268,19 +10332,19 @@ function renderTSK() {
     x.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
   if (TSK.loading && !TSK.data) {
-    box.innerHTML = '<div class="hr-empty"><span>正在读会话库…</span></div>';
+    setHTML(box, '<div class="hr-empty"><span>正在读会话库…</span></div>');
     if (stat) stat.textContent = '—';
     return;
   }
   if (TSK.err && !TSK.data) {
-    box.innerHTML = '<div class="hr-empty"><span>' + esc(TSK.err) + '</span></div>';
+    setHTML(box, '<div class="hr-empty"><span>' + esc(TSK.err) + '</span></div>');
     if (stat) stat.textContent = '—';
     return;
   }
   const win = tskWin0();
   const ms = tskMothers(win);
   if (!ms.length) {
-    box.innerHTML = '<div class="hr-empty"><span>这个范围里还没有任务</span></div>';
+    setHTML(box, '<div class="hr-empty"><span>这个范围里还没有任务</span></div>');
     if (stat) stat.textContent = '—';
     return;
   }
@@ -10299,7 +10363,7 @@ function renderTSK() {
   else { const r = tskEff(ms); html = r[0]; h = r[1]; }
   // 整页 60 秒刷新一次会把 body 重画：不接住滚动位置的话，正滚到一半就被弹回顶部
   const sc = box.scrollTop;
-  box.innerHTML = html;
+  setHTML(box, html);
   box.scrollTop = sc;
   if (hint) hint.textContent = h || '';
 }
@@ -10900,9 +10964,9 @@ function tfPaint() {
   const keepTop = box.scrollTop;      // 往上翻历史时，60 秒一刷不能把人弹回页首
   TFR.painted = true;
   if (!TFR.items.length) {
-    inn.innerHTML = '<div class="tf-empty"><b>手机发来的在左，自己发的在右</b>'
+    setHTML(inn, '<div class="tf-empty"><b>手机发来的在左，自己发的在右</b>'
       + '手机微信发一句话、链接、图片或文件过来，落在左边；<br>'
-      + '在下面输入框发的落在右边 —— 以后换别的设备，也一样。</div>';
+      + '在下面输入框发的落在右边 —— 以后换别的设备，也一样。</div>');
     return;
   }
   // 时间线从旧到新，最新的在最下面（跟聊天窗口一致）
@@ -10916,7 +10980,7 @@ function tfPaint() {
     }
     html += tfRow(it);
   });
-  inn.innerHTML = html;
+  setHTML(inn, html);
   if (TFR.justSent) { TFR.stick = true; TFR.justSent = false; }
   if (TFR.stick) box.scrollTop = box.scrollHeight;
   else box.scrollTop = keepTop;        // innerHTML 换掉后滚动位置会归零，得自己放回去
@@ -14372,7 +14436,13 @@ function renderHost() {
     });
     html = html || empty;
   }
-  $('whList').innerHTML = html;
+  // 进行中那条的进度条是实时账（12.1% → 12.2%），而它每秒已经由本地定时器
+  // 推着走了，不值得为 0.1% 重建整块列表。形状里抹掉这个小数，结构不变就不重画。
+  setHTML($('whList'), html,
+    html.replace(/--p:[\d.]+%/g, '--p:#')
+        .replace(/aria-valuenow="\d+"/g, 'aria-valuenow="#"')
+        .replace(/title="[^"]*已跑[^"]*"/g, 'title="#"')  // 「已跑 21s（1%）」也是秒级账，且各档前缀不同
+        .replace(/<em data-rt="\d+">[^<]*<\/em>/g, '<em data-rt="#"></em>'));  // 同理：时长文本每秒自己走
 
   // 表格档：表头 / 列宽跟着这一次的行重建（筛选、刷新后列序和宽度都还在）
   if (whView === 'table') { whtBind(); whtApply(); }
@@ -15917,19 +15987,44 @@ function renderPlan() {
   $('plStat').title = '已完成 / 全部' + (st.done_today ? '　今日完成 ' + st.done_today : '');
   $('plBar').style.width = (st.pct || 0) + '%';
   const ps = PL.projects || [];
-  list.innerHTML = (ps.length
+  const body = (ps.length
     ? ps.map(plProjHtml).join('')
     : '<div class="pl-none">还没有计划。<br>点右上「导入」把 AI 写的表粘进来，<br>或在下面直接写一条。</div>')
     + '<div class="pl-newproj" data-act="newproj">＋ 新建计划</div>';
+  // token 徽标是实时账（878.5M → 878.7M 这种），每轮都在涨。把它从「形状」里
+  // 抹掉，于是只有增删任务 / 改名字 / 改完成状态才重画这棵树；数字由下面就地改。
+  // 没有这一条，一个数字的跳动就要重建 116 KB、上千个节点。
+  setHTML(list, body, body.replace(/<span class="pl-tok[^>]*>[^<]*<\/span>/g,
+    '<span class="pl-tok"></span>'));
+  paintPlanTok();
   renderPlanIb();
+}
+
+/* 只改 token 徽标的数字/颜色/提示，不动树结构。每轮都会跑，成本是一次
+   querySelector（按 data-tok 找），跟重画 116 KB 不是一个量级。 */
+function paintPlanTok() {
+  const list = $('plList');
+  if (!list || !PL || !PL.ok) return;
+  (PL.projects || []).forEach(p => {
+    const el = list.querySelector('[data-tok="' + p.id + '"]');
+    if (!el) return;
+    const tok = (p.usage && p.usage.tok) || 0;
+    const txt = tok ? plTok(tok) : '未绑定';
+    if (el.textContent !== txt) el.textContent = txt;
+    el.classList.toggle('hot', tok > 5e8);
+    el.classList.toggle('ghost', !tok);
+    el.title = tok
+      ? '已关联 ' + (p.usage.n || 0) + ' 个 AI 项目/空间，点这里改'
+      : '还没关联到 AI 项目，点这里绑定';
+  });
 }
 
 function plProjHtml(p) {
   const open = plPopen.has(p.id);
   const tok = (p.usage && p.usage.tok) || 0;
   const badge = tok
-    ? `<span class="pl-tok${tok > 5e8 ? ' hot' : ''}" data-act="bind" title="已关联 ${p.usage.n} 个 AI 项目/空间，点这里改">${plTok(tok)}</span>`
-    : `<span class="pl-tok ghost" data-act="bind" title="还没关联到 AI 项目，点这里绑定">未绑定</span>`;
+    ? `<span class="pl-tok${tok > 5e8 ? ' hot' : ''}" data-tok="${p.id}" data-act="bind" title="已关联 ${p.usage.n} 个 AI 项目/空间，点这里改">${plTok(tok)}</span>`
+    : `<span class="pl-tok ghost" data-tok="${p.id}" data-act="bind" title="还没关联到 AI 项目，点这里绑定">未绑定</span>`;
   const kids = (p.tasks || []).length ? plRowsHtml(p.tasks, p.id, 0) : '<div class="pl-none" style="padding:8px">还没有任务</div>';
   return `<div class="pl-proj${open ? ' open' : ''}" data-pid="${p.id}" data-pstat="${p.status || 'active'}">
     <div class="pl-ph" data-act="pfold">
@@ -15973,7 +16068,7 @@ function renderPlanIb() {
   if (t) t.disabled = !items.length;
   const box = $('plIbList');
   if (!box) return;
-  box.innerHTML = items.length ? items.map(it => {
+  setHTML(box, items.length ? items.map(it => {
     const h = it.hint || {};
     const why = h.why ? `<span class="why">${esc(h.why)}${h.ai ? '　· 模型判断' : ''}</span>` : '';
     const ag = it.agent_at ? '<i class="pl-ib-ag" title="已写进 Agent 总线，别的 AI 读得到">↑</i>' : '';
@@ -15982,7 +16077,7 @@ function renderPlanIb() {
       <button class="go" data-act="open">归位</button>
       <button class="x" data-act="del" title="删掉这条">×</button>
     </div>`;
-  }).join('') : '<div class="pl-none" style="padding:4px 4px 2px;text-align:left;font-size:11px">想到什么先写，不用管放哪。</div>';
+  }).join('') : '<div class="pl-none" style="padding:4px 4px 2px;text-align:left;font-size:11px">想到什么先写，不用管放哪。</div>');
 }
 
 /* ---- 任务行：勾选 / 折叠 / 加子任务 / 删除 ---- */
@@ -17257,7 +17352,7 @@ function paintHiddenN() {
   });
   const n = hid.length + hidApp.length;
   $('ebHiddenN').textContent = n;
-  $('hiddenPool').innerHTML = n
+  setHTML($('hiddenPool'), n
     ? hid.map(c => {
         // 带一枚来源标签：这些「没摆上首页」的卡里，既有我自己收起来的，也有
         // 本机工作 / 巡检两页的详情卡 —— 不标一下，加的时候分不清它是哪来的。
@@ -17269,7 +17364,7 @@ function paintHiddenN() {
       }).join('')
       + hidApp.map(x => '<button type="button" data-showapp="' + esc(x.id) + '" title="顶栏插件，点回这条里">'
         + '<span class="hp-tag">插件</span> ＋ ' + esc(x.name) + '</button>').join('')
-    : '<span class="hp-empty">全部卡片和插件都在页面上</span>';
+    : '<span class="hp-empty">全部卡片和插件都在页面上</span>');
 }
 
 /* ---- 折叠态（2026-11-20 九改）：胶囊 / 横条 ----
@@ -18508,9 +18603,9 @@ function renderAppBar() {
   // 收起列表、或在编辑态时恢复整排 —— 编辑态必须看见全部，‹ › 才能把某个挪进前三；
   // 挪进前三再退出编辑，它就留在条上了。
   const vis = appSeq().filter(id => APP_LAYOUT.hidden.indexOf(id) < 0);
-  bar.innerHTML = vis.slice(0, sideDocked() ? APP_BAR_KEEP : vis.length).map(wrap).join('')
+  setHTML(bar, vis.slice(0, sideDocked() ? APP_BAR_KEEP : vis.length).map(wrap).join('')
     + '<button type="button" class="app-b add" id="btnAddApp" title="加一个插件：填名字和端口，或粘一个应用/网址">'
-    + GLYPH.plus + '插件</button>';
+    + GLYPH.plus + '插件</button>');
   paintHiddenN();
   renderSide();                                   // 竖列跟这条同源，一起重绘
   // 只剩三颗时不会有溢出，就别再挂那个「更多」——挂上去也永远是 0，白占一颗位置
@@ -18844,7 +18939,7 @@ function renderLedger() {
 
   const show = LG.expanded ? items : items.slice(0, LG_PAGE);
   const wideLast = show.length % 2 === 1 && !LG.expanded;
-  $('lgGrid').innerHTML = show.map((it, i) => lgCard(it, wideLast && i === show.length - 1)).join('');
+  setHTML($('lgGrid'), show.map((it, i) => lgCard(it, wideLast && i === show.length - 1)).join(''));
   // 一条都没有时不摆三个 ¥0 和一个孤零零的「打开文件夹」，空白态自己就是入口
   $('lgStats').hidden = !items.length;
   $('lgAdd').hidden = !items.length;
@@ -19188,11 +19283,11 @@ function renderApps() {
     const show = APPS.custom.filter(x => x.card);
     card.dataset.empty = show.length ? '0' : '1';
     $('appsN').textContent = show.length ? show.length + ' 个' : '';
-    $('appsList').innerHTML = show.map(a => '<div class="aprow ' + (a.alive ? '' : 'down') + '">'
+    setHTML($('appsList'), show.map(a => '<div class="aprow ' + (a.alive ? '' : 'down') + '">'
       + appTile(a)
       + '<span class="nm" title="' + esc(a.hint || a.target || '') + '">' + esc(a.name) + '</span>'
       + '<button type="button" class="go" data-launch="' + esc(a.id) + '">'
-      + (a.alive ? '打开' : '找不到') + '</button></div>').join('');
+      + (a.alive ? '打开' : '找不到') + '</button></div>').join(''));
   }
   renderSetApps();
 }
