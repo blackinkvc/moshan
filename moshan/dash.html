@@ -738,6 +738,27 @@ body.editing .topzone.is-empty{
 .td-dot.warn{background:var(--warn)}
 .td-dot.bad{background:var(--bad)}
 
+/* 页内返回（2026-11-29）：从页头 .more-hero 搬到状态栏，紧挨系统胶囊的左边。
+   刻意做成无底色无边线的「幽灵胶囊」——右边那颗已经有描边了，两颗并排看着像
+   一组开关；返回是导航不是状态，悬停才浮出来就够。26px 与 .td-sys 同高。 */
+.stbar-back{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;
+  height:26px;padding:0 9px 0 6px;border-radius:99px;
+  border:1px solid transparent;background:transparent;color:var(--tx2);
+  font-size:11px;font-weight:560;white-space:nowrap;text-decoration:none;
+  transition:color .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease);
+}
+.stbar-back:hover,.stbar-back:focus-visible{
+  color:var(--pri);background:var(--pri-soft);border-color:var(--pri-line);outline:none;
+}
+.stbar-back svg{flex:0 0 auto}
+/* 极窄：只留箭头。四个数字是这一行的主角，不能被四个汉字的按钮挤走；
+   但光剩个箭头会像装饰，所以这时候补上描边和底色，跟右边的笔同一套壳。 */
+@media(max-width:560px){
+  .stbar-back span{display:none}
+  .stbar-back{padding:0 7px;border-color:var(--line);background:var(--card)}
+}
+
 /* 一天的时间条：走了多少、行程钉在哪一格。顶栏里只留这条线，
    刻度文字（00:00 / 24:00）删掉 —— 32px 的高度里放不下图例，
    而「现在几点」右边那句已经写了。 */
@@ -4739,7 +4760,13 @@ body[data-page="ops"] .app-b[data-page="ops"]{
 }
 .more-hero .mb:hover{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
 .more-hero .mt{font-size:13px;font-weight:650;color:var(--tx)}
-.more-hero .mn{font-size:11.5px;color:var(--tx3);margin-left:auto}
+/* 右侧那份「本页有什么」：巡检页并进 19 张卡之后它长到三行、还掉到标题下面左对齐，
+   看着像一段散落的注释（2026-11-29）。收成一行、贴右、超出省略，完整内容挂在
+   title 提示里 —— 页头只要交代「这页答什么」，不该变成第二份目录。 */
+.more-hero .mn{
+  font-size:11.5px;color:var(--tx3);margin-left:auto;
+  min-width:0;max-width:72%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
 @media(max-width:760px){.more-hero .mn{display:none}}   /* 窄屏下面已经有同一份胶囊了 */
 /* 页内一级/二级胶囊：页面之间切换、以及「工作流水」里那几个功能 */
 .page-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 14px}
@@ -21053,9 +21080,26 @@ function buildMorePage() {
   const title = VIEW_PAGE ? PAGES[VIEW_PAGE].title : '内容';
   let sub = names.filter(Boolean).filter(n => n !== title).join(' · ');
   if (!sub && VIEW_PAGE && PAGES[VIEW_PAGE].embed) sub = PAGES[VIEW_PAGE].embed.note || '';
-  hero.innerHTML = '<a class="mb" href="' + esc(dashHref()) + '">← 回工作台</a>'
-    + '<span class="mt">' + esc(title) + '</span>'
-    + '<span class="mn">' + esc(sub) + '</span>';
+  // 「回工作台」从页头搬进状态栏（2026-11-29，用户指的位置）：摆在「x/y 在线」
+  // 那颗系统胶囊左边。它是导航不是页信息 —— 页头那行只留标题和右侧说明，
+  // 返回跟「在线 / 记一句」同一行，视线不用在两条横条之间来回找。
+  if (VIEW_PAGE) {
+    const sysPill = $('tdSys');
+    if (sysPill && !$('stbarBack')) {
+      const back = document.createElement('a');
+      back.id = 'stbarBack';
+      back.className = 'stbar-back';
+      back.href = dashHref();
+      back.title = '回到工作台首页';
+      back.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" '
+        + 'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+        + '<path d="M15 18l-6-6 6-6"/></svg><span>回工作台</span>';
+      sysPill.parentNode.insertBefore(back, sysPill);
+    }
+  }
+  // 右侧这份名单现在长到会被省略号截断，所以整份挂到 title 上，鼠标停一下能看全。
+  hero.innerHTML = '<span class="mt">' + esc(title) + '</span>'
+    + '<span class="mn" title="' + esc(sub) + '">' + esc(sub) + '</span>';
   main.insertBefore(hero, main.firstChild);
   if (VIEW_PAGE) {
     // 页面这一级 + 本页里的功能，各自一颗胶囊：不用回首页再点一次

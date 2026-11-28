@@ -708,6 +708,27 @@ body.editing .topzone.is-empty{
 .td-dot.warn{background:var(--warn)}
 .td-dot.bad{background:var(--bad)}
 
+/* 页内返回（2026-11-29）：从页头 .more-hero 搬到状态栏，紧挨系统胶囊的左边。
+   刻意做成无底色无边线的「幽灵胶囊」——右边那颗已经有描边了，两颗并排看着像
+   一组开关；返回是导航不是状态，悬停才浮出来就够。26px 与 .td-sys 同高。 */
+.stbar-back{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;
+  height:26px;padding:0 9px 0 6px;border-radius:99px;
+  border:1px solid transparent;background:transparent;color:var(--tx2);
+  font-size:11px;font-weight:560;white-space:nowrap;text-decoration:none;
+  transition:color .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease);
+}
+.stbar-back:hover,.stbar-back:focus-visible{
+  color:var(--pri);background:var(--pri-soft);border-color:var(--pri-line);outline:none;
+}
+.stbar-back svg{flex:0 0 auto}
+/* 极窄：只留箭头。四个数字是这一行的主角，不能被四个汉字的按钮挤走；
+   但光剩个箭头会像装饰，所以这时候补上描边和底色，跟右边的笔同一套壳。 */
+@media(max-width:560px){
+  .stbar-back span{display:none}
+  .stbar-back{padding:0 7px;border-color:var(--line);background:var(--card)}
+}
+
 /* 一天的时间条：走了多少、行程钉在哪一格。顶栏里只留这条线，
    刻度文字（00:00 / 24:00）删掉 —— 32px 的高度里放不下图例，
    而「现在几点」右边那句已经写了。 */

@@ -207,7 +207,13 @@ body[data-page="ops"] .app-b[data-page="ops"]{
 }
 .more-hero .mb:hover{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
 .more-hero .mt{font-size:13px;font-weight:650;color:var(--tx)}
-.more-hero .mn{font-size:11.5px;color:var(--tx3);margin-left:auto}
+/* 右侧那份「本页有什么」：巡检页并进 19 张卡之后它长到三行、还掉到标题下面左对齐，
+   看着像一段散落的注释（2026-11-29）。收成一行、贴右、超出省略，完整内容挂在
+   title 提示里 —— 页头只要交代「这页答什么」，不该变成第二份目录。 */
+.more-hero .mn{
+  font-size:11.5px;color:var(--tx3);margin-left:auto;
+  min-width:0;max-width:72%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
 @media(max-width:760px){.more-hero .mn{display:none}}   /* 窄屏下面已经有同一份胶囊了 */
 /* 页内一级/二级胶囊：页面之间切换、以及「工作流水」里那几个功能 */
 .page-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 14px}

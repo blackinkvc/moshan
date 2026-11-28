@@ -277,9 +277,26 @@ function buildMorePage() {
   const title = VIEW_PAGE ? PAGES[VIEW_PAGE].title : '内容';
   let sub = names.filter(Boolean).filter(n => n !== title).join(' · ');
   if (!sub && VIEW_PAGE && PAGES[VIEW_PAGE].embed) sub = PAGES[VIEW_PAGE].embed.note || '';
-  hero.innerHTML = '<a class="mb" href="' + esc(dashHref()) + '">← 回工作台</a>'
-    + '<span class="mt">' + esc(title) + '</span>'
-    + '<span class="mn">' + esc(sub) + '</span>';
+  // 「回工作台」从页头搬进状态栏（2026-11-29，用户指的位置）：摆在「x/y 在线」
+  // 那颗系统胶囊左边。它是导航不是页信息 —— 页头那行只留标题和右侧说明，
+  // 返回跟「在线 / 记一句」同一行，视线不用在两条横条之间来回找。
+  if (VIEW_PAGE) {
+    const sysPill = $('tdSys');
+    if (sysPill && !$('stbarBack')) {
+      const back = document.createElement('a');
+      back.id = 'stbarBack';
+      back.className = 'stbar-back';
+      back.href = dashHref();
+      back.title = '回到工作台首页';
+      back.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" '
+        + 'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+        + '<path d="M15 18l-6-6 6-6"/></svg><span>回工作台</span>';
+      sysPill.parentNode.insertBefore(back, sysPill);
+    }
+  }
+  // 右侧这份名单现在长到会被省略号截断，所以整份挂到 title 上，鼠标停一下能看全。
+  hero.innerHTML = '<span class="mt">' + esc(title) + '</span>'
+    + '<span class="mn" title="' + esc(sub) + '">' + esc(sub) + '</span>';
   main.insertBefore(hero, main.firstChild);
   if (VIEW_PAGE) {
     // 页面这一级 + 本页里的功能，各自一颗胶囊：不用回首页再点一次
