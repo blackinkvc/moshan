@@ -17,17 +17,19 @@ const MORE = VIEW_MORE;           // 见文件开头：v=more 在读 TOKEN 那�
    每个功能仍然有自己的胶囊（顶栏药丸），点进去就是这一页 + 滚到它那张卡。 */
 const PAGES = {
   flow: { title: '工作流水', ids: ['flowlog', 'ledger', 'transfer'] },
-  // 「用量走势」并进「花费与用量」了，这一页只剩六张
-  // 口袋是「同一张卡」：首页摆着它，这一页也列着它（页面视图搬过去而已）。
-  // 任务清单已并进 hostwork 卡当第四档视图，不再是独立一张。
-  host: { title: 'Agent 监控', ids: ['hostwork', 'hwtask', 'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
+  // 「本机工作」这一页 2026-11-29 撤销。入口（左栏 / 药丸）早就删了，卡还挂在一张
+  // 进不去的页上 —— 于是「进程消耗」这些卡等于人间蒸发。整批并进巡检页：两页本来
+  // 答的就是同一件事（这台机器还撑得住吗 / 谁在吃内存），并在一起比拆两页更合理。
+  // 原 host 的十九张卡按原顺序接在巡检九张之后。
+  // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
+  // 跟服务的死活是同一个问题。机器规格（mspec）2026-11-21 新增：巡检要说得清
+  // 「这是台什么机器、上面装了些什么」。
+  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
+        // ---- 以下原属「本机工作」页 ----
+        'hostwork', 'hwtask', 'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
         'hwprm', 'hwphr', 'hwlink',
         'hwptok', 'hwpsec', 'hwagent', 'hwtok', 'hwbill',
         'hwstrat', 'hwindex', 'hwproc', 'pocketwork'] },
-  // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
-  // 跟服务的死活是同一个问题；「谁在吃内存」另有进程榜（hwproc）留在本机工作。
-  // 机器规格（mspec）2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」
-  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm'] },
   /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
      软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
      中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。
@@ -40,12 +42,12 @@ const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  hostwork: 'host', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
+  hostwork: 'ops', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
   nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };
 
 const CARD_GO = {
-  pocketwork: 'pocket', hostwork: 'page:host', collect: 'gallery', read: 'reader',
+  pocketwork: 'pocket', hostwork: 'page:ops', collect: 'gallery', read: 'reader',
   ops: 'page:ops', media: 'media', llmcost: 'llmcost',
   todo: null, event: null, diary: null, memo: null, ledger: 'page:flow',
   transfer: 'page:flow',
@@ -148,8 +150,8 @@ function paintCardGo() {
 
 /* 跨页深链：这类「去对面那页看细节」的入口，href 得带上令牌，不能在 HTML 里写死 */
 function paintCrossLinks() {
-  const a = $('hmachGo');                       // 这台机器 → 进程榜（本机工作）
-  if (a) a.href = pageHref('host', 'hwproc');
+  const a = $('hmachGo');                       // 这台机器 → 进程榜（巡检页）
+  if (a) a.href = pageHref('ops', 'hwproc');
 }
 
 /* 服务型卡片的标题：地址与启动都交给 wlGo，跟入口条点一下的行为完全一致 */
@@ -232,6 +234,19 @@ function buildMorePage() {
       localStorage.setItem('dash_hwp_grow', '1');
     }
   } catch (e) { /* 存档读不出来就按默认尺寸 */ }
+  // 2026-11-29 并页迁移：本机工作那一页存过的「每卡尺寸」跟着搬到巡检页。
+  // 不做这一步，用户这一年里拖出来的高度会在升级那一刻全部退回默认值。
+  try {
+    if (!localStorage.getItem('dash_pgsz_host_moved')) {
+      const all = readJSON(LS_PGSZ, null) || {};
+      if (all.host) {
+        all.ops = Object.assign({}, all.host, all.ops || {});   // 两页都有的，巡检那份优先
+        delete all.host;
+        writeJSON(LS_PGSZ, all);
+      }
+      localStorage.setItem('dash_pgsz_host_moved', '1');
+    }
+  } catch (e) { /* 存档坏了就按默认尺寸 */ }
   const savedSz = pageSizes(pageKey()) || {};
   ids.forEach(id => {
     const c = document.querySelector('[data-card="' + id + '"]');

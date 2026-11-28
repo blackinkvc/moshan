@@ -5491,7 +5491,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        即侧栏那个分组，用户叫它「母任务」），母任务一行，点开是它名下那十几条
        会话（子任务），再点开是那条会话里说过的话。六个视角共用一份数据：
        列表 / 甘特 / 消耗 / 热图 / 成本 / 效率 —— 切视角不重新拉接口。 -->
-  <section class="card" data-card="hwtask" data-hostonly="host" data-title="母任务" data-h="9">
+  <section class="card" data-card="hwtask" data-hostonly="ops" data-title="母任务" data-h="9">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h7M4 12h7M4 17.5h7"/><path d="M14 6.5h6M14 12h6M14 17.5h6" opacity=".55"/></svg></span>
       母任务
@@ -5622,7 +5622,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        说的其实是同一件事的两面 —— 花了多少钱、这些钱换来多少 token 和多少机器时间。
        合一张、两个 tab：花费（钱 / 单价 / 按模型明细）、用量（每天 token 柱 + CPU 多线）。
        数据同一份 /api/overview，两个 body 各自渲染，切 tab 只切显隐。 -->
-  <section class="card" data-card="hwtok" data-hostonly="host" data-title="花费与用量">
+  <section class="card" data-card="hwtok" data-hostonly="ops" data-title="花费与用量">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l8 4v9.6l-8 4-8-4V7.2z"/><path d="M12 12l8-4M12 12v8.6M12 12L4 8"/></svg></span>
       花费与用量
@@ -5647,7 +5647,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        赠送额度它一概不知道。这里把账号录一次，余额和月度账单直接问官方要，
        估算只当参照并排摆着，差多少一眼看见。密钥只写本机文件（600），
        接口回来的一律打码。 -->
-  <section class="card" data-card="hwbill" data-hostonly="host" data-title="计费账号">
+  <section class="card" data-card="hwbill" data-hostonly="ops" data-title="计费账号">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12h5M9.5 15.2h3"/></svg></span>
       计费账号
@@ -5657,7 +5657,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
     <div class="hwb" id="hwbBody"></div>
   </section>
 
-  <section class="card" data-card="hwproc" data-hostonly="host" data-title="进程消耗">
+  <section class="card" data-card="hwproc" data-hostonly="ops" data-title="进程消耗">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19.5v-5M12 19.5v-11M19 19.5v-7"/><path d="M3 21h18"/></svg></span>
       进程消耗
@@ -5684,7 +5684,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        /hostwork 的「提示词」那一页是同一份聚合 —— 不在这张卡上另算一套。
        单独一张，不并进「花费与用量」：token 是烧掉的资源，字数是我说出口的量，
        两者偶尔要对着看，但不该挤在同一个 tab 里互相稀释。 -->
-  <section class="card" data-card="hwprm" data-hostonly="host" data-title="提示词" data-h="5">
+  <section class="card" data-card="hwprm" data-hostonly="ops" data-title="提示词" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v11H12l-4.5 3.5v-3.5H4z"/><path d="M8 9.5h8M8 12.6h5"/></svg></span>
       提示词
@@ -5704,7 +5704,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        一次拉、七张卡共用 —— 各拉一遍会把同一个聚合算七次，还会几张卡对不上数。 -->
 
   <!-- 提示词分时：24 个钟点各发了几条、每条平均多少字（长条是条数，色深是字数）。 -->
-  <section class="card" data-card="hwphr" data-hostonly="host" data-title="提示词分时" data-h="5">
+  <section class="card" data-card="hwphr" data-hostonly="ops" data-title="提示词分时" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.4 2"/></svg></span>
       提示词分时
@@ -5714,7 +5714,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 链接与图片：提示词里带出去的链接、贴进来的图，一天各多少。 -->
-  <section class="card" data-card="hwlink" data-hostonly="host" data-title="链接与图片" data-h="5">
+  <section class="card" data-card="hwlink" data-hostonly="ops" data-title="链接与图片" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.6a3.6 3.6 0 0 0 5.1 0l2.6-2.6a3.6 3.6 0 1 0-5.1-5.1L11.4 7.1"/><path d="M14 10.4a3.6 3.6 0 0 0-5.1 0l-2.6 2.6a3.6 3.6 0 1 0 5.1 5.1l1.2-1.2"/></svg></span>
       链接与图片
@@ -5724,7 +5724,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 活跃度：GitHub 那种「一天一格」。切四种口径，178 天一次铺开。 -->
-  <section class="card" data-card="hwcal" data-hostonly="host" data-title="活跃度" data-h="5">
+  <section class="card" data-card="hwcal" data-hostonly="ops" data-title="活跃度" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="4" height="4" rx="1"/><rect x="10" y="4.5" width="4" height="4" rx="1"/><rect x="16.5" y="4.5" width="4" height="4" rx="1"/><rect x="3.5" y="10" width="4" height="4" rx="1"/><rect x="10" y="10" width="4" height="4" rx="1"/><rect x="16.5" y="10" width="4" height="4" rx="1"/><rect x="3.5" y="15.5" width="4" height="4" rx="1"/><rect x="10" y="15.5" width="4" height="4" rx="1"/></svg></span>
       活跃度
@@ -5739,7 +5739,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 分小时：一天 24 个钟点，AI 干了多久 / 我在电脑前多久（秒来自 workstat.hours）。 -->
-  <section class="card" data-card="hwhod" data-hostonly="host" data-title="分小时" data-h="5">
+  <section class="card" data-card="hwhod" data-hostonly="ops" data-title="分小时" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9.5"/><path d="M9 20V4.5"/><path d="M14 20v-7"/><path d="M19 20v-11"/><path d="M3 20h18"/></svg></span>
       分小时
@@ -5749,7 +5749,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 屏幕时间：每个软件分开，像手机上那份。数据是 knowledgeC 的系统库。 -->
-  <section class="card" data-card="hwscreen" data-hostonly="host" data-title="屏幕时间" data-h="4">
+  <section class="card" data-card="hwscreen" data-hostonly="ops" data-title="屏幕时间" data-h="4">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12.5" rx="1.8"/><path d="M8.5 20h7M12 16.5V20"/></svg></span>
       屏幕时间
@@ -5759,7 +5759,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 每条 token：一条提示词摊到多少 token（含缓存读入，口径写在卡上）。 -->
-  <section class="card" data-card="hwptok" data-hostonly="host" data-title="每条 token" data-h="4">
+  <section class="card" data-card="hwptok" data-hostonly="ops" data-title="每条 token" data-h="4">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v17"/><path d="M17 7.2H9.6a2.9 2.9 0 0 0 0 5.8h4.8a2.9 2.9 0 0 1 0 5.8H6.5"/></svg></span>
       每条 token
@@ -5769,7 +5769,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 每条耗时：一条提示词从发出去到收尾花多久，分成 agent / 专家 / 插件三段看。 -->
-  <section class="card" data-card="hwpsec" data-hostonly="host" data-title="每条耗时" data-h="5">
+  <section class="card" data-card="hwpsec" data-hostonly="ops" data-title="每条耗时" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.6"/><path d="M12 9.6V13l2.6 1.7"/><path d="M9.4 3.4h5.2"/></svg></span>
       每条耗时
@@ -5780,7 +5780,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 
   <!-- 分 agent：每个 agent 各占多少条、多少时长、多少 token（按 token 排）。
        「花费与用量」里已经有分基础模型的表，这张只补 agent 这一维。 -->
-  <section class="card" data-card="hwagent" data-hostonly="host" data-title="分 agent" data-h="5">
+  <section class="card" data-card="hwagent" data-hostonly="ops" data-title="分 agent" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.6" y="7" width="16.8" height="12.4" rx="2.4"/><path d="M12 3.4V7"/><circle cx="8.6" cy="13" r="1.1"/><circle cx="15.4" cy="13" r="1.1"/></svg></span>
       分 agent
@@ -5792,7 +5792,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <!-- 时间投入：一天里真正坐在电脑前多久。
        口径不是「首末时间差」（挂机一夜会把 40 分钟说成 8 小时），而是相邻两次
        操作间隔 ≤5 分钟的那些小段累加 —— 跟「活跃时段」那张图是同一把尺子。 -->
-  <section class="card" data-card="hwtime" data-hostonly="host" data-title="时间投入" data-h="5">
+  <section class="card" data-card="hwtime" data-hostonly="ops" data-title="时间投入" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 2"/></svg></span>
       时间投入
@@ -5803,7 +5803,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 
   <!-- 活跃时段：7×24 热力格子。每格是「这一周几的这个钟点，累计在干活多少分钟」，
        跨 75 天累计 —— 看得出一周里哪一段最容易进入状态。 -->
-  <section class="card" data-card="hwhour" data-hostonly="host" data-title="活跃时段" data-h="5">
+  <section class="card" data-card="hwhour" data-hostonly="ops" data-title="活跃时段" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span>
       活跃时段
@@ -5815,7 +5815,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <!-- 知识地层：每一周一条，厚度按「这一周各空间的 token 占比」切段。
        连续几周都在同一个空间 = 一条贯穿的矿脉，换了方向立刻看出来。
        小空间的 token 常被大空间压成一条线，所以按 √token 缩放开方后再归一。 -->
-  <section class="card" data-card="hwstrat" data-hostonly="host" data-title="知识地层" data-h="5">
+  <section class="card" data-card="hwstrat" data-hostonly="ops" data-title="知识地层" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/><path d="M3.5 13c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/><path d="M3.5 17.5c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/></svg></span>
       知识地层
@@ -5827,7 +5827,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <!-- 知识指数：每天一根堆叠柱，四段 = 读（Read/Grep/看图）/ 写（Write/Edit）/
        跑（Bash / 子代理 / 其余工具）/ 问（我自己敲的每一轮）。单位是「动作次数」，
        不是 token —— token 那张在「花费与用量」里，别在这里再画一遍。 -->
-  <section class="card" data-card="hwindex" data-hostonly="host" data-title="知识指数" data-h="5">
+  <section class="card" data-card="hwindex" data-hostonly="ops" data-title="知识指数" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V13"/><path d="M9.3 19.5V8"/><path d="M14.7 19.5v-5"/><path d="M20 19.5V4.5"/></svg></span>
       知识指数
@@ -6922,7 +6922,7 @@ function visibleSet() {
 /* 首页要不要拉 /api/overview？只要用户把「这台机器」或任何一张本机工作卡
    摆到首页了就得拉，否则那几张永远是空白。没摆就一分钱不花。 */
 function needHostRes() {
-  if (VIEW_PAGE === 'host' || VIEW_PAGE === 'ops') return true;   // 两页都有卡吃这份数据
+  if (VIEW_PAGE === 'ops') return true;   // 巡检页（2026-11-29 起含原本机工作那批卡）吃这份数据
   if (VIEW_PAGE || MORE) return false;
   return [].some.call(document.querySelectorAll('.grid [data-card], .topzone [data-card]'), c => {
     const id = c.dataset.card;
@@ -7749,7 +7749,7 @@ const SMAP = {
      stops:[['60s 心跳','heartbeat 一轮'],['syscheck','探活全部服务'],
             ['拉起 · 重启','没开不算掉线'],['_巡检 · 修复记录','jsonl 追加'],
             ['报告','最近留 30 份'],['判定唯一处','importlib 复用']]},
-    {id:'host', name:'Agent 监控', color:'var(--c-host)', card:'Agent 监控', cardSub:'?v=host · 无端口', tag:'HOST',
+    {id:'host', name:'Agent 监控', color:'var(--c-host)', card:'Agent 监控', cardSub:'?v=ops · 无端口', tag:'HOST',
      stops:[['会话流水','workbuddy/*.jsonl'],['hostwork 采样','三线程，并进口袋'],
             ['libproc','免 ps 取进程'],['/api/overview','25s 缓存'],
             ['六卡','机器 · 人 · Token'],['任务甘特','span 跨天']]},
@@ -11789,7 +11789,7 @@ function renderHWBil() {
    页面上那个红字就是「为什么没更新」，不弹窗。 */
 function hwBillAuto() {
   if (!BILL.auto || BILL.tried || BILL.busy || BILL.form) return;
-  if (VIEW_PAGE !== 'host') return;
+  if (VIEW_PAGE !== 'ops') return;   // 计费账号卡现在在巡检页
   const accs = (((HR.data || {}).billing || {}).accounts) || [];
   const need = accs.filter(a => a.can_pull && hwBillStale((a.last || {}).at));
   if (!need.length) return;
@@ -14230,10 +14230,10 @@ function renderHW() {
   // 逐日 / 逐时那七张（活跃度 / 分小时 / 屏幕时间 / 提示词分时 / 链接与图片 /
   // 每条 token / 每条耗时）：吃 /api/workstat，一次拉 180 天，七张共用。
   // 只在 Agent 监控页拉 —— 首页和巡检页没这七张卡，不该替它们付这份开销。
-  if (VIEW_PAGE === 'host') loadHS();
+  if (VIEW_PAGE === 'ops') loadHS();
   // 母任务（2026-11-25）：紧挨着 Agent 监控那张，吃 /api/tasks —— 它比 workstat
   // 便宜（增量扫会话库 + 6 秒缓存），但也不必替首页/巡检页拉。
-  if (VIEW_PAGE === 'host') loadTSK();
+  if (VIEW_PAGE === 'ops') loadTSK();
   renderTSK();
   renderHWHour();
   renderHWQuota();
@@ -17678,21 +17678,20 @@ const LS_PGSZ = 'dash_pgsize';
 /* 页面视图的键：具名页用 ?v= 的值，「内容页」（?v=more）没有名字，给它 'more' */
 function pageKey() { return VIEW_PAGE || 'more'; }
 const PAGE_SZ = {
-  // 巡检页：机器那张给足高度，它要放四格指标 + 一条机器走势
+  // 巡检页：机器那几张先上（四格指标 + 机器走势 + 规格 + 磁盘），后面接原来
+  // 「本机工作」那一整套（2026-11-29 并页）。宽度一律 6：它们都是「一条主图 +
+  // 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
   ops:  { ops: [6, 6], svcgrid: [6, 4], hwkpi: [6, 6], mspec: [6, 7], storm: [3, 5],
-          inspLog: [6, 7], sysmap: [6, 11] },
-  // 工作流水：四张全宽高卡（行数按改版前的实测高度**向上取整**，
-  // 宁可多出十几像素空白，也不能一进来就少一行、把最后一条裁掉）
-  flow: { flowlog: [6, 15], ledger: [6, 8], transfer: [6, 12] },
-  // 本机工作：六张全宽卡（花费与用量两 tab 共用一份高度，按高的那个「花费」给）
-  // 进程消耗 2026-11-21 长高了：上面一条时间轴折线 + 下面十行排行，矮了就得卡内滚动
-  // 母任务（2026-11-25）：一行母任务 + 六到十个视角，九个行高够它自己滚
-  host: { hostwork: [6, 10], hwtask: [6, 9], hwtok: [6, 7], hwbill: [6, 8],
+          inspLog: [6, 7], sysmap: [6, 11],
+          // ---- 以下原 PAGE_SZ.host（并页时整段搬过来，数值一个没改）----
+          hostwork: [6, 10], hwtask: [6, 9], hwtok: [6, 7], hwbill: [6, 8],
           hwproc: [6, 8], pocketwork: [6, 7],
-          // 2026-11-25 逐日/逐时那七张：一条主图 + 一句读数，五到六行够用
           hwprm: [6, 5], hwcal: [6, 6], hwhod: [6, 5], hwscreen: [6, 5],
           hwphr: [6, 5], hwlink: [6, 5], hwptok: [6, 3], hwpsec: [6, 5],
           hwagent: [6, 5] },
+  // 工作流水：四张全宽高卡（行数按改版前的实测高度**向上取整**，
+  // 宁可多出十几像素空白，也不能一进来就少一行、把最后一条裁掉）
+  flow: { flowlog: [6, 15], ledger: [6, 8], transfer: [6, 12] },
   // 内容页：待办/行程/日记/备忘/趋势/插件
   //   简报给 6×9：五段标题栏（每段 34px）+ 第一段默认展开的五条 + 卡头 + 按钮栏。
   //   矮了就会在卡里滚 —— 早上扫一眼的东西不该还要滚一下才能看完。
@@ -20794,17 +20793,19 @@ const MORE = VIEW_MORE;           // 见文件开头：v=more 在读 TOKEN 那�
    每个功能仍然有自己的胶囊（顶栏药丸），点进去就是这一页 + 滚到它那张卡。 */
 const PAGES = {
   flow: { title: '工作流水', ids: ['flowlog', 'ledger', 'transfer'] },
-  // 「用量走势」并进「花费与用量」了，这一页只剩六张
-  // 口袋是「同一张卡」：首页摆着它，这一页也列着它（页面视图搬过去而已）。
-  // 任务清单已并进 hostwork 卡当第四档视图，不再是独立一张。
-  host: { title: 'Agent 监控', ids: ['hostwork', 'hwtask', 'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
+  // 「本机工作」这一页 2026-11-29 撤销。入口（左栏 / 药丸）早就删了，卡还挂在一张
+  // 进不去的页上 —— 于是「进程消耗」这些卡等于人间蒸发。整批并进巡检页：两页本来
+  // 答的就是同一件事（这台机器还撑得住吗 / 谁在吃内存），并在一起比拆两页更合理。
+  // 原 host 的十九张卡按原顺序接在巡检九张之后。
+  // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
+  // 跟服务的死活是同一个问题。机器规格（mspec）2026-11-21 新增：巡检要说得清
+  // 「这是台什么机器、上面装了些什么」。
+  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
+        // ---- 以下原属「本机工作」页 ----
+        'hostwork', 'hwtask', 'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
         'hwprm', 'hwphr', 'hwlink',
         'hwptok', 'hwpsec', 'hwagent', 'hwtok', 'hwbill',
         'hwstrat', 'hwindex', 'hwproc', 'pocketwork'] },
-  // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
-  // 跟服务的死活是同一个问题；「谁在吃内存」另有进程榜（hwproc）留在本机工作。
-  // 机器规格（mspec）2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」
-  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm'] },
   /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
      软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
      中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。
@@ -20817,12 +20818,12 @@ const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  hostwork: 'host', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
+  hostwork: 'ops', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
   nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };
 
 const CARD_GO = {
-  pocketwork: 'pocket', hostwork: 'page:host', collect: 'gallery', read: 'reader',
+  pocketwork: 'pocket', hostwork: 'page:ops', collect: 'gallery', read: 'reader',
   ops: 'page:ops', media: 'media', llmcost: 'llmcost',
   todo: null, event: null, diary: null, memo: null, ledger: 'page:flow',
   transfer: 'page:flow',
@@ -20925,8 +20926,8 @@ function paintCardGo() {
 
 /* 跨页深链：这类「去对面那页看细节」的入口，href 得带上令牌，不能在 HTML 里写死 */
 function paintCrossLinks() {
-  const a = $('hmachGo');                       // 这台机器 → 进程榜（本机工作）
-  if (a) a.href = pageHref('host', 'hwproc');
+  const a = $('hmachGo');                       // 这台机器 → 进程榜（巡检页）
+  if (a) a.href = pageHref('ops', 'hwproc');
 }
 
 /* 服务型卡片的标题：地址与启动都交给 wlGo，跟入口条点一下的行为完全一致 */
@@ -21009,6 +21010,19 @@ function buildMorePage() {
       localStorage.setItem('dash_hwp_grow', '1');
     }
   } catch (e) { /* 存档读不出来就按默认尺寸 */ }
+  // 2026-11-29 并页迁移：本机工作那一页存过的「每卡尺寸」跟着搬到巡检页。
+  // 不做这一步，用户这一年里拖出来的高度会在升级那一刻全部退回默认值。
+  try {
+    if (!localStorage.getItem('dash_pgsz_host_moved')) {
+      const all = readJSON(LS_PGSZ, null) || {};
+      if (all.host) {
+        all.ops = Object.assign({}, all.host, all.ops || {});   // 两页都有的，巡检那份优先
+        delete all.host;
+        writeJSON(LS_PGSZ, all);
+      }
+      localStorage.setItem('dash_pgsz_host_moved', '1');
+    }
+  } catch (e) { /* 存档坏了就按默认尺寸 */ }
   const savedSz = pageSizes(pageKey()) || {};
   ids.forEach(id => {
     const c = document.querySelector('[data-card="' + id + '"]');

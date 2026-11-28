@@ -204,7 +204,7 @@ function visibleSet() {
 /* 首页要不要拉 /api/overview？只要用户把「这台机器」或任何一张本机工作卡
    摆到首页了就得拉，否则那几张永远是空白。没摆就一分钱不花。 */
 function needHostRes() {
-  if (VIEW_PAGE === 'host' || VIEW_PAGE === 'ops') return true;   // 两页都有卡吃这份数据
+  if (VIEW_PAGE === 'ops') return true;   // 巡检页（2026-11-29 起含原本机工作那批卡）吃这份数据
   if (VIEW_PAGE || MORE) return false;
   return [].some.call(document.querySelectorAll('.grid [data-card], .topzone [data-card]'), c => {
     const id = c.dataset.card;

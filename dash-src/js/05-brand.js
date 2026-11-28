@@ -540,7 +540,7 @@ function renderHWBil() {
    页面上那个红字就是「为什么没更新」，不弹窗。 */
 function hwBillAuto() {
   if (!BILL.auto || BILL.tried || BILL.busy || BILL.form) return;
-  if (VIEW_PAGE !== 'host') return;
+  if (VIEW_PAGE !== 'ops') return;   // 计费账号卡现在在巡检页
   const accs = (((HR.data || {}).billing || {}).accounts) || [];
   const need = accs.filter(a => a.can_pull && hwBillStale((a.last || {}).at));
   if (!need.length) return;

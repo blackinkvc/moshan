@@ -1027,10 +1027,10 @@ function renderHW() {
   // 逐日 / 逐时那七张（活跃度 / 分小时 / 屏幕时间 / 提示词分时 / 链接与图片 /
   // 每条 token / 每条耗时）：吃 /api/workstat，一次拉 180 天，七张共用。
   // 只在 Agent 监控页拉 —— 首页和巡检页没这七张卡，不该替它们付这份开销。
-  if (VIEW_PAGE === 'host') loadHS();
+  if (VIEW_PAGE === 'ops') loadHS();
   // 母任务（2026-11-25）：紧挨着 Agent 监控那张，吃 /api/tasks —— 它比 workstat
   // 便宜（增量扫会话库 + 6 秒缓存），但也不必替首页/巡检页拉。
-  if (VIEW_PAGE === 'host') loadTSK();
+  if (VIEW_PAGE === 'ops') loadTSK();
   renderTSK();
   renderHWHour();
   renderHWQuota();

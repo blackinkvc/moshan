@@ -38,7 +38,7 @@ const SMAP = {
      stops:[['60s 心跳','heartbeat 一轮'],['syscheck','探活全部服务'],
             ['拉起 · 重启','没开不算掉线'],['_巡检 · 修复记录','jsonl 追加'],
             ['报告','最近留 30 份'],['判定唯一处','importlib 复用']]},
-    {id:'host', name:'Agent 监控', color:'var(--c-host)', card:'Agent 监控', cardSub:'?v=host · 无端口', tag:'HOST',
+    {id:'host', name:'Agent 监控', color:'var(--c-host)', card:'Agent 监控', cardSub:'?v=ops · 无端口', tag:'HOST',
      stops:[['会话流水','workbuddy/*.jsonl'],['hostwork 采样','三线程，并进口袋'],
             ['libproc','免 ps 取进程'],['/api/overview','25s 缓存'],
             ['六卡','机器 · 人 · Token'],['任务甘特','span 跨天']]},
