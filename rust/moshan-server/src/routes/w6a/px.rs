@@ -149,11 +149,14 @@ async fn forward(
     }
     // 来源地址由**我们**写，不是从浏览器抄的：客户端自带的同名头一律不认，
     // 否则「谁是主端」在浏览器控制台里一行 fetch 就能改。插件那边只在
-    // peer 是回环（即本反代）时才信这两个头，直连的远端伪造了也用不上。
+    // peer 是回环（即本反代）时才信这个头，直连的远端伪造了也用不上。
+    //
+    // 只写 `X-Real-IP`，**不写 `X-Forwarded-For`**：uvicorn 默认开着
+    // ProxyHeadersMiddleware，看到 XFF 就会拿它改写 `scope["client"]`；
+    // 而 XFF 里全是 127.0.0.1（在它的 trusted_hosts 里），解析结果直接是 None
+    // —— 插件的「本机免令牌」当场失效，整页 API 全 401（2026-11-29 踩过）。
     if !peer.is_empty() {
-        req = req
-            .header("x-real-ip", &peer)
-            .header("x-forwarded-for", &peer);
+        req = req.header("x-real-ip", &peer);
     }
 
     let resp = match req.send().await {
