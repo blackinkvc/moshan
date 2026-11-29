@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use super::util::{self, expanduser, py_str, s_of, trunc};
+use crate::jsonio;
 use crate::paths::Ctx;
 use crate::routes::common::{body_obj, peek, CtxState};
 use axum::extract::{Multipart, State};
@@ -1058,7 +1059,30 @@ pub async fn list(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Respons
     if let Some(r) = peek(&ctx, &headers, &uri) {
         return r;
     }
-    Json(json!({ "ok": true, "plugins": installed_packs(&ctx.cfg) })).into_response()
+    Json(json!({
+        "ok": true,
+        "plugins": installed_packs(&ctx.cfg),
+        // 插件仓库的索引：装配台 `tools/pluginctl.py index` 抄到 _工作台/store.json。
+        // 面板「仓库」页照着它列，装的时候从 store.repo + plugins[].path 拿本地目录，
+        // 所以断网也能装 —— GitHub 上那份是给别的机器用的，不是这里的前提。
+        "store": store_index(&ctx.cfg),
+    }))
+    .into_response()
+}
+
+/// `_工作台/store.json`：插件仓库在本机的索引。没有就返回 null（面板会说「先跑一次 index」）。
+fn store_index(cfg: &Value) -> Value {
+    let p = crate::paths::workbench_dir_for(cfg).join("store.json");
+    jsonio::read_json(&p).unwrap_or(Value::Null)
+}
+
+/// 仓库目录本身也是可以装的地方 —— 面板「仓库」页就是从这儿装的。
+fn store_repo(cfg: &Value) -> Option<PathBuf> {
+    store_index(cfg)
+        .get("repo")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| util::py_resolve(&expanduser(s)))
 }
 
 fn installed_packs(cfg: &Value) -> Vec<Value> {
@@ -1494,12 +1518,17 @@ pub async fn install_path_api(
     }
     let p = expanduser(&raw);
     let p = util::py_resolve(&p);
-    let roots: Vec<PathBuf> = ctx
+    let mut roots: Vec<PathBuf> = ctx
         .cfg
         .get("allowed_roots")
         .and_then(|v| v.as_array())
         .map(|a| a.iter().filter_map(|x| x.as_str()).map(|s| util::py_resolve(&expanduser(s))).collect())
         .unwrap_or_default();
+    // 插件仓库本身（_工作台/store.json 里登记的那个目录）也算允许的来处：
+    // 面板「仓库」页装的就是 `<repo>/plugins/<分类>/<id>` 这份源码。
+    if let Some(repo) = store_repo(&ctx.cfg) {
+        roots.push(repo);
+    }
     let inside = |p: &Path, r: &Path| p.starts_with(r);
     if !roots.is_empty() && !roots.iter().any(|r| inside(&p, r)) {
         return Json(obj(vec![
