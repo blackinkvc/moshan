@@ -16,7 +16,10 @@
 rust/moshan-server/     唯一的服务端本体 —— 修 bug、加接口、改行为，只改这里
 moshan/*.py             对照卷。只在 scripts/rust-parity.py 做逐字节对拍时启动，
                         不参与运行时；不是"另一份实现"，是"标准答案的存档"
-src-tauri/              桌面壳（Tauri + Rust），仍在用
+native/                 macOS 应用本体（Swift + AppKit，仓库根跑 native/Tools/build-app.sh）。
+                        自己托管中台进程、自带界面，不嵌网页 —— macOS 上就是它
+src-tauri/              旧桌面壳（Tauri + Rust）。macOS 上 2026-11-29 退役，
+                        只剩 Windows / Linux / Android 的打包线还在用
 ```
 
 所以：

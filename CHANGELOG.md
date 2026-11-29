@@ -3,6 +3,22 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 变更
+- **macOS 应用本体进主仓，就是 `native/`**：不再是一个单独的壳项目，而是这个仓库自己的一部分。
+  在仓库根跑 `bash native/Tools/build-app.sh` 出 `.app`，装到 `~/Applications/MoshanNative.app`。
+  它是 Swift + AppKit，**不嵌 WebView**，自己当宿主：探活中台 → 没起来就拉起 → 4 秒看门 →
+  崩了重启（连败 3 次停手）→ 手动停不自愈；菜单栏常驻状态 / 启停 / 日志 / 磁盘权限 / 登录自启。
+  中台仍是同一个 Rust 二进制（`rust/moshan-server`，220 条路由），打包时作为 sidecar 放进
+  `Contents/MacOS/moshan`；网页模式（浏览器、手机）完全不受影响。
+  `src-tauri/`（Tauri + WKWebView）在 macOS 上随之退役，只保留 Windows / Linux / Android 的打包线。
+- **脚本不再依赖已退役的旧包**：`native/Tools/build-app.sh` 的图标与 sidecar 改用仓内
+  `Tools/icon.icns`、`~/Library/Caches/moshan-tauri-target/release/moshan-server`（其次
+  `rust/target/release/`），`start-hub.sh` 也改指新包里的 sidecar。
+- swift 的 `.build` 与 cargo 的 `target` 都指到本机缓存盘（`~/Library/Caches/`）——仓库经常放在
+  exFAT 移动盘上，中间文件写那里慢一个数量级。
+
 ## [0.3.16] - 2026-11-28
 
 **两件都跟「插件怎么打开」有关：内嵌页里的请求打偏了（页面一片 undefined），
