@@ -827,7 +827,7 @@ body.st-colmoving *{cursor:grabbing!important}
    2026-11-20：这几块原来住在独立服务里（8775，另起一个进程、另有一套页面）。
    现在采集线程并进口袋，数据走同源 /api/overview，8775 不再需要。
    卡片只在 ?v=host 出现 —— 首页已经二十多张，别再往里挤。 */
-/* data-hostonly 带值：host = 属于本机工作页，ops = 属于巡检页。
+/* data-hostonly 带值：host = 属于 Agent 监控页，ops = 属于巡检页。
    2026-11-21 改：以前这里是一条 CSS 硬藏（display:none!important），好处是首页干净，
    坏处是「首页自己挑卡片」永远做不到 —— 用户根本点不到它们。
    现在一律交给 JS（homeGate()）：默认照旧不摆出来，但它们会出现在编辑态的

@@ -414,3 +414,129 @@ function mountDisks() {
 /* 这一块的函数定义在页面最后一个 script 里，比上面那段初始化晚执行，
    所以挂载放在这儿自己做 —— 页面视图那时已经把卡搬好位置了。 */
 if (MORE || VIEW_PAGE) mountDisks();
+
+/* ---- 编辑态：左栏条目上下拖（2026-11-29）----
+   用户原话：「左边的功能，这些入口可以上下自由移动，在编辑模式下，但这些不能换大小」。
+   所以这里只做「序」：按住一行上下拖，落点用一条浅色槽表示，松手就落在槽里。
+   没有缩放手柄 —— 一行就是 31px 的定宽条，能改大小就不是「一列列表」了。
+   序写进 APP_LAYOUT.order（顶栏那份同一个字段），拖完生效到下一次开页面。
+
+   为什么用 pointer 而不是 HTML5 DnD：这列在手机上是要滑的，DnD 在触屏根本不触发；
+   而且拖动时要让行跟着手指走（DnD 只有一个半透明鬼影）。 */
+function sideSortOn() {
+  const box = $('sideScroll');
+  if (!box || box.dataset.sort === '1') return;
+  box.dataset.sort = '1';
+  box.addEventListener('pointerdown', sideDragDown);
+}
+function sideSortOff() {
+  const box = $('sideScroll');
+  if (!box) return;
+  box.removeEventListener('pointerdown', sideDragDown);
+  delete box.dataset.sort;
+  if (sdrag) sideDragEnd(true);
+}
+
+function sideDragDown(e) {
+  if (!editing || e.button > 0) return;
+  const row = e.target.closest && e.target.closest('.side-row');
+  // 只认「功能」那几行：工作台那组是板子（data-board），它有自己的顺序，
+  // 我不能拿 APP_LAYOUT.order 去记它 —— 那是入口的顺序。
+  if (!row || !row.dataset.side) return;
+  const y0 = e.clientY;
+  let live = false;
+  const move = ev => {
+    if (!live) {
+      if (Math.abs(ev.clientY - y0) < 5) return;   // 手指抖一下不算拖
+      live = true;
+      sideDragStart(row);
+    }
+    ev.preventDefault();
+    sideDragMove(ev.clientY);
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    if (!live) return;
+    sideDragEnd(false);
+    // 松手后浏览器还会补一个 click，别让它顺手把这一行 launch 了
+    row.dataset.noclick = '1';
+    setTimeout(() => { delete row.dataset.noclick; }, 0);
+  };
+  window.addEventListener('pointermove', move, { passive: false });
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+}
+
+function sideDragStart(row) {
+  const r = row.getBoundingClientRect();
+  const ph = document.createElement('div');
+  ph.className = 'side-ph';
+  ph.style.height = r.height + 'px';
+  row.parentElement.insertBefore(ph, row);
+  // 行本体拔出来跟着指针：fixed + 原宽度（宽度不跟着变，只跟 Y）
+  row.style.position = 'fixed';
+  row.style.left = r.left + 'px';
+  row.style.top = r.top + 'px';
+  row.style.width = r.width + 'px';
+  row.style.margin = '0';
+  row.classList.add('side-dragging');
+  document.body.classList.add('side-sorting');
+  sdrag = { row, ph, top0: r.top };
+}
+
+function sideDragMove(y) {
+  const d = sdrag;
+  if (!d) return;
+  d.row.style.transform = 'translateY(' + (y - d.top0) + 'px)';
+  // 落点：第一行「中线在指针下面」的，就是我该待的位置。
+  // 跨组也算 —— 从「全部功能」拖进「常用」是常事，只按同组算的话拖到边就顶住了。
+  // 折起来的那组没有 rect（高 0），跳过，不然它会把落点永远算在最上面。
+  const sibs = [].filter.call(document.querySelectorAll('#sideScroll .side-row[data-side]'),
+    n => n !== d.row && n.getBoundingClientRect().height > 0);
+  let after = null;
+  for (let i = 0; i < sibs.length; i++) {
+    const b = sibs[i].getBoundingClientRect();
+    if (y < b.top + b.height / 2) { after = sibs[i]; break; }
+  }
+  if (after) after.parentElement.insertBefore(d.ph, after);
+  else {
+    const tail = sibs[sibs.length - 1];
+    (tail ? tail.parentElement : d.row.parentElement).appendChild(d.ph);
+  }
+  // 拖到上下边缘时替用户滚：一列二十行，不滚挪不到头
+  const box = $('sideScroll');
+  if (box) {
+    const b = box.getBoundingClientRect();
+    if (y < b.top + 24) box.scrollTop -= 12;
+    else if (y > b.bottom - 24) box.scrollTop += 12;
+  }
+}
+
+function sideDragEnd(cancel) {
+  const d = sdrag;
+  sdrag = null;
+  if (!d) return;
+  document.body.classList.remove('side-sorting');
+  d.row.classList.remove('side-dragging');
+  ['position', 'left', 'top', 'width', 'margin', 'transform'].forEach(k => d.row.style.removeProperty(k));
+  if (d.ph.parentElement) d.ph.parentElement.insertBefore(d.row, d.ph);
+  if (d.ph.parentElement) d.ph.remove();
+  if (!cancel) sideSaveOrder();
+}
+
+/* 按屏幕上的实际顺序记下来（两个分组各扫一遍，合起来就是全局序）。
+   APP_LAYOUT.order 只装「看见过的 id」，服务端后来才加的入口由 appSeq() 补在后面。 */
+function sideSaveOrder() {
+  const box = $('sideScroll');
+  if (!box) return;
+  const ids = [].map.call(box.querySelectorAll('.side-row'), r => r.dataset.side).filter(Boolean);
+  if (!ids.length) return;
+  APP_LAYOUT.order = ids;
+  // 直接写 dash_appbar：页面视图（v-more）里 saveLayout() 会早退到 savePageSizes，
+  // 那条路不写入口顺序 —— 只调 saveLayout 的人会看到「拖了、没记住」。
+  abSnapshot();
+  saveLayout();
+  renderAppBar();          // 左栏重排 + 计数刷新，别等下一次轮询
+}

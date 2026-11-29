@@ -19424,6 +19424,14 @@ function renderSide() {
   if (!box) return;
   // 手指正按着一行的时候别重建 DOM —— 一 innerHTML，抓着的那一行就没了
   if (sdrag) return;
+  // 顶栏那排撤掉之后 renderAppBar() 会提前 return（没有 #appBar），
+  // APP_LAYOUT 就没人读 —— 左栏于是永远按服务端原始序排，用户拖过的顺序白存。
+  // 左栏现在是唯一的入口列表，它自己得先把这份读出来。
+  if (!APP_LAYOUT_READY) {
+    APP_LAYOUT = appLayoutState();
+    APP_LAYOUT.order = appSeq();
+    APP_LAYOUT_READY = true;
+  }
   const seq = appSeq();
   const vis = seq.filter(id => APP_LAYOUT.hidden.indexOf(id) < 0);
   const top = vis.slice(0, APP_BAR_KEEP);           // 「常用」那一组
@@ -23001,16 +23009,21 @@ function sideDragMove(y) {
   const d = sdrag;
   if (!d) return;
   d.row.style.transform = 'translateY(' + (y - d.top0) + 'px)';
-  // 落点：第一行「中线在指针下面」的，就是我该待的位置
-  const sibs = [].filter.call(d.row.parentElement.children,
-    n => n !== d.row && n.classList && n.classList.contains('side-row') && n.dataset.side);
+  // 落点：第一行「中线在指针下面」的，就是我该待的位置。
+  // 跨组也算 —— 从「全部功能」拖进「常用」是常事，只按同组算的话拖到边就顶住了。
+  // 折起来的那组没有 rect（高 0），跳过，不然它会把落点永远算在最上面。
+  const sibs = [].filter.call(document.querySelectorAll('#sideScroll .side-row[data-side]'),
+    n => n !== d.row && n.getBoundingClientRect().height > 0);
   let after = null;
   for (let i = 0; i < sibs.length; i++) {
     const b = sibs[i].getBoundingClientRect();
     if (y < b.top + b.height / 2) { after = sibs[i]; break; }
   }
-  if (after) d.ph.parentElement.insertBefore(d.ph, after);
-  else d.row.parentElement.appendChild(d.ph);
+  if (after) after.parentElement.insertBefore(d.ph, after);
+  else {
+    const tail = sibs[sibs.length - 1];
+    (tail ? tail.parentElement : d.row.parentElement).appendChild(d.ph);
+  }
   // 拖到上下边缘时替用户滚：一列二十行，不滚挪不到头
   const box = $('sideScroll');
   if (box) {
@@ -23050,3 +23063,4 @@ function sideSaveOrder() {
 
 </body>
 </html>
+

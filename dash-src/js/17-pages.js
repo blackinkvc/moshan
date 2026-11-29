@@ -17,19 +17,31 @@ const MORE = VIEW_MORE;           // 见文件开头：v=more 在读 TOKEN 那�
    每个功能仍然有自己的胶囊（顶栏药丸），点进去就是这一页 + 滚到它那张卡。 */
 const PAGES = {
   flow: { title: '工作流水', ids: ['flowlog', 'ledger', 'transfer'] },
-  // 「本机工作」这一页 2026-11-29 撤销。入口（左栏 / 药丸）早就删了，卡还挂在一张
-  // 进不去的页上 —— 于是「进程消耗」这些卡等于人间蒸发。整批并进巡检页：两页本来
-  // 答的就是同一件事（这台机器还撑得住吗 / 谁在吃内存），并在一起比拆两页更合理。
-  // 原 host 的十九张卡按原顺序接在巡检九张之后。
-  // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
-  // 跟服务的死活是同一个问题。机器规格（mspec）2026-11-21 新增：巡检要说得清
-  // 「这是台什么机器、上面装了些什么」。
-  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
-        // ---- 以下原属「本机工作」页 ----
-        'hostwork', 'hwtask', 'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
+  /* Agent 监控（2026-11-29 第二次拆页，用户点的名）：
+     上午刚把「本机工作」那批卡并进巡检，晚上看下来还是不对 —— 那一页上半答
+     「这台机器还撑得住吗」，下半答「我在拿 agent 干什么」，两套数据源
+     （/api/overview 与 /api/pulse）、二十多张全宽卡，一页要滚二十屏。
+     按「机器」和「agent」重新切开：
+       · 这一页只记 agent 的账 —— 谁在跑 / 说了什么 / 花了多少 token / 花了多少钱 /
+         什么时候在干 / 知识攒在哪个空间；
+       · 巡检只答机器与服务的死活。
+     进程消耗留在巡检（它说的是内存，不是 agent），中台在做的事也留在巡检。 */
+  host: { title: 'Agent 监控', ids: [
+        // 谁在跑 / 任务
+        'hostwork', 'hwtask',
+        // 钱与 token
+        'hwtok', 'hwbill', 'hwptok', 'hwpsec', 'hwagent',
+        // 说了什么
         'hwprm', 'hwphr', 'hwlink',
-        'hwptok', 'hwpsec', 'hwagent', 'hwtok', 'hwbill',
-        'hwstrat', 'hwindex', 'hwproc', 'pocketwork'] },
+        // 什么时候在干 / 节奏
+        'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
+        // 知识攒在哪
+        'hwstrat', 'hwindex'] },
+  // 巡检只留「这台机器 / 上面跑的东西」。机器指标（hwkpi）2026-11-21 从本机工作挪到
+  // 巡检：它答的是「机器还撑得住吗」，跟服务的死活是同一个问题。机器规格（mspec）
+  // 2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」。
+  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
+        'hwproc', 'hwmemday', 'pocketwork'] },
   /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
      软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
      中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。
@@ -42,12 +54,13 @@ const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  hostwork: 'ops', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
+  host: 'host', hostwork: 'host',                // Agent 监控这一页（含它那张总卡）
+  ops: 'ops', inspect: 'ops',                    // inspect 是顶栏那颗「巡检」的 id
   nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };
 
 const CARD_GO = {
-  pocketwork: 'pocket', hostwork: 'page:ops', collect: 'gallery', read: 'reader',
+  pocketwork: 'pocket', hostwork: 'page:host', collect: 'gallery', read: 'reader',
   ops: 'page:ops', media: 'media', llmcost: 'llmcost',
   todo: null, event: null, diary: null, memo: null, ledger: 'page:flow',
   transfer: 'page:flow',
@@ -247,6 +260,20 @@ function buildMorePage() {
       localStorage.setItem('dash_pgsz_host_moved', '1');
     }
   } catch (e) { /* 存档坏了就按默认尺寸 */ }
+  // 2026-11-29 晚上又拆回两页了：并页那会儿把 host 的尺寸整段合进了 ops，
+  // 现在按卡 id 搬回 host 那一份 —— 用户拖出来的高度不能因为一次拆页退回默认。
+  try {
+    if (!localStorage.getItem('dash_pgsz_host_split')) {
+      const all = readJSON(LS_PGSZ, null) || {};
+      const op = all.ops || {};
+      const hs = all.host || (all.host = {});
+      PAGES.host.ids.forEach(id => {
+        if (op[id]) { if (!hs[id]) hs[id] = op[id]; delete op[id]; }
+      });
+      writeJSON(LS_PGSZ, all);
+      localStorage.setItem('dash_pgsz_host_split', '1');
+    }
+  } catch (e) { /* 存档坏了就按默认尺寸 */ }
   const savedSz = pageSizes(pageKey()) || {};
   ids.forEach(id => {
     const c = document.querySelector('[data-card="' + id + '"]');
@@ -327,6 +354,20 @@ applyHWTab();                     // 花费 / 用量 的选中态与显隐（本
 applyPKTab();                     // 口袋卡 任务 / 脚本 同上
 if (MORE || VIEW_PAGE) { buildMorePage(); }
 else { applyLayout(); homeGate(); settlePos(); initCardSw(); }
+boardPaintBrand();            // 顶栏左上角显示当前这块板的名字（2026-11-29 多工作台）
+if (!MORE && !VIEW_PAGE) boardPaintEmpty();
+/* 顶栏那颗「工作台」＝回首页（在任何一页上都管用）。首页上点它只滚回顶上。 */
+(function bindBrand() {
+  const br = document.querySelector('.brand');
+  if (!br) return;
+  br.style.cursor = 'pointer';
+  br.title = '回这块工作台的首页';
+  br.addEventListener('click', () => {
+    if (VIEW_PAGE || MORE) { location.href = boardHref(BOARDS.active); return; }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+})();
+railBoot();         // 卡片搬完 / 摆好之后再扫右边那列（页面视图的卡是 buildMorePage 搬的）
 applyWlView();      // 视图按钮的选中态先定下来，别等数据回来才跳
 applyWhView();
 loadAll();

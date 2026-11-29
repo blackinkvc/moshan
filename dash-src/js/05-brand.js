@@ -540,7 +540,7 @@ function renderHWBil() {
    页面上那个红字就是「为什么没更新」，不弹窗。 */
 function hwBillAuto() {
   if (!BILL.auto || BILL.tried || BILL.busy || BILL.form) return;
-  if (VIEW_PAGE !== 'ops') return;   // 计费账号卡现在在巡检页
+  if (VIEW_PAGE !== 'host') return;   // 计费账号卡现在在 Agent 监控页
   const accs = (((HR.data || {}).billing || {}).accounts) || [];
   const need = accs.filter(a => a.can_pull && hwBillStale((a.last || {}).at));
   if (!need.length) return;
@@ -1701,6 +1701,225 @@ function renderHWProc() {
    硬件那五档都是「现在」（10 秒一笔），token 是「记账」（按天、按模型），
    两者量纲不同，所以这里不套折线：上面画近几天的柱，下面按模型排行。
    口径写清楚 —— 会话日志里没有 pid，token 归不到单个进程，只能说「哪个模型」。 */
+/* ---- 今天内存曲线（2026-11-29）-----------------------------------------
+   数据来自巡检插件 /px/inspect/api/proc/day：一天 24 个桶，每小时取**峰值**
+   —— 这张卡问的是「有没有冲到 500」，均值会把尖峰抹平。
+   三条线量级差二十倍：moshan 与看板是几百 MB，整机是十几 GB，所以整机走右轴，
+   否则它一条就把另两条压在轴底下了。 */
+const MD = { date: '', data: null, at: 0, loading: false, err: '' };
+
+function mdDate() { return MD.date || TODAY(); }
+function mdDays() {
+  const days = ((MD.data && MD.data.days) || []).slice();
+  const t = TODAY();
+  if (days.indexOf(t) < 0) days.unshift(t);
+  return days;
+}
+
+async function loadMemDay(force) {
+  if (MD.loading) return;
+  if (!force && MD.at && Date.now() - MD.at < 60000) return;
+  MD.loading = true;
+  try {
+    // 走 /px 反代到 8774：这条线由巡检记，中台挂过也照记，不该被中台的接口挡住
+    const d = await api('/px/inspect/api/proc/day?date=' + encodeURIComponent(mdDate()),
+      { timeout: 12000 });
+    if (d && d.ok === false) throw new Error(d.error || '接口报错');
+    MD.data = d; MD.err = '';
+  } catch (e) {
+    MD.data = null;
+    MD.err = '巡检插件（8774）没响应';
+  }
+  MD.at = Date.now(); MD.loading = false;
+  renderMemDay();
+}
+
+function mdShift(step) {
+  // days 是倒序的（最近在前）：‹ 前一天 = 往后挪一格，› 后一天 = 往前挪一格
+  const days = mdDays();
+  let i = days.indexOf(mdDate());
+  if (i < 0) i = 0;
+  const j = i - step;
+  if (j < 0 || j >= days.length) return;
+  MD.date = days[j] === TODAY() ? '' : days[j];
+  loadMemDay(true);
+}
+
+function mdSvg(d, W) {
+  const H = 178, padL = 34, padR = 44, padT = 10, padB = 18;
+  const rows = d.hours || [];
+  const cell = i => rows[i] || [];
+  const svc = i => {
+    const a = cell(i)[1], b = cell(i)[2];
+    return (a == null && b == null) ? null : (Number(a) || 0) + (Number(b) || 0);
+  };
+  const app = i => (cell(i)[3] == null ? null : Number(cell(i)[3]));
+  const all = i => (cell(i)[4] == null ? null : Number(cell(i)[4]));
+  let any = 0, mbMax = 500, gbMax = 0, hasAll = false;
+  for (let i = 0; i < 24; i++) {
+    [svc(i), app(i)].forEach(v => {
+      if (v == null) return;
+      any++;
+      if (v > mbMax) mbMax = v;
+    });
+    const u = all(i);
+    if (u != null) {
+      hasAll = true;
+      if (u / 1024 > gbMax) gbMax = u / 1024;
+    }
+  }
+  if (!any) return '';
+  // 顶到 500 以上时给基准线留出上方空间，别让 500 那条贴在画布最顶上
+  mbMax = Math.ceil(mbMax * 1.1 / 100) * 100;
+  gbMax = Math.max(2, Math.ceil(gbMax * 1.08 * 2) / 2);
+  const x = i => padL + i * (W - padL - padR) / 23;
+  const y = v => padT + (H - padT - padB) * (1 - Math.min(mbMax, v) / mbMax);
+  const yg = v => padT + (H - padT - padB) * (1 - Math.min(gbMax, v) / gbMax);
+  let grid = '';
+  for (let k = 0; k <= 3; k++) {
+    const vy = padT + (H - padT - padB) * k / 3;
+    grid += '<line x1="' + padL + '" y1="' + vy.toFixed(1) + '" x2="' + (W - padR) + '" y2="'
+      + vy.toFixed(1) + '" stroke="currentColor" stroke-opacity=".09"/>'
+      + '<text x="' + (padL - 5) + '" y="' + (vy + 3.4).toFixed(1)
+      + '" text-anchor="end" font-size="9" fill="currentColor" fill-opacity=".42">'
+      + esc(String(Math.round(mbMax * (1 - k / 3)))) + '</text>'
+      // 右轴只在真有整机数据时才写刻度：旧账补不了这一项，硬画一根 0~2 GB 的轴
+      // 会让人以为「这天整机只用了 2 GB」
+      + (hasAll ? '<text x="' + (W - padR + 5) + '" y="' + (vy + 3.4).toFixed(1)
+        + '" font-size="9" fill="currentColor" fill-opacity=".3">'
+        + (gbMax * (1 - k / 3)).toFixed(gbMax < 10 ? 1 : 0) + '</text>' : '');
+  }
+  let xl = '';
+  [0, 6, 12, 18, 23].forEach((i, n) => {
+    const ax = n === 0 ? 'start' : (n === 4 ? 'end' : 'middle');
+    xl += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="' + ax
+      + '" font-size="9" fill="currentColor" fill-opacity=".42">'
+      + (i === 23 ? '23 时' : String(i)) + '</text>';
+  });
+  // 500 MB 基准线：这张卡存在的理由就是看有没有越过去
+  // 注意：SVG 的 stroke/fill 是 presentation attribute，里面写 var() 不解析
+  // （会算成 none，线直接消失、圆点变黑）—— 颜色一律走 style。
+  const y500 = y(500);
+  const base = '<line x1="' + padL + '" y1="' + y500.toFixed(1) + '" x2="' + (W - padR)
+    + '" y2="' + y500.toFixed(1) + '" style="stroke:var(--warn)" stroke-opacity=".62"'
+    + ' stroke-dasharray="4 3" stroke-width="1"/>'
+    + '<text x="' + (padL + 3) + '" y="' + (y500 - 4).toFixed(1)
+    + '" font-size="9" style="fill:var(--warn)">500 MB</text>';
+  const seg = (get, yOf) => {
+    let out = '', pen = false;
+    for (let i = 0; i < 24; i++) {
+      const v = get(i);
+      if (v == null) { pen = false; continue; }
+      out += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yOf(v).toFixed(1);
+      pen = true;
+    }
+    return out;
+  };
+  const dot = (get, yOf, c) => {
+    for (let i = 23; i >= 0; i--) {
+      const v = get(i);
+      if (v != null) {
+        return '<circle cx="' + x(i).toFixed(1) + '" cy="' + yOf(v).toFixed(1)
+          + '" r="2.7" style="fill:' + c + ';stroke:var(--card)" stroke-width="1.2"/>';
+      }
+    }
+    return '';
+  };
+  const line = (get, yOf, c, dash) => {
+    const p = seg(get, yOf);
+    if (!p) return '';
+    return '<path d="' + p + '" fill="none" style="stroke:' + c + '" stroke-width="1.8"'
+      + ' stroke-linejoin="round" stroke-linecap="round" opacity=".95"'
+      + (dash ? ' stroke-dasharray="4 3"' : '') + '/>'
+      + dot(get, yOf, c);
+  };
+  return '<div class="md-day"><svg viewBox="0 0 ' + W + ' ' + H + '" style="height:' + H
+    + 'px" preserveAspectRatio="none" role="img" aria-label="今天每小时内存峰值">'
+    + grid + base + xl
+    + line(all, yg, 'var(--md-all)', true)
+    + line(app, y, 'var(--md-app)')
+    + line(svc, y, 'var(--md-svc)')
+    + '</svg></div>';
+}
+
+function renderMemDay() {
+  const chart = $('mdChart'), foot = $('mdFoot'), stat = $('mdStat'), dateBtn = $('mdDate');
+  if (!chart) return;
+  const d = MD.data;
+  const days = mdDays();
+  const cur = mdDate();
+  const i = days.indexOf(cur);
+  if (dateBtn) {
+    dateBtn.textContent = cur === TODAY() ? '今天' : cur.slice(5);
+    dateBtn.title = cur;
+  }
+  const nav = $('mdNav');
+  if (nav) {
+    [].forEach.call(nav.querySelectorAll('[data-mdd]'), b => {
+      const st = Number(b.getAttribute('data-mdd'));
+      b.disabled = st < 0 ? i >= days.length - 1 : i <= 0;
+    });
+  }
+  if (MD.err) {
+    chart.innerHTML = '<div class="hr-empty" style="padding:12px 0"><span>' + esc(MD.err)
+      + '</span></div>';
+    if (foot) foot.innerHTML = '';
+    if (stat) stat.textContent = '—';
+    return;
+  }
+  if (!d) {
+    chart.innerHTML = '<div class="hr-empty" style="padding:12px 0"><span>读取中…</span></div>';
+    return;
+  }
+  const rows = d.hours || [];
+  const val = (i2, k) => {
+    const r = rows[i2] || [];
+    const map = { svc: (Number(r[1]) || 0) + (Number(r[2]) || 0), app: r[3], all: r[4] };
+    const v = map[k];
+    if (k !== 'svc' && (v == null || r.length === 0)) return null;
+    if (k === 'svc' && r[1] == null && r[2] == null) return null;
+    return Number(v);
+  };
+  let pSvc = null, pApp = null, pAll = null, lastSvc = null, lastApp = null;
+  for (let h = 0; h < 24; h++) {
+    const s = val(h, 'svc'), a = val(h, 'app'), u = val(h, 'all');
+    if (s != null) { lastSvc = s; if (pSvc == null || s > pSvc) pSvc = s; }
+    if (a != null) { lastApp = a; if (pApp == null || a > pApp) pApp = a; }
+    if (u != null && (pAll == null || u > pAll)) pAll = u;
+  }
+  // .hwb 自己有 13px 左右内边距，viewBox 按内容宽给，否则整张图被横向压掉 3%
+  const W = Math.max(320, (chart.clientWidth || 930) - 26);
+  const svg = mdSvg(d, W);
+  const mb = v => (v == null ? '—' : Math.round(v) + ' MB');
+  const lg = [
+    { c: 'var(--md-svc)', n: 'moshan 服务+外壳', v: mb(pSvc) },
+    { c: 'var(--md-app)', n: '看板 WebContent', v: mb(pApp) },
+    { c: 'var(--md-all)', n: '整机已用', v: pAll == null ? '—' : (pAll / 1024).toFixed(1) + ' GB' },
+  ];
+  chart.innerHTML = svg
+    ? '<div class="hw-chart">' + svg + '<div class="md-lg">'
+      + lg.map(g => '<span><i style="background:' + g.c + '"></i>' + esc(g.n)
+        + ' <em>' + esc(g.v) + '</em></span>').join('')
+      + '</div></div>'
+    : '<div class="hr-empty" style="padding:12px 0"><span>这一天还没有采样。'
+      + '曲线由巡检每 5 分钟记一笔，今天 03:00 之后才有</span></div>';
+  if (stat) {
+    stat.textContent = '峰值 ' + mb(pSvc) + ' / ' + mb(pApp)
+      + (lastSvc != null ? ' · 现在 ' + mb(lastSvc) : '');
+  }
+  if (foot) {
+    const legacy = d.src === 'legacy' || d.src === 'mixed';
+    const bits = [
+      '<span>' + (d.live_n ? '每 5 分钟一笔 · 今天 ' + d.live_n + ' 笔' : '这一天只有旧账') + '</span>',
+      '<span>moshan = 服务 + Tauri 外壳的驻留内存（RSS）</span>',
+      '<span>看板 = 墨山自己的 WebContent，按 cn.moshan.hub 的缓存目录认亲</span>',
+      '<span>整机 = active + wired + 压缩，走右轴</span>',
+    ];
+    if (legacy) bits.push('<span>旧账（进程.jsonl）只记了 moshan，另外两条从 11-29 03:00 起才有</span>');
+    foot.innerHTML = '<div class="hw-note">' + bits.join('') + '</div>';
+  }
+}
+
 function hwTokN(v) {  const n = Number(v) || 0;
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';

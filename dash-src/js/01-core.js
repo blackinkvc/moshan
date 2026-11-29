@@ -108,6 +108,10 @@ async function loadAll(manual) {
   try {
     const d = await api('/api/dash');
     S = d;
+    // 左栏是「全局导航」，跟这一页有没有「我的应用」那张卡无关。
+    // 以前只靠 on('apps') 触发的 renderApps() 来灌 APPS，于是进了页面视图
+    // （巡检 / 流水 / 虫巢 / 内容页）左栏和药丸全空 —— 用户说的正是「功能入口消失了」。
+    syncAppsNav();
     const remote = d.notes || { todos: [], events: [], memo: [], diary: {} };
     // 服务端是老版本时不认识 events，缺字段别让整页崩掉
     if (!Array.isArray(remote.events)) remote.events = [];
@@ -204,7 +208,8 @@ function visibleSet() {
 /* 首页要不要拉 /api/overview？只要用户把「这台机器」或任何一张本机工作卡
    摆到首页了就得拉，否则那几张永远是空白。没摆就一分钱不花。 */
 function needHostRes() {
-  if (VIEW_PAGE === 'ops') return true;   // 巡检页（2026-11-29 起含原本机工作那批卡）吃这份数据
+  // 巡检与 Agent 监控两页都吃 /api/overview（机器指标那几张在巡检，agent 那几张在监控页）
+  if (VIEW_PAGE === 'ops' || VIEW_PAGE === 'host') return true;
   if (VIEW_PAGE || MORE) return false;
   return [].some.call(document.querySelectorAll('.grid [data-card], .topzone [data-card]'), c => {
     const id = c.dataset.card;

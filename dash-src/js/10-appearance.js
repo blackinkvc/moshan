@@ -10,6 +10,191 @@ const ICON = {
 function readJSON(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
 function writeJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
 
+/* ============================================================
+   多块工作台（2026-11-29）
+   用户原话：「主页面可以设置好几个，由用户自己设置，工作台1、工作台2等等，
+   也可以随便命名，放在左边的功能栏目第一部分，专门一个栏目；里面的卡片由
+   用户从各个插件里面的卡片里选择，有一个默认的，默认的参考之前的」。
+
+   怎么实现：一块板 = 一份独立的布局存档（localStorage 的 dash_layout@<id>）。
+   这样切板就是换一个键，整套「拖 / 缩 / 收起 / 从隐藏池加回来」原样复用 ——
+   不为多板另写一套排版，两套排版一定会走偏（上一轮的教训）。
+   卡片归属不另存清单：存档的 cols 里有它 = 这块板摆了它，不在 = 收在「＋ 加卡片」里。
+   默认那块沿用老键 dash_layout 里那份旧存档（首次运行时整份搬过来），
+   所以升级上来版面一个像素都不动。
+   ============================================================ */
+const LS_BOARDS = 'dash_boards';
+const LS_LAYOUT_OLD = 'dash_layout';       // 老版本唯一的那份首页布局
+const BOARD_SEED = 'b1';                   // 默认那块，id 固定
+const BOARD_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.6" height="7.6" rx="1.7"/><rect x="13.4" y="3" width="7.6" height="7.6" rx="1.7"/><rect x="3" y="13.4" width="7.6" height="7.6" rx="1.7"/><rect x="13.4" y="13.4" width="7.6" height="7.6" rx="1.7"/></svg>';
+
+function boardsRead() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(LS_BOARDS) || 'null'); } catch (e) { d = null; }
+  const fresh = !d || !Array.isArray(d.list) || !d.list.length;
+  if (fresh) d = { v: 1, active: BOARD_SEED, list: [{ id: BOARD_SEED, name: '工作台' }] };
+  d.list = d.list.filter(b => b && b.id).map((b, i) => ({
+    id: String(b.id),
+    name: String(b.name || ('工作台' + (i + 1))).slice(0, 24)
+  }));
+  if (!d.list.some(b => b.id === BOARD_SEED)) d.list.unshift({ id: BOARD_SEED, name: '工作台' });
+  // 第一次跑多板版：把老那份布局整份搬成默认板的第一份存档，原样保留用户的版面
+  if (fresh) {
+    try {
+      const old = localStorage.getItem(LS_LAYOUT_OLD);
+      if (old && !localStorage.getItem('dash_layout@' + BOARD_SEED)) {
+        localStorage.setItem('dash_layout@' + BOARD_SEED, old);
+      }
+    } catch (e) { }
+  }
+  return d;
+}
+let BOARDS = boardsRead();
+const VIEW_BOARD = new URLSearchParams(location.search).get('b') || '';
+(function boardPick() {
+  const want = VIEW_BOARD || BOARDS.active;
+  BOARDS.active = BOARDS.list.some(b => b.id === want) ? want : BOARDS.list[0].id;
+  boardsSave();
+})();
+function boardsSave() { try { localStorage.setItem(LS_BOARDS, JSON.stringify(BOARDS)); } catch (e) { } }
+function boardById(id) { return BOARDS.list.filter(b => b.id === id)[0] || null; }
+function activeBoard() { return boardById(BOARDS.active) || BOARDS.list[0]; }
+/* 布局存档的键：一块板一个。全站只有这一个函数知道键长什么样 */
+function layoutKey() { return 'dash_layout@' + activeBoard().id; }
+function boardHref(id) {
+  const u = new URL(location.href);
+  u.searchParams.delete('v');
+  u.hash = '';
+  if (!id || id === BOARD_SEED) u.searchParams.delete('b'); else u.searchParams.set('b', id);
+  return u.pathname + u.search;
+}
+function boardNewId() {
+  return 'b' + Date.now().toString(36).slice(-5) + String(10 + Math.floor(Math.random() * 89));
+}
+/* 这块板上摆了几张卡（左栏那个数字）。没存过存档的一律不给数字 ——
+   默认板的真实张数得等布局落盘后才知道（HTML 里后加的卡不在 DEFAULT_COLS 里）。 */
+function boardCardN(id) {
+  let L = null;
+  try { L = JSON.parse(localStorage.getItem('dash_layout@' + id) || 'null'); } catch (e) { L = null; }
+  if (!L) return 0;
+  return (L.cols || []).reduce((n, c) => n + (c || []).length, 0);
+}
+/* 新板的初始存档：四列全空、所有卡都收起来 —— 让用户自己从「＋ 加卡片」里挑。
+   empty:1 是给 applyLayout 的暗号：允许「key 一个都没有」，否则它会判存档无效整份放弃。 */
+function boardSeed() {
+  if (activeBoard().id === BOARD_SEED) return null;   // 默认板：HTML 里的初始版面就是默认
+  const ids = [].map.call(document.querySelectorAll('[data-card]'), c => c.dataset.card);
+  return { v: 7, empty: 1, cols: [[], [], [], []], hidden: ids,
+           size: {}, fold: {}, pos: {}, pinmeta: {} };
+}
+function boardSwitch(id) {
+  if (!boardById(id)) return;
+  // 已经站在它的首页了（也不是在别的页上）：不用白刷一遍
+  if (id === BOARDS.active && !document.body.dataset.page
+      && !document.body.classList.contains('v-more')) return;
+  BOARDS.active = id;
+  boardsSave();
+  location.href = boardHref(id);
+}
+function boardCreate() {
+  if (BOARDS.list.length >= 12) { toast('最多 12 块，够用了'); return null; }
+  let n = BOARDS.list.length + 1;
+  const used = BOARDS.list.map(b => b.name);
+  while (used.indexOf('工作台' + n) >= 0) n++;
+  const b = { id: boardNewId(), name: '工作台' + n };
+  BOARDS.list.push(b);
+  boardsSave();
+  return b;
+}
+function boardDelete(id) {
+  const b = boardById(id);
+  if (!b) return;
+  if (BOARDS.list.length <= 1) { toast('至少留一块'); return; }
+  BOARDS.list = BOARDS.list.filter(x => x.id !== id);
+  try { localStorage.removeItem('dash_layout@' + id); } catch (e) { }
+  if (BOARDS.active === id) {
+    BOARDS.active = BOARDS.list[0].id;
+    boardsSave();
+    location.href = boardHref(BOARDS.active);
+    return;
+  }
+  boardsSave();
+  renderSide();
+  toast('删掉了「' + b.name + '」');
+}
+function boardDuplicate(id) {
+  const src = boardById(id);
+  if (!src) return;
+  if (BOARDS.list.length >= 12) { toast('最多 12 块，够用了'); return; }
+  const b = { id: boardNewId(), name: (src.name + ' 副本').slice(0, 24) };
+  BOARDS.list.push(b);
+  try {
+    const L = localStorage.getItem('dash_layout@' + id);
+    if (L) localStorage.setItem('dash_layout@' + b.id, L);
+  } catch (e) { }
+  boardsSave();
+  renderSide();
+  toast('复制好了：' + b.name);
+}
+/* 行内改名：就地长一个输入框。不用 prompt()/confirm() —— WKWebView 没挂 UI 委托，
+   那三个原生弹窗调用后直接返回 null，用户会以为「点了没反应」。 */
+function boardRename(id) {
+  const row = document.querySelector('.side-row[data-board="' + id + '"]');
+  const b = boardById(id);
+  if (!row || !b) return;
+  row.classList.add('renaming');
+  row.innerHTML = '';
+  const inp = document.createElement('input');
+  inp.className = 'sb-name';
+  inp.value = b.name;
+  inp.maxLength = 24;
+  inp.setAttribute('aria-label', '工作台名字');
+  row.appendChild(inp);
+  inp.focus(); inp.select();
+  let done = false;
+  const commit = (save) => {
+    if (done) return;
+    done = true;
+    const v = (inp.value || '').trim().slice(0, 24);
+    if (save && v && v !== b.name) { b.name = v; boardsSave(); toast('改好了：' + v); }
+    renderSide();
+    boardPaintBrand();
+  };
+  inp.addEventListener('keydown', e => {
+    e.stopPropagation();              // 别让全局 Esc 顺手把编辑态 / 抽屉也关掉
+    if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+  });
+  inp.addEventListener('blur', () => commit(true));
+  inp.addEventListener('click', e => e.stopPropagation());
+}
+/* 顶栏左上那颗「工作台」：名字跟着当前这块板走，点一下回它的首页。
+   在多块板之间切来切去，得让人一眼看出「我现在站在哪块板上」。 */
+function boardPaintBrand() {
+  const tx = document.querySelector('.brand-tx b');
+  if (tx) tx.textContent = activeBoard().name;
+  try { document.title = activeBoard().name + ' · AI 项目工作台'; } catch (e) { }
+}
+/* 空板子上给一句人话：不然进来看见一整片空白，会以为页面又坏了。
+   （只用 body 上的标记判断是不是首页 —— 那几个 const 还没定义时会被 TDZ 咬。） */
+function boardPaintEmpty() {
+  if (document.body.dataset.page || document.body.classList.contains('v-more')) return;
+  const old = $('boardEmpty');
+  if (old) old.remove();
+  const vis = [].filter.call(document.querySelectorAll('main [data-card]'),
+    c => c.offsetParent !== null);
+  if (vis.length) return;
+  const m = document.querySelector('main');
+  if (!m) return;
+  const d = document.createElement('div');
+  d.id = 'boardEmpty';
+  d.className = 'board-empty';
+  d.innerHTML = '<b>' + esc(activeBoard().name) + ' 还是空的</b>'
+    + '点右上角那颗 <kbd>卡片大小 / 布局</kbd>，再点 <kbd>＋ 加卡片</kbd>，'
+    + '从全部插件卡片里挑要摆的。<br>怎么摆、多大，都只记在这一块板上，别的板不受影响。';
+  m.insertBefore(d, m.firstChild);
+}
+
 const THEMES = ['auto', 'light', 'dark'];
 const INTERVALS = [0, 15, 30, 60];
 let THEME = (function () {
@@ -401,20 +586,28 @@ function layoutSnapshot() {
 /* 入口条的顺序/收起也在这儿存。数据没回来时（APP_LAYOUT 还没读）不能拿空值覆盖 ——
    那会把用户排好的顺序冲掉，所以退回读盘里那份。 */
 function abSnapshot() {
-  return APP_LAYOUT_READY
+  const o = APP_LAYOUT_READY
     ? { order: APP_LAYOUT.order.slice(), hidden: APP_LAYOUT.hidden.slice() }
     : appLayoutState();
+  try { localStorage.setItem(LS_APPBAR, JSON.stringify(o)); } catch (e) { }
+  return o;
 }
 function saveLayout() {
   paintSplit();
   // 巡检页里卡片都被搬进了 .more-wrap，逐列快照会失真（列序是空的）——
   // 这一页只写尺寸 + 这一页自己的上下顺序，首页那份布局原样不动。
   if (document.body.classList.contains('v-more')) { savePageSizes(); savePageOrder(); return; }
-  writeJSON(LS_LAYOUT, layoutSnapshot());
+  const snap = layoutSnapshot();
+  // 清空过的板（一张卡都没摆）要打 empty 标记，否则 applyLayout 会把「cols 全空」当坏档，
+  // 下次进来所有卡一起冒出来（2026-11-29 多工作台）
+  if (!snap.cols.reduce((n, c) => n + c.length, 0)) snap.empty = 1;
+  writeJSON(layoutKey(), snap);   // 一块板一份存档（2026-11-29 多工作台）
 }
 
 function applyLayout() {
-  const L = readJSON(LS_LAYOUT, null);
+  // 新板没有存档：给一份「全空」的种子（所有卡都收在「＋ 加卡片」里）；
+  // 默认板没存档＝头一次进来，交给 HTML 的初始版面，不造种子。
+  const L = readJSON(layoutKey(), null) || boardSeed();
   // 空位块不在 HTML 里，得按存档先造出来 —— 不然 keys 校验一失败，整份布局作废
   const savedGaps = [];
   ((L && L.cols) || []).forEach(col => (col || []).forEach(k => {
@@ -478,10 +671,11 @@ function applyLayout() {
   Object.keys(fold).forEach(k => {
     if (all[k] && (fold[k] === 'pill' || fold[k] === 'bar')) setFold(all[k], fold[k], true);
   });
-  // 布局整份无效（旧版本结构、手改坏了、卡片 key 没了）就放弃，别把卡片挪得莫名其妙
+  // 布局整份无效（旧版本结构、手改坏了、卡片 key 没了）就放弃，别把卡片挪得莫名其妙。
+  // 空的 cols 只有在「新建的空板」上才算合法（L.empty）—— 别的空存档一律当坏档。
   const keys = (saved || []).reduce((a, k) => a.concat(k), []);
   const ok = Array.isArray(saved) && saved.length === cols.length
-    && keys.length && keys.every(k => all[k]);
+    && (keys.length ? keys.every(k => all[k]) : !!(L && L.empty));
   if (!ok) return;
   const hidden = L.hidden || [];
   // 先全部复位，再按记忆落位：新版加的卡片（旧布局里没有）会留在 HTML 初始位置并显示
@@ -522,7 +716,7 @@ function applyLayout() {
    副产物：首页第一次打开跟以前一模一样（这些卡照样不占地方）。 */
 function homeGate() {
   if (VIEW_PAGE || document.body.classList.contains('v-more')) return;
-  const L = readJSON(LS_LAYOUT, null);
+  const L = readJSON(layoutKey(), null) || boardSeed();
   const chosen = {};
   ((L && L.cols) || []).forEach(col => (col || []).forEach(k => { chosen[k] = 1; }));
   [].forEach.call(document.querySelectorAll('[data-card][data-hostonly]'), c => {
@@ -553,9 +747,10 @@ function paintHiddenN() {
           + (tag ? '<span class="hp-tag">' + tag + '</span>' : '')
           + '＋ ' + esc(c.dataset.title || c.dataset.card) + '</button>';
       }).join('')
-      + hidApp.map(x => '<button type="button" data-showapp="' + esc(x.id) + '" title="顶栏插件，点回这条里">'
-        + '<span class="hp-tag">插件</span> ＋ ' + esc(x.name) + '</button>').join('')
+      + hidApp.map(x => '<button type="button" data-showapp="' + esc(x.id) + '" title="收起的入口，点一下放回左栏">'
+        + '<span class="hp-tag">入口</span> ＋ ' + esc(x.name) + '</button>').join('')
     : '<span class="hp-empty">全部卡片和插件都在页面上</span>');
+  boardPaintEmpty();          // 卡片全收起来 / 全加回来时，主区那条引导跟着来去
 }
 
 /* ---- 折叠态（2026-11-20 九改）：胶囊 / 横条 ----
@@ -740,7 +935,7 @@ function enterEdit() {
       ? '↑↓ 挪位置 · 拖四角改大小 · 左栏可上下拖 · 只记在这一页'
       : '拖卡片换位置 · 拖四边 / 四角改大小 · 左栏条目上下拖改序 · 只记在这一页')
     : (touch
-      ? '‹ › 挪插件（前三颗留在顶栏）· ↑↓ 调序 · 拖四角改大小 · 左栏可上下拖'
+      ? '‹ › 挪插件 · ↑↓ 调序 · 拖四角改大小 · 左栏可上下拖'
       : '主页是 6 列方格纸 · 拖边/角按格吸附 · 左栏条目上下拖改序 · 「＋ 空位」留空格');
   paintGrid();
   $('btnLayout').setAttribute('aria-pressed', 'true');
@@ -764,7 +959,7 @@ function enterEdit() {
     paintHiddenN();
   }
   saveLayout();
-  // 编辑态要把整排插件露出来（不然只有前三颗，‹ › 没法把后面的挪进前三）
+  // 顶栏那排胶囊已撤（日常、编辑态都不铺），这里只是让左栏跟着换形态并刷新计数
   renderAppBar();
   sideSortOn();          // 左栏条目：只能上下挪，没有尺寸这一档
 }
@@ -783,9 +978,10 @@ function exitEdit() {
   cancelResize();
   [].forEach.call(document.querySelectorAll('.card-tools'), n => n.remove());
   [].forEach.call(document.querySelectorAll('.rsz'), n => n.remove());
-  sideSortOff();      // 没有编辑态就没有拖序：正常点一行是「打开」，不是「抓着」
   saveLayout();
-  renderAppBar();     // 退出编辑＝回到「顶上只留 3 颗」，把编辑态展开的整排收回去
+  renderAppBar();     // 退出编辑：顶栏一直是那条空带，这里顺手刷左栏与「收起的入口」计数
+  sideSortOff();      // 没有编辑态就没有拖序：正常点一行是「打开」，不是「抓着」
+  railRender();       // 刚拖过 / 收起过的卡，右边那列按新顺序重排
 }
 
 function moveCard(c, dir) {
@@ -871,17 +1067,18 @@ const LS_PGSZ = 'dash_pgsize';
 /* 页面视图的键：具名页用 ?v= 的值，「内容页」（?v=more）没有名字，给它 'more' */
 function pageKey() { return VIEW_PAGE || 'more'; }
 const PAGE_SZ = {
-  // 巡检页：机器那几张先上（四格指标 + 机器走势 + 规格 + 磁盘），后面接原来
-  // 「本机工作」那一整套（2026-11-29 并页）。宽度一律 6：它们都是「一条主图 +
-  // 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
+  // 巡检页：只放机器与服务（2026-11-29 晚第二次拆页后剩十一张）。宽度一律 6：
+  // 它们都是「一条主图 + 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
   ops:  { ops: [6, 6], svcgrid: [6, 4], hwkpi: [6, 6], mspec: [6, 7], storm: [3, 5],
-          inspLog: [6, 7], sysmap: [6, 11],
-          // ---- 以下原 PAGE_SZ.host（并页时整段搬过来，数值一个没改）----
-          hostwork: [6, 10], hwtask: [6, 9], hwtok: [6, 7], hwbill: [6, 8],
-          hwproc: [6, 8], pocketwork: [6, 7],
-          hwprm: [6, 5], hwcal: [6, 6], hwhod: [6, 5], hwscreen: [6, 5],
-          hwphr: [6, 5], hwlink: [6, 5], hwptok: [6, 3], hwpsec: [6, 5],
-          hwagent: [6, 5] },
+          inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7] },
+  // Agent 监控页：原 PAGE_SZ.host 那一套（数值一个没改，2026-11-29 并页时搬走过一次，
+  // 现在原样搬回来）。顺序跟 PAGES.host.ids 对齐：谁在跑 → 钱 → 说了什么 → 节奏 → 知识。
+  host: { hostwork: [6, 10], hwtask: [6, 9],
+          hwtok: [6, 7], hwbill: [6, 8],
+          hwptok: [6, 3], hwpsec: [6, 5], hwagent: [6, 5],
+          hwprm: [6, 5], hwphr: [6, 5], hwlink: [6, 5],
+          hwcal: [6, 6], hwhod: [6, 5], hwscreen: [6, 5], hwtime: [6, 5], hwhour: [6, 5],
+          hwstrat: [6, 5], hwindex: [6, 5] },
   // 工作流水：四张全宽高卡（行数按改版前的实测高度**向上取整**，
   // 宁可多出十几像素空白，也不能一进来就少一行、把最后一条裁掉）
   flow: { flowlog: [6, 15], ledger: [6, 8], transfer: [6, 12] },

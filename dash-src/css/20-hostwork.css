@@ -671,6 +671,26 @@ html[data-theme="dark"] .hw-tbl .hw-mdl{color:var(--mcd,var(--tx))}
 .hw-ext-n .warn{color:var(--warn)}
 .hw-price code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;
   background:var(--chip);padding:1px 5px;border-radius:4px}
+/* 今天内存曲线（2026-11-29）：左轴 MB、右轴 GB、500 MB 基准线。
+   两条量级差 20 倍的线画同一根轴，小的那条必然贴在轴底下 —— 所以整机走右轴。
+   颜色只在**这张卡**里定义：--c-* 那套是系统地图卡片私有的（不进全局 token），
+   这里借用不到，硬套会算成 none —— 线直接消失、圆点变黑。 */
+.card[data-card="hwmemday"]{--md-svc:#db2777;--md-app:#0e8ba8;--md-all:#64748b}
+:root[data-theme="dark"] .card[data-card="hwmemday"]{--md-svc:#f472b6;--md-app:#22d3ee;--md-all:#94a3b8}
+.md-nav{display:inline-flex;align-items:center;gap:1px;border:1px solid var(--line);
+  border-radius:7px;overflow:hidden;flex:0 0 auto}
+.md-nav button{font:inherit;font-size:10.5px;line-height:1;padding:4px 6px;background:none;
+  border:0;color:var(--tx3);cursor:pointer}
+.md-nav button:hover:not([disabled]){color:var(--tx);background:var(--chip)}
+.md-nav #mdDate{min-width:50px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.md-nav button[disabled]{opacity:.28;cursor:default}
+.md-day{display:flex;flex-direction:column;gap:6px;min-height:0}
+.md-day svg{display:block;width:100%;color:var(--tx3)}
+.md-lg{display:flex;gap:2px 14px;flex-wrap:wrap;font-size:10.5px;color:var(--tx3)}
+.md-lg span{display:inline-flex;align-items:center;gap:5px}
+.md-lg i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
+.md-lg em{font-style:normal;color:var(--tx2);font-variant-numeric:tabular-nums}
+.md-lg .md-k{color:var(--tx3);opacity:.8}
 /* 走势图：一张卡里三块（token 柱 / CPU 多线 / 机器线），各自独立滚 */
 .hw-chart{display:flex;flex-direction:column;gap:6px;min-height:0}
 .hw-chart .cap{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--tx3)}

@@ -505,6 +505,18 @@ function resetPageSizes() {
 }
 
 function resetLayout() {
+  // 自定义的板没有「出厂版面」这回事：它的「恢复默认」= 清空，卡片全收回「＋ 加卡片」池子。
+  // 直接落一份空存档（cols 全空 + hidden 全量），不整页重载 —— 重载会丢掉正在编辑的日记草稿。
+  if (activeBoard().id !== BOARD_SEED) {
+    gapEls().forEach(g => g.remove());
+    [].forEach.call(document.querySelectorAll('[data-card]'), c => { c.style.display = 'none'; });
+    POS = {};
+    applyPositions(false);
+    saveLayout();
+    paintHiddenN();
+    toast('「' + activeBoard().name + '」清空了：卡片都在「＋ 加卡片」里');
+    return;
+  }
   gapEls().forEach(g => g.remove());
   const all = {};
   // data-hostonly 的卡只在 ?v=host 出现，不参与首页布局与存档

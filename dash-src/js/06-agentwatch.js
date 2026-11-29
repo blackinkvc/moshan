@@ -1027,10 +1027,13 @@ function renderHW() {
   // 逐日 / 逐时那七张（活跃度 / 分小时 / 屏幕时间 / 提示词分时 / 链接与图片 /
   // 每条 token / 每条耗时）：吃 /api/workstat，一次拉 180 天，七张共用。
   // 只在 Agent 监控页拉 —— 首页和巡检页没这七张卡，不该替它们付这份开销。
-  if (VIEW_PAGE === 'ops') loadHS();
+  if (VIEW_PAGE === 'host') loadHS();
   // 母任务（2026-11-25）：紧挨着 Agent 监控那张，吃 /api/tasks —— 它比 workstat
   // 便宜（增量扫会话库 + 6 秒缓存），但也不必替首页/巡检页拉。
-  if (VIEW_PAGE === 'ops') loadTSK();
+  if (VIEW_PAGE === 'host') loadTSK();
+  // 今天内存曲线（2026-11-29）：一天的桶，5 分钟才一笔，60 秒刷一次足够；
+  // 走巡检的接口，跟 /api/overview 那套不是一条路 —— 中台重启也不该让它空着。
+  if (VIEW_PAGE === 'ops') loadMemDay();
   renderTSK();
   renderHWHour();
   renderHWQuota();
@@ -1088,6 +1091,11 @@ document.addEventListener('click', e => {
   if (hd) { setHWDay(hd.dataset.hwday); return; }
   const pm = e.target.closest('[data-hwpm]');
   if (pm) { setHwpMetric(pm.dataset.hwpm); return; }
+  // 今天内存曲线：‹ › 翻日子；点中间的日期回今天
+  const mdd = e.target.closest('[data-mdd]');
+  if (mdd) { if (!mdd.disabled) mdShift(Number(mdd.dataset.mdd)); return; }
+  const mdt = e.target.closest('#mdDate');
+  if (mdt) { if (MD.date) { MD.date = ''; loadMemDay(true); } return; }
   const mt = e.target.closest('[data-mstab]');
   if (mt) { setMSTab(mt.dataset.mstab); return; }
   const ms = e.target.closest('[data-mssrc]');

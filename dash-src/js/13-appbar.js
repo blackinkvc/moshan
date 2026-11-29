@@ -1,11 +1,12 @@
 /* ============ 左侧功能列表（2026-11-27）============
    用户原话：「主页一排只留下 3 个，其他全部放到页面左边，可以收起的功能列表，
    跟上面的胶囊可以重复」。
-   这一块只做三件事：① 顶上那排留几颗（APP_BAR_KEEP）；② 把全部入口按「常用 /
-   全部功能」列出来，点一行＝点顶上的药丸（同一个 launchEntry）；③ 记着收没收起。
+   这一块只做三件事：① 「常用」这一组取 appSeq() 的前几个（APP_BAR_KEEP）；
+   ② 把全部入口按「常用 / 全部功能」列出来，点一行＝进那个功能（launchEntry）；
+   ③ 记着收没收起。**2026-11-29 起顶栏那排留空，这里是唯一的入口出处。**
    数据一律从 appSeq()/appEntry() 取 —— 那是顶栏已经在用的同一份，别自建一份
    清单，否则新加的插件只会出现在一边。 */
-const APP_BAR_KEEP = 3;               // 顶上那排留几颗（用户 2026-11-27 定：3）
+const APP_BAR_KEEP = 3;               // 左栏「常用」这一组几颗（2026-11-27 定；顶栏那排已作废）
 const LS_SIDE = 'dash_side';          // '0' = 收起；其它/没有 = 展开
 const LS_SIDE_SEC = 'dash_side_sec';  // {top:0, all:0} = 那一组折起来了
 let sideDockLast = null;              // 上一次算出的「是不是占位的宽屏形态」
@@ -34,12 +35,12 @@ function sideToggle(want) {
   try { localStorage.setItem(LS_SIDE, next ? '1' : '0'); } catch (e) { }
   const b = $('btnSide');
   if (b) b.setAttribute('aria-pressed', next ? 'true' : 'false');
-  renderAppBar();                 // 收起 → 顶上那排当场恢复成「全部 + 更多」
-  // 收起后整列消失，得告诉人「东西没丢、在顶上那排 + 这颗按钮能叫回来」
-  if (!next) toast('功能列表收起了：顶上那排恢复成全部，点这颗按钮再展开');
+  renderAppBar();                 // 让左栏跟着换形态（顶栏那条留空，不靠它）
+  // 收起后收成图标窄条（2026-11-29 改）：东西没丢，点图标照样进，悬停出名字
+  if (!next) toast('功能列表收成图标条了：点图标直接进，悬停看名字，点顶端那颗面板图标展开');
 }
 
-/* 一行。图标与状态点的判定跟顶上的药丸一模一样（同一个 appTile、同一套 data-up） */
+/* 一行。图标与状态点的判定跟卡片的工具条同源（同一个 appTile、同一套 data-up） */
 function sideRow(id) {
   const e = appEntry(id);
   if (!e) return '';
@@ -57,6 +58,34 @@ function sideRow(id) {
     + '<i class="st"></i></button>';
 }
 
+/* ---- 左栏第一组：工作台（多块板，2026-11-29）----
+   用户要的是「放在左边的功能栏目第一部分，专门一个栏目」。
+   跟插件行长得一样（同一套 .side-row），差别只在图标、右侧卡数、以及点下去的动作为切板。
+   右键有 重命名 / 复制 / 删除，见 bindSideMenu。 */
+function boardRow(b) {
+  const on = b.id === BOARDS.active && !VIEW_PAGE;
+  const n = boardCardN(b.id);
+  return '<button type="button" class="side-row sb-row' + (on ? ' on' : '') + '"'
+    + ' data-board="' + esc(b.id) + '" data-on="' + (on ? 1 : 0) + '"'
+    + ' title="' + esc(on ? (b.name + ' · 现在这块（右键可改名 / 复制 / 删除）') : ('切到「' + b.name + '」')) + '">'
+    + '<span class="ai">' + BOARD_ICON + '</span>'
+    + '<span class="sn">' + esc(b.name) + '</span>'
+    + (n ? '<em class="sb-n">' + n + '</em>' : '')
+    + '</button>';
+}
+function boardSec() {
+  const closed = SIDE_SEC.board === 0;
+  return '<div class="side-sec" data-closed="' + (closed ? 1 : 0) + '">'
+    + '<button type="button" class="side-cap" data-side-sec="board" aria-expanded="' + (closed ? 'false' : 'true') + '">'
+    + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>'
+    + '工作台</button>'
+    + '<div class="side-rows">' + BOARDS.list.map(boardRow).join('')
+    + '<button type="button" class="side-row sb-new" data-board-new="1" title="再开一块工作台：名字随你起，卡片自己从插件里挑">'
+    + '<span class="ai"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></span>'
+    + '<span class="sn">新建工作台</span></button>'
+    + '</div></div>';
+}
+
 function renderSide() {
   const box = $('sideScroll');
   if (!box) return;
@@ -72,7 +101,7 @@ function renderSide() {
   }
   const seq = appSeq();
   const vis = seq.filter(id => APP_LAYOUT.hidden.indexOf(id) < 0);
-  const top = vis.slice(0, APP_BAR_KEEP);           // 顶上那排的那几颗
+  const top = vis.slice(0, APP_BAR_KEEP);           // 「常用」那一组
   const rest = seq.filter(id => top.indexOf(id) < 0); // 其余（含手动收起的，标个「收起」）
   const n = $('sideN');
   if (n) n.textContent = seq.length ? seq.length + ' 个' : '';
@@ -87,7 +116,7 @@ function renderSide() {
       + esc(name) + '<span class="n">' + ids.length + '</span></button>'
       + '<div class="side-rows">' + ids.map(sideRow).join('') + '</div></div>';
   };
-  const html = sec('top', '常用', top) + sec('all', '全部功能', rest);
+  const html = boardSec() + sec('top', '常用', top) + sec('all', '全部功能', rest);
   // 60 秒一轮的 loadAll 会重跑 renderAppBar → 这里。内容没变就别动 DOM：
   // 一动 innerHTML，鼠标悬停高亮和滚动位置全丢，用户正要点的那行会跳走。
   if (box.dataset.sig !== html) {
@@ -111,8 +140,18 @@ function renderSide() {
         return;
       }
       const b = e.target.closest('[data-side]');
-      if (!b) return;
-      if (b.dataset.noclick) return;      // 刚上下拖完，这一下不算点
+      if (!b) {
+        // 工作台那组（2026-11-29）：新建 / 切板。改名时不切（输入框里点一下不该跳页）
+        if (e.target.closest('[data-board-new]')) {
+          const nb = boardCreate();
+          if (nb) { toast('新建了「' + nb.name + '」：点右上角布局 → ＋ 加卡片 挑卡片'); boardSwitch(nb.id); }
+          return;
+        }
+        const br = e.target.closest('[data-board]');
+        if (br && !br.classList.contains('renaming')) boardSwitch(br.dataset.board);
+        return;
+      }
+      if (b.dataset.noclick) return;        // 刚上下拖完，这一下不算点
       // 窄屏点完就收抽屉，否则抽屉挡着刚打开的页面
       if (window.matchMedia('(max-width:900px)').matches) {
         document.body.classList.remove('side-open');
@@ -122,8 +161,22 @@ function renderSide() {
   }
   const mask = $('sideMask');
   if (mask) mask.addEventListener('click', () => document.body.classList.remove('side-open'));
+  // 网页模式：让服务端去 `open` 系统浏览器（WebView 里的 window.open 开不出真浏览器）
+  const web = $('sideWeb');
+  if (web) web.addEventListener('click', async () => {
+    if (web.dataset.busy) return;
+    web.dataset.busy = '1';
+    try {
+      await api('/api/webmode/open', { method: 'POST', body: '{}', timeout: 8000 });
+      toast('已在浏览器里打开工作台：这边关掉窗口，它照样能用');
+    } catch (e) {
+      toast('没打开浏览器：' + ((e && e.message) || '服务没应答'));
+    } finally {
+      setTimeout(() => { delete web.dataset.busy; }, 1500);
+    }
+  });
   const fold = $('sideFold');
-  if (fold) fold.addEventListener('click', () => sideToggle(false));
+  if (fold) fold.addEventListener('click', () => sideToggle());   // 收/展都靠它（2026-11-29：顶栏那颗已不再管左栏，写死 false 就收不回来了）
   const btn = $('btnSide');
   if (btn) btn.addEventListener('click', () => sideToggle());
   const add = $('sideAdd');
@@ -132,6 +185,227 @@ function renderSide() {
     if (e.key !== 'Escape') return;
     if (document.body.classList.contains('side-open')) document.body.classList.remove('side-open');
   });
+})();
+
+/* ---- 左栏右键：停止服务 / 卸载 / 收起（2026-11-29）----
+   内置插件是包里的独立进程（各自一个端口），第三方「包插件」才谈得上卸载。
+   停止走 /api/apps/stop：服务端按端口反查 PID 再 TERM，不按进程名杀 ——
+   同一台机器上跑着好几个 python，按名字杀一定误杀。 */
+(function bindSideMenu() {
+  const nav = $('sideNav');
+  if (!nav) return;
+  let menu = null;
+
+  const close = () => { if (menu) { menu.remove(); menu = null; } };
+
+  // 能不能卸：只有装进来的第三方包（plugins.json 里带 pack:true 的那类）
+  // 「能不能卸载」不能看 source:plugin —— 手工写进 plugins.json 的启动器
+  // （虫巢 / 游戏记录 / 智能设备 …）也是 plugin，但没有 _插件/<id> 目录。
+  // 真判据是 /api/pack/list 的已装列表，也就是 _插件/ 下真有这个目录。
+  let PACK_HAVE = null;
+  async function packHave() {
+    if (PACK_HAVE) return PACK_HAVE;
+    try {
+      const r = await api('/api/pack/list', { timeout: 8000 });
+      PACK_HAVE = ((r && r.plugins) || []).map(p => p && p.id).filter(Boolean);
+    } catch (e) {
+      PACK_HAVE = [];
+    }
+    return PACK_HAVE;
+  }
+
+  const mkItem = (act, label, opt) => {
+    opt = opt || {};
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.act = act;
+    if (opt.danger) b.className = 'danger';
+    if (opt.disabled) b.disabled = true;
+    b.appendChild(document.createTextNode(label));
+    if (opt.hint) {
+      const k = document.createElement('span');
+      k.className = 'rmk';
+      k.textContent = opt.hint;
+      b.appendChild(k);
+    }
+    return b;
+  };
+
+  const after = (id) => { close(); loadAll(false); };
+
+  async function doStop(id, name) {
+    try {
+      const r = await api('/api/apps/stop', {
+        method: 'POST', body: JSON.stringify({ id }), timeout: 15000
+      });
+      if (r && r.ok) toast(r.already ? (name + ' 本来就没在跑') : ('已停止「' + name + '」'));
+      else toast('没停掉：' + ((r && r.error) || '服务没应答'));
+    } catch (e) {
+      toast('没停掉：' + ((e && e.message) || '服务没应答'));
+    }
+    after(id);
+  }
+
+  async function doUninstall(id, name) {
+    if (!confirm('卸载「' + name + '」？\n\n插件目录会挪进 _插件/.history，数据目录不动。')) return;
+    try { await api('/api/apps/stop', { method: 'POST', body: JSON.stringify({ id }), timeout: 15000 }); } catch (e) { }
+    try {
+      const r = await api('/api/pack/uninstall', {
+        method: 'POST', body: JSON.stringify({ id }), timeout: 30000
+      });
+      if (r && r.ok) {
+        toast('已卸载「' + name + '」');
+        PACK_HAVE = (PACK_HAVE || []).filter(x => x !== id);
+      }
+      else toast('没卸掉：' + ((r && r.error) || '服务没应答'));
+    } catch (e) {
+      toast('没卸掉：' + ((e && e.message) || '服务没应答'));
+    }
+    after(id);
+  }
+
+  function open(id, x, y) {
+    close();
+    const e = appEntry(id);
+    if (!e) return;
+    const a = e.a;
+    const up = !!(e.bi ? a.up : a.alive);
+    const pack = a.source === 'plugin' && (PACK_HAVE || []).indexOf(id) >= 0;
+    const hidden = APP_LAYOUT.hidden.indexOf(id) >= 0;
+    const noSvc = !pack && !(a.port > 0);
+
+    const box = document.createElement('div');
+    box.className = 'rowmenu';
+    box.setAttribute('role', 'menu');
+    box.dataset.rid = id;
+
+    const cap = document.createElement('div');
+    cap.className = 'rm-cap';
+    cap.textContent = a.name + ' · ' + (a.soon ? '占位' : (noSvc ? '只是一页' : (up ? '在线' : '离线')));
+    box.appendChild(cap);
+
+    if (up) {
+      box.appendChild(mkItem('stop', '停止服务', { hint: a.port ? ':' + a.port : '' }));
+    } else if (!noSvc) {
+      box.appendChild(mkItem('start', '启动服务'));
+    }
+    if (pack) {
+      box.appendChild(mkItem('uninstall', '卸载插件', { danger: true }));
+    }
+    box.appendChild(document.createElement('hr'));
+    box.appendChild(mkItem('toggle', hidden ? '在左栏显示' : '从左栏收起'));
+
+    document.body.appendChild(box);
+    // 贴着鼠标放，碰到视口边就翻到另一侧
+    const r = box.getBoundingClientRect();
+    const left = Math.min(x + 2, window.innerWidth - r.width - 8);
+    const top = Math.min(y + 2, window.innerHeight - r.height - 8);
+    box.style.left = Math.max(8, left) + 'px';
+    box.style.top = Math.max(8, top) + 'px';
+    menu = box;
+
+    box.addEventListener('click', ev => {
+      const b = ev.target.closest('button[data-act]');
+      if (!b || b.disabled) return;
+      const act = b.dataset.act;
+      if (act === 'start') { close(); launchEntry(id, e.bi); return; }
+      if (act === 'stop') { doStop(id, a.name); return; }
+      if (act === 'uninstall') { doUninstall(id, a.name); return; }
+      if (act === 'toggle') {
+        if (hidden) appShow(id);
+        else { appMove(id, 'h'); toast('已收起「' + a.name + '」，右键还能放回来'); }
+        close();
+      }
+    });
+
+    // 第一次右键时还没拉过已装列表：拉回来重画一次，卸载项才出得来。
+    if (!PACK_HAVE && a.source === 'plugin') {
+      packHave().then(() => {
+        if (menu && menu.dataset.rid === id) open(id, x, y);
+      });
+    }
+  }
+
+  /* 工作台行的右键：改名 / 复制 / 删除（2026-11-29）。
+     不用 confirm()：WKWebView 没挂 UI 委托，confirm 会直接返回 false，删除永远按不动。
+     改成「再点一次」—— 第一次点把按钮变成红字「再点一次删除」，3 秒不点就退回。 */
+  function openBoard(id, x, y) {
+    close();
+    const b = boardById(id);
+    if (!b) return;
+    const box = document.createElement('div');
+    box.className = 'rowmenu';
+    box.setAttribute('role', 'menu');
+    box.dataset.bid = id;
+
+    const cap = document.createElement('div');
+    cap.className = 'rm-cap';
+    cap.textContent = b.name + ' · ' + boardCardN(id) + ' 张卡';
+    box.appendChild(cap);
+
+    box.appendChild(mkItem('rename', '重命名'));
+    box.appendChild(mkItem('dup', '复制一份'));
+    box.appendChild(document.createElement('hr'));
+    const delBtn = mkItem('del', '删除这块', {
+      danger: true,
+      disabled: BOARDS.list.length <= 1,
+      hint: BOARDS.list.length <= 1 ? '至少留一块' : ''
+    });
+    box.appendChild(delBtn);
+    if (BOARDS.list.length <= 1) delBtn.title = '只做一块的时候删不掉';
+
+    document.body.appendChild(box);
+    const r = box.getBoundingClientRect();
+    box.style.left = Math.max(8, Math.min(x + 2, window.innerWidth - r.width - 8)) + 'px';
+    box.style.top = Math.max(8, Math.min(y + 2, window.innerHeight - r.height - 8)) + 'px';
+    menu = box;
+
+    let armed = false, disarm = 0;
+    box.addEventListener('click', ev => {
+      const btn = ev.target.closest('button[data-act]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.act;
+      if (act === 'rename') { close(); boardRename(id); return; }
+      if (act === 'dup') { close(); boardDuplicate(id); return; }
+      if (act === 'del') {
+        if (!armed) {
+          armed = true;
+          delBtn.textContent = '再点一次删除';
+          disarm = setTimeout(() => {
+            armed = false;
+            delBtn.textContent = '删除这块';
+          }, 3000);
+          return;
+        }
+        clearTimeout(disarm);
+        close();
+        boardDelete(id);
+      }
+    });
+  }
+
+  nav.addEventListener('contextmenu', ev => {
+    const row = ev.target.closest('[data-side]');
+    if (!row) {
+      const bd = ev.target.closest('[data-board]');
+      if (!bd) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      openBoard(bd.dataset.board, ev.clientX, ev.clientY);
+      return;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+    open(row.dataset.side, ev.clientX, ev.clientY);
+  });
+
+  // 点别处、滚动、缩放、Esc 都收掉
+  document.addEventListener('pointerdown', ev => {
+    if (menu && !menu.contains(ev.target)) close();
+  }, true);
+  document.addEventListener('scroll', close, true);
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+  window.addEventListener('resize', close);
 })();
 
 /* 首屏把「收没收起」定下来：晚一点再定会先闪出一整列再消失。
@@ -144,7 +418,7 @@ function sideBoot() {
   if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
   sideDockLast = sideDocked();
 }
-/* 跨过 900px 断点时顶上那排要换形态（三颗 ↔ 整排），只在这个时刻重排，别每次 resize 都动 */
+/* 跨过 900px 断点时左栏形态会变（占位 ↔ 抽屉），只在这个时刻重排，别每次 resize 都动 */
 window.addEventListener('resize', () => {
   clearTimeout(sideBoot._t);
   sideBoot._t = setTimeout(() => {
@@ -152,6 +426,148 @@ window.addEventListener('resize', () => {
     renderAppBar();
   }, 160);
 });
+
+/* ============ 右侧「本页卡片」直达（2026-11-29）============
+   用户原话：「整个页面的右边加个可以收起的栏目，放这个页面的卡片直达」。
+   这块只做四件事：① 扫出「当前页看得见的卡」并按屏幕位置排；② 一行一条；
+   ③ 点一行 = focusCard()（跟 ?v=xxx#card=id 那条深链同一个动作：滚过去 + 闪一下）；
+   ④ 滚动时点亮正看着的那张。
+   清单不写死：卡片是同一份 DOM，分页靠 display 开关，「看得见」就等于「属于这一页」。
+   加一张卡、拖一次位置，这里自动跟着变，不用维护第二份表（维护两份是上个坑）。 */
+const LS_RAIL = 'dash_rail';        // '0' = 收成窄条；其它/没有 = 展开
+const RAIL_WIDE = 1181;             // 跟 CSS 里那个断点是同一个数
+let RAIL_LIST = [];                 // [{id, el, row}]：渲染时建好，滚动时只查这张表
+let RAIL_AT = '';                   // 当前点亮的那张
+let railFrame = 0;
+
+function railDrawer() { return window.matchMedia('(max-width:' + (RAIL_WIDE - 1) + 'px)').matches; }
+
+/* 当前页看得见的卡。offsetParent === null 有两种情况：不在这一页（display:none）、
+   被布局收起来了 —— 两种都不该进清单。顺序按屏幕位置排，不按 DOM 顺序：
+   用户拖过的卡，DOM 里的先后和眼睛看到的早就不是一回事了。 */
+function railCards() {
+  const out = [];
+  [].forEach.call(document.querySelectorAll('main .card[data-card]'), c => {
+    if (c.offsetParent === null) return;
+    const r = c.getBoundingClientRect();
+    if (r.height < 2) return;
+    out.push({ id: c.dataset.card, t: (c.dataset.title || '').trim() || c.dataset.card, el: c, x: r.left, y: r.top });
+  });
+  out.sort((a, b) => Math.round(a.y) - Math.round(b.y) || Math.round(a.x) - Math.round(b.x));
+  return out;
+}
+
+function railRender() {
+  const rows = $('railRows'), mini = $('railMini'), n = $('railN');
+  if (!rows) return;
+  const list = railCards();
+  if (n) n.textContent = list.length ? list.length + ' 张' : '';
+  if (mini) {
+    mini.innerHTML = list.length
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h10"/><path d="M4 12h10"/><path d="M4 17.5h7"/><circle cx="18.6" cy="6.5" r="1.5"/><circle cx="18.6" cy="12" r="1.5"/><circle cx="18.6" cy="17.5" r="1.5"/></svg>'
+        + '<span class="rm-t">本页卡片</span><b>' + list.length + '</b>'
+      : '';
+  }
+  const html = list.length
+    ? list.map(c => '<button type="button" class="rail-row" data-rail="' + esc(c.id) + '"'
+      + ' title="点一下滚到「' + esc(c.t) + '」"><i class="rd"></i><span class="rn">' + esc(c.t) + '</span></button>').join('')
+    // 宽屏这一档整列会收掉（rail-empty），只有窄屏的抽屉还能打开，得有句话
+    : '<div class="rail-none">这一页没有卡片</div>';
+  if (rows.dataset.sig !== html) { rows.innerHTML = html; rows.dataset.sig = html; }
+  RAIL_LIST = list.map(c => ({ id: c.id, el: c.el, row: rows.querySelector('[data-rail="' + c.id + '"]') }))
+    .filter(o => o.el && o.row);
+  RAIL_AT = '';
+  // 这一页一张卡都没有（虫巢那种整页舞台）：整列没内容，收掉，别留个空盒子
+  document.body.classList.toggle('rail-empty', !list.length);
+  railMark();
+}
+
+/* 点亮「当前在看的」那张：视口 42% 以上最后一张过了线的是谁。
+   高亮行跑出列表可视区时，只滚 .rail-rows 自己 —— 不去动 body 的滚动，
+   否则 scroll 监听会自己触发自己。 */
+function railMark() {
+  if (!RAIL_LIST.length) return;
+  const mid = window.innerHeight * 0.42;
+  let at = '';
+  RAIL_LIST.forEach(o => { if (o.el.getBoundingClientRect().top <= mid) at = o.id; });
+  if (at === RAIL_AT) return;
+  RAIL_AT = at;
+  RAIL_LIST.forEach(o => o.row.classList.toggle('on', o.id === at));
+  const box = $('railRows'), cur = RAIL_LIST.find(o => o.id === at);
+  if (!box || !cur) return;
+  const rb = box.getBoundingClientRect(), cr = cur.row.getBoundingClientRect();
+  if (cr.top < rb.top + 2) box.scrollTop -= (rb.top + 2 - cr.top);
+  else if (cr.bottom > rb.bottom - 2) box.scrollTop += (cr.bottom - rb.bottom + 2);
+}
+
+/* want 省略＝切换。抽屉档（≤1180）只开关抽屉；宽屏档记进 dash_rail。 */
+function railToggle(want) {
+  if (railDrawer()) {
+    const next = want === undefined ? !document.body.classList.contains('rail-open') : !!want;
+    document.body.classList.toggle('rail-open', next);
+    const b = $('btnRail');
+    if (b) b.setAttribute('aria-pressed', next ? 'true' : 'false');
+    if (next && !RAIL_LIST.length) railRender();
+    return;
+  }
+  const next = want === undefined ? document.body.classList.contains('rail-off') : !!want;
+  document.body.classList.toggle('rail-off', !next);
+  try { localStorage.setItem(LS_RAIL, next ? '1' : '0'); } catch (e) { }
+  const b = $('btnRail');
+  // aria-pressed 记的是「这列现在露着没有」，跟 sideToggle 同一套约定：
+  // 上面那个 next 反过来说才是结果（next＝刚才是不是窄条），所以直接看切换后的类名。
+  if (b) b.setAttribute('aria-pressed', document.body.classList.contains('rail-off') ? 'false' : 'true');
+  if (!next) toast('卡片直达收成了窄条，点顶栏那颗面板图标再展开');
+}
+
+(function bindRail() {
+  const nav = $('cardRail');
+  if (!nav) return;
+  nav.addEventListener('click', e => {
+    const r = e.target.closest('[data-rail]');
+    if (!r) return;
+    if (railDrawer()) railToggle(false);          // 抽屉挡着内容，点完先收
+    focusCard(r.dataset.rail);
+    // focusCard 是平滑滚动，spy 会在半路乱跳；落定后再点亮
+    setTimeout(() => { RAIL_AT = ''; railMark(); }, 460);
+  });
+  const fold = $('railFold');
+  // 这颗在展开态是「收起」、在窄条态是「展开」—— 所以用切换，不写死 false
+  if (fold) fold.addEventListener('click', () => railToggle());
+  const btn = $('btnRail');
+  if (btn) btn.addEventListener('click', () => railToggle());
+  const mask = $('railMask');
+  if (mask) mask.addEventListener('click', () => railToggle(false));
+  const mini = $('railMini');
+  if (mini) mini.addEventListener('click', () => railToggle(true));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.body.classList.contains('rail-open')) railToggle(false);
+  });
+  window.addEventListener('scroll', () => {
+    if (railFrame) return;
+    railFrame = requestAnimationFrame(() => { railFrame = 0; railMark(); });
+  }, { passive: true });
+  window.addEventListener('resize', () => {
+    clearTimeout(railBoot._t);
+    railBoot._t = setTimeout(railRender, 180);
+  });
+})();
+
+/* 首屏就把收没收起定下来（同 sideBoot：晚定会先闪出一整列）。 */
+function railBoot() {
+  if (!$('cardRail')) return;
+  document.body.classList.add('rail-on');
+  let off = false;
+  try { off = localStorage.getItem(LS_RAIL) === '0'; } catch (e) { }
+  document.body.classList.toggle('rail-off', off);
+  const rb = $('btnRail');                       // 首屏就把「露着没有」写准，别让它跟实际反着
+  if (rb) rb.setAttribute('aria-pressed', off ? 'false' : 'true');
+  railRender();
+  // 首屏卡片内容还在填（列表 / 图片回流会让页面重新变高），布局落定后再扫两遍，
+  // 顺序才不会按「当时全是 0 高」的假位置排。
+  setTimeout(railRender, 400);
+  setTimeout(railRender, 1600);
+}
 
 /* ---- 编辑态：插件的挪位 / 收起 / 拖拽 ----
    跟卡片同一套手感，只是没有「大小」——插件是定尺寸的药丸，不提供 ⤢。 */
@@ -289,129 +705,3 @@ function appFinishDrag() {
   appSyncDom();
 }
 
-
-/* ---- 编辑态：左栏条目上下拖（2026-11-29）----
-   用户原话：「左边的功能，这些入口可以上下自由移动，在编辑模式下，但这些不能换大小」。
-   所以这里只做「序」：按住一行上下拖，落点用一条虚线槽表示，松手就落在槽里。
-   没有缩放手柄 —— 一行就是 31px 的定宽条，能改大小就不是「一列列表」了。
-   序写进 APP_LAYOUT.order（顶栏那排用的同一份），拖动后顶上那三颗会跟着换。
-
-   为什么用 pointer 而不是 HTML5 DnD：这列在手机上是要滑的，DnD 在触屏根本不触发；
-   而且拖动时要让行跟着手指走（DnD 只有一个半透明鬼影）。 */
-function sideSortOn() {
-  const box = $('sideScroll');
-  if (!box || box.dataset.sort === '1') return;
-  box.dataset.sort = '1';
-  box.addEventListener('pointerdown', sideDragDown);
-}
-function sideSortOff() {
-  const box = $('sideScroll');
-  if (!box) return;
-  box.removeEventListener('pointerdown', sideDragDown);
-  delete box.dataset.sort;
-  if (sdrag) sideDragEnd(true);
-}
-
-function sideDragDown(e) {
-  if (!editing || e.button > 0) return;
-  const row = e.target.closest && e.target.closest('.side-row');
-  // 只认「功能」那几行（工作台那组是板子，有它自己的顺序）
-  if (!row || !row.dataset.side) return;
-  const y0 = e.clientY;
-  let live = false;
-  const move = ev => {
-    if (!live) {
-      if (Math.abs(ev.clientY - y0) < 5) return;   // 手指抖一下不算拖
-      live = true;
-      sideDragStart(row);
-    }
-    ev.preventDefault();
-    sideDragMove(ev.clientY);
-  };
-  const up = () => {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', up);
-    if (!live) return;
-    sideDragEnd(false);
-    // 松手后浏览器还会补一个 click，别让它顺手把这一行 launch 了
-    row.dataset.noclick = '1';
-    setTimeout(() => { delete row.dataset.noclick; }, 0);
-  };
-  window.addEventListener('pointermove', move, { passive: false });
-  window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', up);
-}
-
-function sideDragStart(row) {
-  const r = row.getBoundingClientRect();
-  const ph = document.createElement('div');
-  ph.className = 'side-ph';
-  ph.style.height = r.height + 'px';
-  row.parentElement.insertBefore(ph, row);
-  // 行本体拔出来跟着指针：fixed 定位 + 原来的宽度（宽度不跟着变，只跟 Y）
-  row.style.position = 'fixed';
-  row.style.left = r.left + 'px';
-  row.style.top = r.top + 'px';
-  row.style.width = r.width + 'px';
-  row.style.margin = '0';
-  row.classList.add('side-dragging');
-  document.body.classList.add('side-sorting');
-  sdrag = { row, ph, top0: r.top };
-}
-
-function sideDragMove(y) {
-  const d = sdrag;
-  if (!d) return;
-  d.row.style.transform = 'translateY(' + (y - d.top0) + 'px)';
-  // 落点：第一行「中线在指针下面」的，就是我该待的位置。
-  // 跨组也算 —— 从「全部功能」拖进「常用」是常事，只按同组算的话拖到边就顶住了。
-  // 折起来的那组没有 rect（高 0），跳过，不然它会把落点永远算在最上面。
-  const sibs = [].filter.call(document.querySelectorAll('#sideScroll .side-row[data-side]'),
-    n => n !== d.row && n.getBoundingClientRect().height > 0);
-  let after = null;
-  for (let i = 0; i < sibs.length; i++) {
-    const b = sibs[i].getBoundingClientRect();
-    if (y < b.top + b.height / 2) { after = sibs[i]; break; }
-  }
-  if (after) after.parentElement.insertBefore(d.ph, after);
-  else {
-    const tail = sibs[sibs.length - 1];
-    (tail ? tail.parentElement : d.row.parentElement).appendChild(d.ph);
-  }
-  // 拖到上下边缘时替用户滚：一列二十行，不滚根本挪不到头
-  const box = $('sideScroll');
-  if (box) {
-    const b = box.getBoundingClientRect();
-    if (y < b.top + 24) box.scrollTop -= 12;
-    else if (y > b.bottom - 24) box.scrollTop += 12;
-  }
-}
-
-function sideDragEnd(cancel) {
-  const d = sdrag;
-  sdrag = null;
-  if (!d) return;
-  document.body.classList.remove('side-sorting');
-  d.row.classList.remove('side-dragging');
-  ['position', 'left', 'top', 'width', 'margin', 'transform'].forEach(k => d.row.style.removeProperty(k));
-  // 取消了就放回原位，正常松手就落在槽的位置
-  if (d.ph.parentElement) d.ph.parentElement.insertBefore(d.row, cancel ? d.ph.nextSibling : d.ph);
-  if (d.ph.parentElement) d.ph.remove();
-  if (!cancel) sideSaveOrder();
-}
-
-/* 按屏幕上的实际顺序记下来（两个分组各扫一遍，合起来就是全局序）。
-   APP_LAYOUT.order 只装「看见过的 id」，服务端后来才加的插件由 appSeq() 补在后面。 */
-function sideSaveOrder() {
-  const box = $('sideScroll');
-  if (!box) return;
-  const ids = [].map.call(box.querySelectorAll('.side-row'), r => r.dataset.side).filter(Boolean);
-  if (!ids.length) return;
-  APP_LAYOUT.order = ids;
-  // 直接写 dash_appbar：页面视图（v-more）里 saveLayout() 会早退到 savePageSizes，
-  // 那条路不写入口顺序 —— 只调 saveLayout 的人会看到「拖了、没记住」。
-  abSnapshot();
-  saveLayout();
-  renderAppBar();          // 左栏重排 + 计数刷新，别等下一次轮询
-}

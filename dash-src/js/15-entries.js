@@ -14,10 +14,20 @@ function pageApp(kind) {
    agenttasks 现在连卡都不是了（并进本机工作卡当第四档视图），留在这里只为把服务端
    扫出来的那颗旧药丸继续压住，否则点进去是空页。 */
 const PAGE_CHILD = ['ledger', 'transfer', 'agenttasks'];
-function renderApps() {
+/* APPS 这一段是「全局导航」的唯一数据源：左栏、顶上药丸、我的应用卡都吃它。
+   paint=false 时只灌数据不动左栏 —— renderApps 随后自己会 renderAppBar（内含 renderSide）。 */
+function syncAppsNav(paint) {
   const A = (S && S.apps) || {};
   APPS.builtin = [pageApp('flow')].concat((A.builtin || []).filter(a => PAGE_CHILD.indexOf(a.id) < 0));
+  // 「Agent 监控」这一页不需要另造一个页面型 app：服务端本来就下发一条 id=hostwork 的
+  // builtin（名字就叫 Agent 监控），PAGE_OF[hostwork] = 'host' 会把它带到这一页、
+  // 并让左栏那一行亮着。再 unshift 一条 pageApp('host') 只会让左栏多出同名第二条。
   APPS.custom = A.custom || [];
+  if (paint !== false) renderSide();
+}
+
+function renderApps() {
+  syncAppsNav(false);
   renderAppBar();
 
   const card = document.querySelector('.card[data-card="apps"]');
@@ -224,7 +234,7 @@ async function launchEntry(id, isBuiltin) {
 let appTimer = null;
 
 /* 弹窗顶部那排「插件清单」：按「小工具 / 内置插件 / 其他插件 / 外部应用」四档铺开，
-   点一下加回顶栏；已经在顶栏的点一下反过来跳到那颗药丸（顺带闪一下）。
+   点一下放回左栏；已经在左栏的点一下反过来跳到那一行（顺带闪一下）。
 
    分档只认服务端给的 a.group，前端不猜 —— 猜出来的分档，用户看一眼没法解释。
    卡片自报的 data-tool 一律是小工具（写了 data-tool-group="other" 的除外）；
@@ -244,7 +254,7 @@ function renderAppPick() {
   const rows = APPS.builtin.map(a => ({ a: a, bi: true, g: a.ext ? 'third' : (a.group === 'tool' ? 'tool' : (a.group === 'other' ? 'other' : 'plugin')) }))
     .concat(APPS.custom.map(a => ({ a: a, bi: false, g: 'ext' })));
   const offN = rows.filter(r => hid.indexOf(r.a.id) >= 0).length;
-  tag.textContent = offN ? offN + ' 个收起了' : '都在顶栏';
+  tag.textContent = offN ? offN + ' 个收起了' : '都在左栏';
   tag.className = 'md-n' + (offN ? ' hot' : '');
   box.innerHTML = APP_GROUPS.map(([g, name, hint]) => {
     const list = rows.filter(r => r.g === g);
@@ -255,7 +265,7 @@ function renderAppPick() {
         const on = hid.indexOf(r.a.id) < 0;
         const soon = !!r.a.soon;
         const tip = soon ? '「' + r.a.name + '」先占个位，还没做'
-          : (on ? '「' + r.a.name + '」已在顶栏，点一下跳到它' : '点一下把「' + r.a.name + '」加回顶栏');
+          : (on ? '「' + r.a.name + '」在左栏，点一下跳到它' : '点一下把「' + r.a.name + '」放回左栏');
         return '<button type="button" class="am-c" data-pick="' + esc(r.a.id) + '"'
           + ' data-on="' + (on ? 1 : 0) + '"' + (soon ? ' data-soon="1"' : '')
           + ' title="' + esc(tip) + '">'
@@ -265,11 +275,14 @@ function renderAppPick() {
   }).join('');
 }
 
+/* 从「＋插件」里点一个已在左栏的入口：滚到它、闪一下。
+   顶栏那排胶囊 2026-11-29 撤了（日常和编辑态都不铺），所以闪的是左栏那一行；
+   左栏收起成 64px 图标条时也能闪（行还在，只是没名字）。 */
 function flashEntry(id) {
-  const bar = $('appBar');
-  const w = bar && bar.querySelector('.app-wrap[data-id="' + id + '"]');
+  if (document.body.classList.contains('side-off')) sideToggle(true);   // 收着就先展开，否则用户看不见
+  const w = document.querySelector('.side-row[data-side="' + id + '"]');
   if (!w) return;
-  try { w.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { }
+  try { w.scrollIntoView({ block: 'nearest' }); } catch (e) { }
   w.classList.remove('flash'); void w.offsetWidth; w.classList.add('flash');
   setTimeout(() => w.classList.remove('flash'), 1300);
 }
@@ -312,10 +325,10 @@ if ($('appPickList')) {
     const ent = appEntry(id);
     if (!ent) { toast('这个插件已经不在了'); renderAppPick(); return; }
     if (ent.a.soon) { toast('「' + ent.a.name + '」先占个位，还没做'); return; }
-    if (b.dataset.on === '0') {          // 收起的：加回顶栏，弹窗留着方便连着加几颗
-      appShow(id);                        // appShow → renderAppBar → 顺手重排这一排
-      toast('已加回顶栏：' + ent.a.name);
-    } else {                             // 在顶栏的：关窗跳过去
+    if (b.dataset.on === '0') {          // 收起的：放回左栏，弹窗留着方便连着加几颗
+      appShow(id);                        // appShow → renderAppBar → 顺手重排左栏
+      toast('已放回左栏：' + ent.a.name);
+    } else {                             // 已经在左栏的：关窗跳过去
       closeAppModal();
       setTimeout(() => flashEntry(id), 220);
     }
@@ -327,17 +340,19 @@ if ($('appPickList')) {
    外部应用那张表已经能装，切过去一眼就能找到。 */
 let appTab = 'plugin';
 function setAppTab(t) {
-  appTab = (t === 'ext' || t === 'third') ? t : 'plugin';
+  appTab = ['plugin', 'repo', 'third', 'ext'].indexOf(t) >= 0 ? t : 'plugin';
   [].forEach.call(document.querySelectorAll('#appTabs .md-tab'), b => {
     b.classList.toggle('on', b.dataset.ptab === appTab);
   });
   $('ptabPlugin').hidden = appTab !== 'plugin';
+  $('ptabRepo').hidden = appTab !== 'repo';
   $('ptabThird').hidden = appTab !== 'third';
   $('ptabExt').hidden = appTab !== 'ext';
   $('plSave').hidden = appTab !== 'plugin';
   $('appSave').hidden = appTab !== 'ext';
-  $('appCancel').textContent = appTab === 'third' ? '关闭' : '取消';
+  $('appCancel').textContent = (appTab === 'third' || appTab === 'repo') ? '关闭' : '取消';
   if (appTab === 'third') extLoad(); else clearTimeout(extTimer);
+  if (appTab === 'repo') repoLoad();
 }
 if ($('appTabs')) {
   $('appTabs').addEventListener('click', e => {
@@ -357,6 +372,134 @@ let EXT_DRAFT = null;
 
 function extEntry(id) { return EXT.find(x => x.id === id); }
 function extAdded(id) { return (APPS.builtin || []).some(a => a.ext === id); }
+
+/* ---- 插件仓库（装配台的 GitHub 仓库，2026-11-29）----
+   `store.json` 是 `tools/pluginctl.py index` 落在 `_工作台/store.json` 的索引：
+   `repo` = 仓库在本机的克隆目录，`repo_url` = GitHub 地址，`plugins[].path` = 插件在仓库里的相对路径。
+   装 = `POST /api/pack/install-path {path: repo + '/' + path}`：后端把仓库目录算作允许来处，
+   所以和装配台那条 `pluginctl install <id> --lane live` 等价，且**断网也能装**（不依赖 GitHub 可达）。
+   同一份再装一次就是更新 —— 已装的插件目录会被覆盖，清单跟着重写。 */
+let REPO = null;
+
+function vnum(v) {
+  return String(v || '').replace(/^v/i, '').split(/[.\-+]/).map(x => parseInt(x, 10) || 0);
+}
+function vgt(a, b) {                     // a 比 b 新？
+  const x = vnum(a), y = vnum(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+
+async function repoLoad(force) {
+  const box = $('repoList');
+  if (!box) return;
+  if (!REPO || force) box.innerHTML = '<div class="ext-empty">读仓库索引…</div>';
+  try {
+    const r = await api('/api/pack/list');
+    REPO = { store: (r && r.store) || null, have: (r && r.plugins) || [] };
+    renderRepoList();
+  } catch (e) {
+    box.innerHTML = '<div class="ext-empty">读不到仓库索引：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderRepoList() {
+  const box = $('repoList');
+  if (!box) return;
+  const st = REPO && REPO.store;
+  const nm = $('repoName'), meta = $('repoMeta'), a = $('repoUrl');
+  const have = {};
+  ((REPO && REPO.have) || []).forEach(p => { have[p.id] = p; });
+
+  if (!st || !Array.isArray(st.plugins) || !st.plugins.length) {
+    if (nm) nm.textContent = '插件仓库';
+    if (meta) meta.textContent = '';
+    if (a) a.hidden = true;
+    box.innerHTML = '<div class="ext-empty">本机还没有仓库索引。<br>'
+      + '在装配台那边跑一次「重生成索引」（<code>tools/pluginctl.py index</code>），'
+      + '它会把仓库目录抄进 <code>_工作台/store.json</code>，这里就能看到全部插件了。</div>';
+    return;
+  }
+  if (nm) nm.textContent = st.name || '插件仓库';
+  if (meta) {
+    const t = st.updated_at ? String(st.updated_at).slice(5, 16).replace('T', ' ') : '';
+    meta.textContent = st.plugins.length + ' 个' + (t ? ' · ' + t : '');
+  }
+  if (a) {
+    if (st.repo_url) { a.hidden = false; a.href = st.repo_url; }
+    else a.hidden = true;
+  }
+
+  const cats = {};
+  (st.categories || []).forEach(c => { cats[c.id] = c.name; });
+
+  box.innerHTML = st.plugins.map(p => {
+    const mine = have[p.id];
+    const cur = mine ? (mine.version || '') : '';
+    const newer = !!mine && !!cur && vgt(p.version, cur);
+    let badge, act;
+    if (!mine) {
+      badge = '<span class="ext-badge"><i></i>未装</span>';
+      act = '<button type="button" class="ext-btn pri" data-repo="' + esc(p.id) + '">安装</button>';
+    } else if (newer) {
+      badge = '<span class="ext-badge run"><i></i>可更新</span>';
+      act = '<button type="button" class="ext-btn pri" data-repo="' + esc(p.id) + '" title="'
+        + esc('已装 ' + cur + ' → 仓库 ' + p.version) + '">更新</button>';
+    } else {
+      badge = '<span class="ext-badge run"><i></i>已装 ' + esc(cur || '?') + '</span>';
+      act = '<button type="button" class="ext-btn" data-repo="' + esc(p.id) + '">重装</button>';
+    }
+    const cat = cats[p.category] || p.category || '';
+    return '<div class="ext-card' + (mine ? ' on' : '') + '">'
+      + '<span class="ai">' + (GLYPH[p.glyph] || GLYPH.plugin) + '</span>'
+      + '<div class="ext-main"><div class="ext-t"><span class="nm">' + esc(p.name || p.id) + '</span>'
+      + (cat ? '<i class="ext-cat">' + esc(cat) + '</i>' : '')
+      + '<i class="ext-cat">v' + esc(p.version || '?') + '</i></div>'
+      + '<div class="ext-n" title="' + esc(p.summary || '') + '">' + esc(p.summary || '') + '</div></div>'
+      + '<div class="ext-act">' + badge + act + '</div></div>';
+  }).join('');
+}
+
+if ($('repoList')) {
+  $('repoList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-repo]');
+    if (!b || b.disabled) return;
+    const id = b.dataset.repo;
+    const st = REPO && REPO.store;
+    const it = st && (st.plugins || []).find(x => x.id === id);
+    if (!it) return;
+    const dir = [st.repo, it.path].filter(Boolean).join('/');
+    const res = $('repoRes');
+    if (!dir) {
+      res.className = 'md-res bad';
+      res.textContent = '仓库目录不明：store.json 里没有 repo 或这个插件的 path';
+      return;
+    }
+    const old = b.textContent;
+    b.disabled = true; b.textContent = '装中…';
+    res.className = 'md-res';
+    res.textContent = '正在从本机仓库目录装 ' + (it.name || id) + '…（大插件可能要一会儿）';
+    try {
+      const r = await api('/api/pack/install-path', {
+        method: 'POST',
+        body: JSON.stringify({ path: dir }),
+        timeout: 180000,
+      });
+      if (!r || !r.ok) throw new Error((r && r.error) || '装失败');
+      loadAll();                 // 左栏入口跟着刷新
+      await repoLoad(true);      // 先重画列表（会把「装好了」冲掉），下面再写一次
+      res.className = 'md-res ok';
+      res.textContent = '装好了：' + (it.name || id) + ' 已写进插件清单，左栏点一下就能开。';
+    } catch (err) {
+      res.className = 'md-res bad';
+      res.textContent = '装不上：' + ((err && err.message) || '没回应');
+      b.disabled = false; b.textContent = old;
+    }
+  });
+}
 
 function extLoad() {
   clearTimeout(extTimer);
@@ -707,11 +850,14 @@ function openAppModal(tab) {
   $('plName').value = ''; $('plPort').value = ''; $('plUrl').value = '';
   $('plCmd').value = '';
   $('plRes').className = 'md-res';
-  $('plRes').textContent = '加完立刻进顶栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。';
+  $('plRes').textContent = '加完立刻进左栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。';
   // 第三方插件那页
   $('extText').value = ''; EXT_DRAFT = null;
   $('extRes').className = 'md-res';
   $('extRes').textContent = '认得出就能加：装法按 .app 本身，不依赖 brew。';
+  // 插件仓库那页
+  $('repoRes').className = 'md-res';
+  $('repoRes').textContent = '装好的插件立刻进左栏；已装的再点一次就是更新。';
   fillGlyphOptions($('plGlyph'));
   $('plGlyph').value = 'plugin';
   plArmed = '';
@@ -727,6 +873,7 @@ function openAppModal(tab) {
   m.hidden = false;
   requestAnimationFrame(() => { $('appScrim').classList.add('on'); m.classList.add('on'); });
   setTimeout(() => {
+    if (appTab === 'repo') return;          // 仓库那页没有输入框，别去 focus 隐藏元素
     const f = appTab === 'plugin' ? $('plName') : (appTab === 'third' ? $('extText') : $('appText'));
     f.focus();
   }, 70);
@@ -770,7 +917,7 @@ $('appText').addEventListener('input', () => {
   }, 400);
 });
 
-/* 加一个本机插件：只写 plugins.json，服务端不用重启，刷新数据就出现在顶栏。
+/* 加一个本机插件：只写 plugins.json，服务端不用重启，刷新数据就出现在左栏。
    校验放在服务端（_norm_plugin），前端只挡「啥都没填」这一种。 */
 $('plSave').addEventListener('click', async () => {
   const body = {

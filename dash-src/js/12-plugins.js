@@ -63,13 +63,18 @@ function appTile(a) {
   return '<span class="ai">' + esc((a.name || '?').slice(0, 1).toUpperCase()) + '</span>';
 }
 
-/* 插件条的顺序 / 收起状态：跟卡片一样存在这台浏览器（dash_layout），不进服务端 ——
-   手机和电脑想要的顺序未必一样，这是浏览器的偏好。 */
+/* 插件条的顺序 / 收起状态：跟卡片一样只存这台浏览器，但从 2026-11-29 起单独一个键
+   （dash_appbar）—— 以前它塞在首页布局里，多块工作台一分家，左栏顺序就会跟着板乱跳。
+   老数据仍从 dash_layout.appbar 读一次。 */
+const LS_APPBAR = 'dash_appbar';
 let APP_LAYOUT = { order: [], hidden: [] };
 let APP_LAYOUT_READY = false;
 function appLayoutState() {
-  const L = readJSON(LS_LAYOUT, null) || {};
-  const a = (L && L.appbar) || {};
+  let a = readJSON(LS_APPBAR, null);
+  if (!a) {
+    const L = readJSON(LS_LAYOUT_OLD, null) || {};
+    a = (L && L.appbar) || {};
+  }
   return {
     order: Array.isArray(a.order) ? a.order.map(String) : [],
     hidden: Array.isArray(a.hidden) ? a.hidden.map(String) : []
@@ -97,39 +102,15 @@ function renderAppBar() {
   APP_LAYOUT = st;
   APP_LAYOUT.order = appSeq();          // 顺带把已消失的 id（删掉的自定义入口）冲掉
   APP_LAYOUT_READY = true;
-  const cell = (a, bi) => '<button type="button" class="app-b" data-app="' + esc(a.id)
-    + '" data-page="' + esc(a.kind === 'page' ? (a.page || '') : (PAGE_OF[a.id] || '')) + '"'
-    + ' data-bi="' + (bi ? 1 : 0) + '" data-up="' + ((bi ? a.up : a.alive) ? 1 : 0) + '"'
-    + (a.soon ? ' data-soon="1"' : '')
-    + ' title="' + esc(a.soon ? (a.name + ' · 占位，还没做')
-      : (bi ? (a.name + ' · ' + (a.up ? '在线' : '没在线，点一下先启动')) : (a.hint || a.name))) + '">'
-    + appTile(a) + esc(a.name) + '<i class="st"></i></button>';
-  const wrap = (id) => {
-    const e = appEntry(id);
-    if (!e) return '';
-    return '<span class="app-wrap" data-id="' + esc(id) + '" draggable="true">'
-      + cell(e.a, e.bi)
-      + '<span class="app-tools">'
-      + '<button type="button" data-amv="-1" title="往左挪" aria-label="往左挪">‹</button>'
-      + '<button type="button" data-amv="1" title="往右挪" aria-label="往右挪">›</button>'
-      + '<button type="button" data-amv="h" title="从这条里收起来" aria-label="收起来">×</button>'
-      + '</span></span>';
-  };
-  // 顶上那排留几颗（2026-11-27）：左侧列表开着就只留前 APP_BAR_KEEP 颗，其余全在左边。
-  // 收起列表、或在编辑态时恢复整排 —— 编辑态必须看见全部，‹ › 才能把某个挪进前三；
-  // 挪进前三再退出编辑，它就留在条上了。
-  const vis = appSeq().filter(id => APP_LAYOUT.hidden.indexOf(id) < 0);
-  setHTML(bar, vis.slice(0, sideDocked() ? APP_BAR_KEEP : vis.length).map(wrap).join('')
-    + '<button type="button" class="app-b add" id="btnAddApp" title="加一个插件：填名字和端口，或粘一个应用/网址">'
-    + GLYPH.plus + '插件</button>');
-  paintHiddenN();
-  renderSide();                                   // 竖列跟这条同源，一起重绘
-  // 只剩三颗时不会有溢出，就别再挂那个「更多」——挂上去也永远是 0，白占一颗位置
-  if (!sideDocked()) appFit();
-  sideDockLast = sideDocked();                    // 记下当前形态，resize 里只在跨过断点时才重排
-  if ($('appModal') && !$('appModal').hidden) {   // 弹窗开着就跟着一起重排
-    renderAppPick();
-    renderPluginList();
-  }
+  /* 2026-11-29 用户第二次拍板：这条横排里既不放胶囊入口，进「编辑布局」时也不要长回来。
+     entry 一个没少 —— 全在左栏（展开 20 项 / 收起是 64px 图标条），「＋插件」在左栏底部，
+     「收起的入口」在编辑抽屉的池子里（paintHiddenN 写 #hiddenPool），
+     所以这里永远清空，不拿掉任何去处。留一条 46px 的空带（--bar 高度照旧）等新功能。 */
+  bar.innerHTML = '';
+  bar.__sig = '';                    // 清掉内容签名，万一将来 recon 这排不会被「没变」跳过
+  document.body.classList.add('bar-empty');
+  paintHiddenN();                    // 「收起的入口」计数还在编辑抽屉的池子里
+  renderSide();                      // 竖列跟这排同源，一起刷
+  sideDockLast = sideDocked();       // 记下当前形态，resize 里只在跨过断点时才重排
 }
 
