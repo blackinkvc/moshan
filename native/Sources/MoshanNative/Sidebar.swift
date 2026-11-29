@@ -16,12 +16,30 @@ final class SidebarView: NSView {
     var onStopApp: ((AppEntry) -> Void)?
     /// 右键「卸载插件」
     var onUninstallApp: ((AppEntry) -> Void)?
+    /// 头部那把折叠按钮：展开 ↔ 收成图标条
+    var onToggleCompact: (() -> Void)?
+    /// 底栏齿轮
+    var onSettings: (() -> Void)?
 
     private let brandName = tx("工作台", size: 15.5, weight: .semibold)
     private let brandDot = DotView(on: false)
+    private let brandSub = tx("AI 项目 · 本机", size: 11, color: T.text3)
+    private let logoView = GradientTile(symbol: "square.grid.2x2.fill")
+    private let foldBtn = GhostButton(symbol: "sidebar.leading", tip: "收起左栏")
+    private let gearBtn = GhostButton(symbol: "gearshape", tip: "设置")
     private let scroll = NSScrollView()
     private let stack = NSStackView()
     private let timeLabel = tx("", size: 10.5, color: T.text3, mono: true)
+    /// 头部 / 底栏在「整列」与「图标条」两种布局里的位置约束
+    private var brandLead: NSLayoutConstraint!
+    private var brandTrail: NSLayoutConstraint!
+    private var brandCenter: NSLayoutConstraint!
+    private var footLead: NSLayoutConstraint!
+    private var footTrail: NSLayoutConstraint!
+    private var footCenter: NSLayoutConstraint!
+    private var footSpacer: NSView!
+    /// 收起态（64px 图标条）—— 照网页版 `body.side-off`
+    private(set) var compact = false
     private var menuActions: [MenuAction] = []
     /// 功能行的自定义顺序（只存 id）。网页版记在服务端 `APP_LAYOUT.order` 里，
     /// 原生这边先落本机 —— 拖一次就记住，下次启动照这个排。
@@ -49,10 +67,9 @@ final class SidebarView: NSView {
         appOrder = UserDefaults.standard.stringArray(forKey: Self.orderKey) ?? []
 
         // 网页版 .logo：32×32、紫渐变、圆角 10
-        let logo = GradientTile(symbol: "square.grid.2x2.fill")
-        let sub = tx("AI 项目 · 本机", size: 11, color: T.text3)
-        let titles = vstack([brandName, sub], spacing: 1)
-        let brand = hstack([logo, titles, spacer(), brandDot], spacing: 10)
+        let titles = vstack([brandName, brandSub], spacing: 1)
+        foldBtn.onClick = { [weak self] in self?.onToggleCompact?() }
+        let brand = hstack([logoView, titles, spacer(), brandDot, foldBtn], spacing: 10)
         brand.translatesAutoresizingMaskIntoConstraints = false
         addSubview(brand)
 
@@ -73,18 +90,28 @@ final class SidebarView: NSView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
 
-        // 底栏只留「上次刷新时间」。原来那颗「网页模式」跟顶栏那颗是重复入口，
-        // 两个都撤了，统一收进设置（设置 → 中台 → 在浏览器打开网页版）。
-        let foot = hstack([spacer(), timeLabel], spacing: 6)
+        // 底栏：齿轮（设置）+ 上次刷新时间。
+        // 「网页模式」那颗已撤，统一收进设置 —— 见上一轮。
+        // 齿轮是关键：收起成图标条后，这一列总得留一个还能点的东西。
+        gearBtn.onClick = { [weak self] in self?.onSettings?() }
+        footSpacer = spacer()
+        let foot = hstack([gearBtn, footSpacer, timeLabel], spacing: 6)
         foot.translatesAutoresizingMaskIntoConstraints = false
         let footLine = hairline(T.lineSoft)
         addSubview(footLine)
         addSubview(foot)
 
+        brandLead = brand.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18)
+        brandTrail = brand.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16)
+        brandCenter = brand.centerXAnchor.constraint(equalTo: centerXAnchor)
+        footLead = foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14)
+        footTrail = foot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+        footCenter = foot.centerXAnchor.constraint(equalTo: centerXAnchor)
+
         NSLayoutConstraint.activate([
             brand.topAnchor.constraint(equalTo: topAnchor, constant: 15 + T.titlebar),
-            brand.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
-            brand.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            brandLead,
+            brandTrail,
 
             scroll.topAnchor.constraint(equalTo: brand.bottomAnchor, constant: 13),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 0),
@@ -103,10 +130,48 @@ final class SidebarView: NSView {
             footLine.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             footLine.bottomAnchor.constraint(equalTo: foot.topAnchor, constant: -9),
 
-            foot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            foot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            footLead,
+            footTrail,
             foot.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11)
         ])
+    }
+
+    // MARK: - 收起成图标条
+
+    /// 整列 ↔ 64px 图标条。照网页版 `body.side-off`：
+    /// 品牌文字、分组标题、行名、状态点、时间全隐，只留图标居中；组间补一条分隔线。
+    /// 宽度动画在 MainWindow 那边做（这里是「内容换形态」，立即生效）。
+    func setCompact(_ on: Bool) {
+        guard on != compact else { return }
+        compact = on
+        brandSub.isHidden = on
+        brandName.isHidden = on
+        brandDot.isHidden = on
+        logoView.isHidden = on
+        brandLead.isActive = !on
+        brandTrail.isActive = !on
+        brandCenter.isActive = on
+
+        timeLabel.isHidden = on
+        footSpacer.isHidden = on
+        footLead.isActive = !on
+        footTrail.isActive = !on
+        footCenter.isActive = on
+
+        foldBtn.setSymbol(on ? "sidebar.trailing" : "sidebar.leading")
+        foldBtn.setTip(on ? "展开左栏" : "收起左栏")
+        foldBtn.alwaysChrome = on
+
+        for v in stack.arrangedSubviews { applyCompact(to: v) }
+    }
+
+    private func applyCompact(to v: NSView) {
+        if let r = v as? RowView {
+            r.setCompact(compact)
+            r.dragEnabled = !compact
+        }
+        else if let c = v as? SectionCap { c.setCompact(compact) }
+        else { v.isHidden = compact }   // 「没读到插件清单」这种整句说明，64px 里没地方放
     }
 
     // MARK: - 重建
@@ -161,6 +226,8 @@ final class SidebarView: NSView {
         v.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(v)
         v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -12).isActive = true
+        // 行是每次 render 重建的，收起态下新行得立刻切成图标
+        if compact { applyCompact(to: v) }
     }
 
     private static let hhmm: DateFormatter = {
@@ -171,25 +238,7 @@ final class SidebarView: NSView {
 
     /// CSS `.side-cap`：11px / 640 / 字距 .05em，高 26
     private func cap(_ text: String) -> NSView {
-        let l = NSTextField(labelWithString: text)
-        l.font = T.font(11, .semibold)
-        l.textColor = T.text3
-        l.attributedStringValue = NSAttributedString(
-            string: text,
-            attributes: [.font: T.font(11, .semibold),
-                         .foregroundColor: T.text3,
-                         .kern: 0.3])
-        let box = NSView()
-        box.translatesAutoresizingMaskIntoConstraints = false
-        l.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(l)
-        NSLayoutConstraint.activate([
-            l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
-            box.heightAnchor.constraint(equalToConstant: 26),
-            l.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            l.topAnchor.constraint(greaterThanOrEqualTo: box.topAnchor, constant: 4)
-        ])
-        return box
+        SectionCap(text)
     }
 
     private func boardRow(_ b: Board, active: String) -> NSView {
@@ -197,6 +246,7 @@ final class SidebarView: NSView {
         let row = RowView(height: 31)
         row.highlight = on
         row.onClick = { [weak self] in self?.onSelectBoard?(b.id) }
+        row.toolTip = b.name        // 收起成图标条后名字只在这儿看得到
 
         let mark = iconView("square.grid.2x2", size: 12, color: on ? T.pri : T.text3)
         let name = tx(b.name, size: 12.5, weight: on ? .semibold : .regular,
@@ -227,6 +277,7 @@ final class SidebarView: NSView {
     private func newBoardRow() -> NSView {
         let row = RowView(height: 29)
         row.onClick = { [weak self] in self?.onNewBoard?() }
+        row.toolTip = "新建工作台"
         row.fill([iconView("plus", size: 10), tx("新建工作台", size: 12, color: T.text3)])
         return row
     }
@@ -410,4 +461,49 @@ final class MenuAction: NSObject {
     private let block: () -> Void
     init(_ block: @escaping () -> Void) { self.block = block }
     @objc func fire() { block() }
+}
+
+/// 分组标题（网页版 `.side-cap`）。收起成图标条时整条挤不下，
+/// 改成一条组间分隔线（网页版 `body.side-off .side-sec+.side-sec` 的 border-top）——
+/// 不然「工作台」和「功能」两组连成一片，认不出在哪儿换的组。
+final class SectionCap: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let rule = NSView()
+    private var heightCons: NSLayoutConstraint!
+
+    init(_ text: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        label.attributedStringValue = NSAttributedString(
+            string: text,
+            attributes: [.font: T.font(11, .semibold),
+                         .foregroundColor: T.text3,
+                         .kern: 0.3])
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        rule.wantsLayer = true
+        rule.layer?.backgroundColor = T.lineSoft.cgColor
+        rule.isHidden = true
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rule)
+
+        heightCons = heightAnchor.constraint(equalToConstant: 26)
+        NSLayoutConstraint.activate([
+            heightCons,
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            rule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            rule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            rule.centerYAnchor.constraint(equalTo: centerYAnchor),
+            rule.heightAnchor.constraint(equalToConstant: 1)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    func setCompact(_ on: Bool) {
+        label.isHidden = on
+        rule.isHidden = !on
+        heightCons.constant = on ? 13 : 26
+    }
 }

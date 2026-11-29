@@ -14,6 +14,12 @@ final class MainViewController: NSViewController {
     private var railWidth: NSLayoutConstraint!
     private var railOpen = true
 
+    /// 左栏：整列 244 ↔ 图标条 64（网页版 `body.side-off` 那条路数）。
+    /// 收起不是消失 —— 品牌位、功能图标、齿轮都还在，点左上那颗折叠按钮就展开。
+    private var sidebarWidth: NSLayoutConstraint!
+    private var sidebarCompact = UserDefaults.standard.bool(forKey: MainViewController.sideCompactKey)
+    static let sideCompactKey = "moshan.sideCompact"
+
     /// 托盘要跟着「连上没连上」变色，这里把状态透出去
     var onHubChange: ((Bool) -> Void)?
     var isHubOnline: Bool { hub.status.isOnline }
@@ -51,12 +57,14 @@ final class MainViewController: NSViewController {
         }
 
         railWidth = rail.widthAnchor.constraint(equalToConstant: T.railWidth)
+        sidebarWidth = sidebar.widthAnchor.constraint(
+            equalToConstant: sidebarCompact ? T.sideCompactWidth : T.sidebarWidth)
 
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: view.topAnchor),
             sidebar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: T.sidebarWidth),
+            sidebarWidth,
 
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             divider.topAnchor.constraint(equalTo: view.topAnchor),
@@ -85,6 +93,9 @@ final class MainViewController: NSViewController {
             board.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
             board.heightAnchor.constraint(greaterThanOrEqualToConstant: 800)
         ])
+
+        // 上次退出时是收起的，这次照样收着起来（不带动画）
+        if sidebarCompact { sidebar.setCompact(true) }
     }
 
     private func wire() {
@@ -126,6 +137,8 @@ final class MainViewController: NSViewController {
         board.onRefresh = { [weak self] in Task { await self?.hub.refresh() } }
         board.onToggleRail = { [weak self] in self?.toggleRail() }
         board.onSettings = { SettingsWindow.shared.show() }
+        sidebar.onToggleCompact = { [weak self] in self?.toggleSidebar() }
+        sidebar.onSettings = { SettingsWindow.shared.show() }
         board.needsRender = { [weak self] in self?.render() }
 
         rail.onAdd = { [weak self] id in
@@ -136,6 +149,27 @@ final class MainViewController: NSViewController {
             guard let self else { return }
             self.store.remove(id, from: self.store.active)
         }
+    }
+
+    // MARK: - 左栏开合
+
+    /// 244 ↔ 64 的宽度动画。内容换形态（文字隐/现）跟宽度是分开的：
+    /// 收起先换形态再滑窄（不然文字在 0.22 秒里被一路挤扁）；
+    /// 展开反过来，等宽度到位才长回文字。
+    private func toggleSidebar() {
+        sidebarCompact.toggle()
+        UserDefaults.standard.set(sidebarCompact, forKey: Self.sideCompactKey)
+        let toCompact = sidebarCompact
+        if toCompact { sidebar.setCompact(true) }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            sidebarWidth.animator().constant = toCompact ? T.sideCompactWidth : T.sidebarWidth
+            view.layoutSubtreeIfNeeded()
+        }, completionHandler: { [weak self] in
+            guard let self, !self.sidebarCompact else { return }
+            self.sidebar.setCompact(false)
+        })
     }
 
     // MARK: - 右栏开合
@@ -169,6 +203,9 @@ final class MainViewController: NSViewController {
     /// 自测用：左栏拖动排序 / 右栏 ✕ 命中
     func selfTestSideDrag() -> String { sidebar.selfTestDrag() }
     func selfTestRailHit() -> String { rail.selfTestHit() }
+
+    /// 自测用：左栏收成图标条 / 展开回整列
+    func selfTestSidebarFold() { toggleSidebar() }
 
     /// 自测用：把手全点亮 / 弹尺寸气泡
     func selfTestShowHandles() { board.selfTestShowHandles() }

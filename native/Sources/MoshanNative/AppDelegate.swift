@@ -85,6 +85,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 左栏收起（64px 图标条）自测：收起 → 截图 → 展开 → 截图 → 退出
+        if ProcessInfo.processInfo.environment["MOSHAN_SIDEFOLD"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self else { return }
+                self.main.selfTestSidebarFold()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    self.snap(self.window, "/tmp/fold-compact.png")
+                    self.main.selfTestSidebarFold()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        self.snap(self.window, "/tmp/fold-open.png")
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }

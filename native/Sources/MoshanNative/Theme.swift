@@ -42,6 +42,8 @@ enum T {
     static let radius: CGFloat = 16       // CSS --r
     static let radiusSm: CGFloat = 10     // 胶囊 / 按钮 / 图标底
     static let sidebarWidth: CGFloat = 244
+    /// 左栏收起后的图标条宽度（照网页版 `body.side-off{--side-w:64px}`）
+    static let sideCompactWidth: CGFloat = 64
     static let railWidth: CGFloat = 208       // 右侧卡片抽屉；收起来时宽度约束归 0
     static let rowH: CGFloat = 31         // CSS .side-row height:31px
     static let controlH: CGFloat = 32     // 顶栏胶囊与圆按钮
@@ -308,12 +310,40 @@ final class RowView: NSView {
     var highlight = false { didSet { needsDisplay = true } }
     private let inset: CGFloat = 8
 
+    // MARK: 收起态（左栏收成 64px 图标条时用）
+    //
+    // 照网页版 `body.side-off .side-row`：只留图标、居中、行高 34、名字挂 tooltip。
+    // 实现就是「除第一颗图标外全隐藏 + 内容栈从左边距改成居中」——
+    // 隐藏后 NSStackView 会自动塌缩，不用动子视图约束。
+    private var contentStack: NSStackView?
+    private var leadCons: NSLayoutConstraint!
+    private var trailCons: NSLayoutConstraint!
+    private var centerCons: NSLayoutConstraint!
+    private var heightCons: NSLayoutConstraint!
+    private let baseHeight: CGFloat
+    private(set) var compact = false
+
     init(height: CGFloat = T.rowH) {
+        baseHeight = height
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: height).isActive = true
+        heightCons = heightAnchor.constraint(equalToConstant: height)
+        heightCons.isActive = true
     }
     required init?(coder: NSCoder) { fatalError("no nib") }
+
+    /// 收进图标条 / 退回整行。行是每次 render 重建的，所以调用方要在建完之后补一次。
+    func setCompact(_ on: Bool) {
+        compact = on
+        guard let stack = contentStack else { return }
+        for (i, v) in stack.arrangedSubviews.enumerated() where i > 0 {
+            v.isHidden = on
+        }
+        leadCons.isActive = !on
+        trailCons.isActive = !on
+        centerCons.isActive = on
+        heightCons.constant = on ? 34 : baseHeight
+    }
 
     /// 整行是一个热区（点哪儿都算点这一行），所以**不能**走 `super.hitTest` ——
     /// 里面的文字标签、空白的 spacer 会把事件接走，行本身反而点不动。
@@ -343,17 +373,21 @@ final class RowView: NSView {
     var onDragBegan: ((RowView) -> Void)?
     var onDragMoved: ((RowView, NSPoint) -> Void)?
     var onDragEnded: ((RowView) -> Void)?
+    /// 图标条里不给拖（每行只剩图标，挪顺序看不出来还容易误触）。
+    /// 注意别用「在 onDragBegan 里 return」来关 —— 那时 dragLive 已经是 true，
+    /// 松手会走 onDragEnded，这次点击就被吞了。要在 mouseDown 之前拦。
+    var dragEnabled = true
     private var pressPoint: NSPoint = .zero
     private var dragLive = false
 
     override func mouseDown(with event: NSEvent) {
-        guard onDragBegan != nil else { onClick?(); return }
+        guard onDragBegan != nil, dragEnabled else { onClick?(); return }
         pressPoint = event.locationInWindow
         dragLive = false
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard onDragBegan != nil else { return }
+        guard onDragBegan != nil, dragEnabled else { return }
         if !dragLive {
             guard abs(event.locationInWindow.y - pressPoint.y) > 4 else { return }
             dragLive = true
@@ -387,11 +421,84 @@ final class RowView: NSView {
         let stack = hstack(views, spacing: spacing)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        contentStack = stack
+        leadCons = stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset)
+        trailCons = stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset)
+        centerCons = stack.centerXAnchor.constraint(equalTo: centerXAnchor)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -inset),
+            leadCons,
+            trailCons,
             stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
+        if compact { setCompact(true) }
+    }
+}
+
+/// 左栏那颗 24×24 的「幽灵按钮」：平时只有图标，悬停才浮出描边与底色。
+/// 照网页版 `.side-fold`（24×24、圆角 7、hover 主色）。
+/// 用 NSButton 做不出这么薄的盒子和这么轻的 hover，所以自己画。
+final class GhostButton: NSView {
+    var onClick: (() -> Void)?
+    /// 收起态那颗折叠按钮是常显描边的（网页版 `body.side-off .side-fold`）
+    var alwaysChrome = false { didSet { needsDisplay = true } }
+    private let img = NSImageView()
+    private let tipText: String
+    private let pointSize: CGFloat
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var tracking: NSTrackingArea?
+
+    init(symbol: String, tip: String, size: CGFloat = 12) {
+        tipText = tip
+        pointSize = size
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        toolTip = tipText
+        widthAnchor.constraint(equalToConstant: 24).isActive = true
+        heightAnchor.constraint(equalToConstant: 24).isActive = true
+
+        img.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .medium))
+        img.contentTintColor = T.text3
+        img.imageScaling = .scaleProportionallyUpOrDown
+        img.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(img)
+        NSLayoutConstraint.activate([
+            img.centerXAnchor.constraint(equalTo: centerXAnchor),
+            img.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    func setSymbol(_ name: String) {
+        img.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium))
+    }
+
+    func setTip(_ s: String) { toolTip = s }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseUp(with event: NSEvent) { onClick?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let on = hovering || alwaysChrome
+        guard on else { return }
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: r, xRadius: 7, yRadius: 7)
+        (hovering ? T.priSoft : T.cardBg).setFill()
+        path.fill()
+        (hovering ? T.priLine : T.line).setStroke()
+        path.lineWidth = 1
+        path.stroke()
     }
 }
 
