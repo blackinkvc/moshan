@@ -2,45 +2,37 @@ import AppKit
 
 /// 卡片的外套：真正装内容、也承载「改大小」这一层交互。
 ///
-/// 为什么要有这一层而不是直接摆 panel：
-/// 1. 高度要能被外部拉高，所以高度约束挂在这层；
-/// 2. 八向把手浮在卡片四周（`ResizeLayer`），只在调整模式里出现；
-/// 3. 拖拽时只动这一个约束，卡片内部布局不用重建 —— 跟手、不闪。
+/// 这一版是**格子驱动**的：宽高都由 `CardGrid` 按「跨几列 × 跨几行」算好 frame 塞进来，
+/// 里面不再有高度约束 —— 所以拖动时可以随便改 frame 做实时预览，松手再落格。
+/// 上一版挂的是「高度 >= N」的约束，只能一路往下长，宽度还得等松手重排整行。
 @MainActor
 final class CardBox: NSView {
 
     /// 拖拽开始（外面拿它弹尺寸气泡、给卡片描主色边）
     var onResizeBegan: ((RZDir) -> Void)?
-    /// 拖拽过程中：(水平累计位移, 当前高度) —— 只用于气泡读数
+    /// 拖拽过程中：(宽, 高) 当前像素尺寸 —— 只用于气泡读数
     var onResizeMove: ((CGFloat, CGFloat) -> Void)?
-    /// 松手：(最终高度, 水平累计位移)。宽度要重排整行，交给 BoardArea 一次算
+    /// 松手：(宽, 高)。落几列几行交给 CardGrid 换算
     var onResizeEnd: ((CGFloat, CGFloat) -> Void)?
 
     private let card: NSView
     private let handles = ResizeLayer()
     /// 拖动时卡片外面那圈主色边（网页版 `[data-card].rszing` 的 `box-shadow 0 0 0 1.5px var(--pri)`）
     private let ring = NSView()
-    private var heightC: NSLayoutConstraint!
     private var hover = false
     /// 「调整大小」模式：八向把手在场（默认全透明，鼠标进卡片才淡入 0.55）
     private var adjusting = false
+    private var startFrame: NSRect = .zero
 
-    /// 这一段拖拽的起点高度、水平累计位移
-    private var startH: CGFloat = 0
-    private var dragDW: CGFloat = 0
-
-    /// `minHeight` 来自存档里的档位；0 交给内容自己决定
-    init(card: NSView, minHeight: CGFloat) {
+    init(card: NSView) {
         self.card = card
         super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
+        // frame 由 CardGrid 直接给，不参与 Auto Layout 的尺寸协商
+        translatesAutoresizingMaskIntoConstraints = true
         wantsLayer = true
 
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
-
-        let h = minHeight > 0 ? max(minHeight, CardH.floor) : CardH.floor
-        heightC = heightAnchor.constraint(greaterThanOrEqualToConstant: h)
 
         ring.translatesAutoresizingMaskIntoConstraints = false
         ring.wantsLayer = true
@@ -53,7 +45,6 @@ final class CardBox: NSView {
         addSubview(handles)
 
         NSLayoutConstraint.activate([
-            heightC,
             card.leadingAnchor.constraint(equalTo: leadingAnchor),
             card.trailingAnchor.constraint(equalTo: trailingAnchor),
             card.topAnchor.constraint(equalTo: topAnchor),
@@ -74,7 +65,6 @@ final class CardBox: NSView {
         handles.onStep = { [weak self] dir, dx, dy in self?.stepDrag(dir, dx, dy) }
         handles.onUp = { [weak self] _ in self?.endDrag() }
 
-        // 鼠标进卡片才让把手淡入 —— 跟网页版 `body.editing [data-card]:hover > .rsz` 一致
         addTrackingArea(NSTrackingArea(rect: .zero,
                                        options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
                                        owner: self))
@@ -100,70 +90,40 @@ final class CardBox: NSView {
         if on && hover { handles.setCardHover(true) }
     }
 
-    /// 自测用：当前最亮那个把手的不透明度（验证「进模式后悬停能浮出来」）
+    /// 自测用：当前最亮那个把手的不透明度
     var debugHandleAlpha: CGFloat { handles.debugAlpha }
-
-    /// 进调整模式时闪一下八个把手，告诉人「这里能拖」
-    func flashHandles() { handles.flash() }
-
     var debugRects: String { handles.debugRects() }
 
-    /// 自测用：直接把手把点亮 / 收掉（绕过悬停）
+    func flashHandles() { handles.flash() }
     func debugForceShow(_ on: Bool) { handles.debugForceShow(on) }
 
     // MARK: - 拖拽
 
     private func beginDrag(_ dir: RZDir) {
-        startH = heightC.constant
-        dragDW = 0
+        startFrame = frame
         ring.isHidden = false
+        superview?.addSubview(self, positioned: .above, relativeTo: nil)   // 拖谁谁在上
         onResizeBegan?(dir)
     }
 
-    /// 每帧把高度约束往前推一点并立刻重排 —— 卡片内容跟着走，不重建。
-    /// 宽度只在松手时算：原生这边最宽就两列，中途重排整行会把正在拖的那张卡拆掉。
+    /// 跟着指针自由改 frame —— 宽高都是像素级，松手才落格。
+    /// 拉左边缘 / 上边缘时反过来挪 origin，让右（下）边钉住，手感才对。
     private func stepDrag(_ dir: RZDir, _ dx: CGFloat, _ dy: CGFloat) {
-        dragDW = dir.growsRight ? dx : -dx
-        if dir.changesHeight {
-            let dh = dir.growsDown ? dy : -dy
-            let target = max(CardH.floor, startH + dh)
-            if abs(target - heightC.constant) > 0.5 {
-                heightC.constant = target
-                superview?.layoutSubtreeIfNeeded()
-            }
-        }
-        onResizeMove?(dragDW, heightC.constant)
+        var w = startFrame.width + (dir.growsRight ? dx : -dx)
+        var h = startFrame.height + (dir.growsDown ? dy : -dy)
+        w = max(80, w)
+        h = max(56, h)
+        var x = startFrame.minX
+        var y = startFrame.minY
+        if dir.growsLeft { x = startFrame.maxX - w }
+        if dir.growsUp { y = startFrame.maxY - h }
+        frame = NSRect(x: x, y: y, width: w, height: h)
+        onResizeMove?(w, h)
     }
 
-    /// 松手：高度吸附到最近的档位（差得远就保持原值，拖到哪就是哪）；
-    /// 水平位移一起交给外面 —— 改宽度要重排整行，不能在拖拽过程中做
     private func endDrag() {
         ring.isHidden = true
-        let raw = heightC.constant
-        let snapped = CardH.all.min { abs($0 - raw) < abs($1 - raw) } ?? raw
-        let final = abs(snapped - raw) < 46 ? snapped : raw
-        let dw = dragDW
-        dragDW = 0
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            heightC.animator().constant = final
-            superview?.layoutSubtreeIfNeeded()
-        } completionHandler: { [weak self] in
-            self?.onResizeEnd?(final, dw)
-        }
-        // 松手后指针可能已经在卡片外，把手该退了
+        onResizeEnd?(frame.width, frame.height)
         if !hover { handles.setCardHover(false) }
-    }
-
-    /// 换工作台 / 重建时用：不拖拽，直接动画到目标高度
-    func animate(toHeight h: CGFloat) {
-        let target = h > 0 ? max(h, CardH.floor) : CardH.floor
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.24
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            heightC.animator().constant = target
-            superview?.layoutSubtreeIfNeeded()
-        }
     }
 }

@@ -37,14 +37,15 @@ final class BoardArea: NSView {
     private let scroll = NSScrollView()
     private let content = NSStackView()
     private var lastClipWidth: CGFloat = 0
-    private var lastCols = 0
     private var cardMenuActions: [MenuAction] = []
     /// 顶栏那颗「卡片大小」：进/出调整模式时高亮它
     private var sizeTile: IconTile!
     /// 「调整大小」模式：所有卡片的手柄常显，拖着自由改
     private(set) var adjusting = false
-    /// 当前这张板上的卡片外套，改档位时直接对它们做高度动画
-    private var boxes: [String: CardBox] = [:]
+    /// 6 列 × N 行的卡片网格（跨几列、跨几行都由它算）
+    private let grid = CardGrid()
+    /// 当前这张板上的卡片外套（网格持有，这里只读）
+    private var boxes: [String: CardBox] { grid.boxes }
     private var lastSignature = ""
 
     override init(frame frameRect: NSRect) {
@@ -232,16 +233,19 @@ final class BoardArea: NSView {
         svcLabel.textColor = up.total > 0 && up.up == up.total ? T.text2 : T.warn
 
         let origin = scroll.contentView.bounds.origin
-        boxes.removeAll()
-        for v in content.arrangedSubviews {
+        for id in Array(grid.boxes.keys) { grid.drop(id) }
+        // 网格本身留着复用（它的宽高约束、把手状态都在上面），只清掉临时视图（空板提示）
+        for v in content.arrangedSubviews where v !== grid {
             content.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
 
         let cards = store.cards(of: store.active)
         if !hub.status.isOnline && hub.dash == nil {
+            grid.removeFromSuperview()
             content.addArrangedSubview(notice("连不上中台", hub.status.text))
         } else if cards.isEmpty {
+            grid.removeFromSuperview()
             content.addArrangedSubview(notice("「\(store.activeBoard.name)」还是空的",
                                               "点右上角那颗＋，或者从右侧卡片栏里挑一张加进来。"))
         } else {
@@ -267,72 +271,48 @@ final class BoardArea: NSView {
         }
     }
 
-    /// 按列铺格子：`w=2` 独占一行，`w=1` 两张并排。列数只看宽度，
-    /// 窄到放不下两栏就整体降成一栏（和网页版 breakpoint 一个意思）。
+    /// 按 6 列 × N 行的格子摆卡片。宽高都是「跨几格」，跟网页版 `<main>` 的
+    /// `repeat(6,minmax(0,1fr))` + `grid-auto-rows:56px` 同一套。
+    /// 卡片按顺序紧凑填：先找左上角第一个装得下的位置，装不下往下挪一行。
     private func buildGrid(_ cards: [String], hub: Hub, store: BoardStore) {
-        let cols = bounds.width > 700 ? 2 : 1
-        lastCols = cols
-        let geoms = store.geoms(for: store.active)
-
-        var rows: [[String]] = []
-        var cur: [String] = []
-        var used = 0
         for id in cards {
-            let w = min(max(1, geoms[id]?.w ?? 1), cols)
-            if used > 0 && used + w > cols {
-                rows.append(cur); cur = []; used = 0
-            }
-            cur.append(id)
-            used += w
-            if used >= cols { rows.append(cur); cur = []; used = 0 }
+            let box = makeBox(id: id, hub: hub, store: store)
+            grid.adopt(box, id: id)
         }
-        if !cur.isEmpty { rows.append(cur) }
-
-        for ids in rows {
-            let row = hstack([], spacing: T.gap, align: .top)
-            row.translatesAutoresizingMaskIntoConstraints = false
-            content.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -36).isActive = true
-
-            for id in ids {
-                let w = min(max(1, geoms[id]?.w ?? 1), cols)
-                let box = makeBox(id: id, hub: hub, store: store, minH: geoms[id]?.h ?? 0)
-                row.addArrangedSubview(box)
-                box.translatesAutoresizingMaskIntoConstraints = false
-                // 跨两列就是整宽；一栏就是一栏减去中间那道沟的一半
-                let mult = CGFloat(w) / CGFloat(cols)
-                let inset = -T.gap * CGFloat(cols - w) / CGFloat(cols)
-                box.widthAnchor.constraint(equalTo: row.widthAnchor,
-                                           multiplier: mult, constant: inset).isActive = true
-                boxes[id] = box
-            }
+        if grid.superview == nil {
+            content.addArrangedSubview(grid)
+            grid.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -36).isActive = true
         }
+        grid.apply(ids: cards, geoms: store.geoms(for: store.active), rows: rowsMap(store))
     }
 
-    private func makeBox(id: String, hub: Hub, store: BoardStore, minH: CGFloat) -> CardBox {
-        let box = CardBox(card: makeCard(id: id, hub: hub), minHeight: minH)
-        var dragDir: RZDir = .se
-        let baseW = store.geom(id, in: store.active).w
+    private func rowsMap(_ store: BoardStore) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for id in store.cards(of: store.active) { out[id] = store.rows(id, in: store.active) }
+        return out
+    }
 
-        box.onResizeBegan = { [weak self] dir in
-            dragDir = dir
-            self?.showTip(0, minH > 0 ? minH : CardH.floor, from: dir, baseW: baseW)
+    private func makeBox(id: String, hub: Hub, store: BoardStore) -> CardBox {
+        let box = CardBox(card: makeCard(id: id, hub: hub))
+
+        box.onResizeBegan = { [weak self] _ in
+            self?.showTip(w: self?.boxes[id]?.frame.width ?? 0,
+                          h: self?.boxes[id]?.frame.height ?? 0)
         }
-        box.onResizeMove = { [weak self] dw, h in
-            self?.showTip(dw, h, from: dragDir, baseW: baseW)
+        box.onResizeMove = { [weak self] w, h in
+            self?.showTip(w: w, h: h)
         }
-        box.onResizeEnd = { [weak self] h, dw in
+        box.onResizeEnd = { [weak self] w, h in
             self?.hideTip()
-            // notify: false —— 把手已经把卡片拉到这个高度了，不用再让整片重建一次
-            store.setHeight(id, to: h, in: store.active)
-
-            // 宽度：跟网页版编辑态同一套反解 —— 拖过半列就换宽度，不设阈值、
-            // 不挑档位。dw 已经带好方向（左边缘往左拖是「变宽」）。
-            guard let self, abs(dw) > 2 else { return }
-            let board = store.active
-            let g = store.geom(id, in: board)
-            let w = self.targetCols(dw: dw, from: g.w)
-            if w != g.w { store.setWidth(id, to: w, in: board) }   // 会触发重建
+            guard let self else { return }
+            // 像素 → 格，落定后只本地重排一次（notify: false），
+            // 不走 onChange 重建 —— 那样整片卡片会被拆掉重搭，看着闪
+            let s2 = self.grid.snap(pxW: w, pxH: h)
+            store.setGeom(id, w: s2.w, rows: s2.rows, in: store.active)
+            self.grid.apply(ids: store.cards(of: store.active),
+                            geoms: store.geoms(for: store.active),
+                            rows: self.rowsMap(store),
+                            animated: true)
         }
         box.setAdjusting(adjusting)
         attachCardMenu(box, id: id, store: store)
@@ -352,14 +332,8 @@ final class BoardArea: NSView {
         statusBox.isHidden = w < 600
         subLine.isHidden = w < 560
 
-        let cols = w > 700 ? 2 : 1
-        if abs(w - lastClipWidth) > 1 {
-            lastClipWidth = w
-            if cols != lastCols {
-                lastCols = cols
-                needsRender?()
-            }
-        }
+        // 列宽变了不用重建：网格自己会在 layout 里重算，卡片只是被挪位置、改宽度
+        lastClipWidth = w
     }
 
     // MARK: - 顶栏「卡片大小」
@@ -372,13 +346,13 @@ final class BoardArea: NSView {
         for box in boxes.values { box.setAdjusting(adjusting) }
         sizeTile?.on = adjusting
         sizeTile?.toolTip = adjusting
-            ? "退出调整（拖卡片四边四角改大小）"
-            : "调整卡片大小（四边改高宽、四角同时改）"
+            ? "退出调整（6 列网格，拖四边四角改大小）"
+            : "调整卡片大小（6 列网格，拖四边四角）"
         guard adjusting else { hideTip(); return }
         // 进模式时闪一下八个把手：平时它们是隐身的（照网页版，鼠标进卡片才浮出来），
         // 不闪这一下，只看按钮变色不一定明白现在能拖哪。
         for box in boxes.values { box.flashHandles() }
-        toast("拖卡片四边四角改大小：边只改一个方向，角同时改宽高")
+        toast("6 列网格：拖四边改一方向，拖四角同时改，松手落到整格")
     }
 
     /// 自测用：每张卡的手柄可见度与位置
@@ -397,51 +371,32 @@ final class BoardArea: NSView {
 
     /// 自测用：在板子中央弹一颗尺寸气泡，检查排版与避让
     func selfTestTip() {
-        showTip(24, 340, from: .se, baseW: 1, at: NSPoint(x: bounds.midX - 60, y: bounds.midY))
+        guard let one = boxes.values.first else { return }
+        showTip(w: one.frame.width, h: one.frame.height,
+                at: NSPoint(x: bounds.midX - 60, y: bounds.midY))
     }
 
     // MARK: - 拖动中的尺寸气泡
 
-    /// 跟指尖走的小气泡：`2 列 · 高 340`。网页版那个 `.rztip` 的原生版
+    /// 跟指尖走的小气泡：`3 列 × 5 行`。网页版那个 `.rztip` 的原生版
     /// （深底、白字、tab 数字、贴边翻到左上）。
     private var tip: SizeTip?
 
-    private func showTip(_ dw: CGFloat, _ h: CGFloat, from dir: RZDir, baseW: Int,
-                         at point: NSPoint? = nil) {
-        var text = ""
-        if dir.changesWidth {
-            text = "\(targetCols(dw: dw, from: baseW)) 列"
-        }
-        if dir.changesHeight {
-            text += (text.isEmpty ? "" : " · ") + "高 \(Int(h.rounded()))"
-        }
-        guard !text.isEmpty else { return }
-
+    private func showTip(w: CGFloat, h: CGFloat, at point: NSPoint? = nil) {
+        let s = grid.snap(pxW: w, pxH: h)
         let t: SizeTip
         if let old = tip { t = old } else {
             t = SizeTip()
             addSubview(t)
             tip = t
         }
-        t.text = text
+        t.text = "\(s.w) 列 × \(s.rows) 行"
         // 指尖位置（窗口坐标）→ 本视图坐标；自测时直接给一个点
         let p = point ?? convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
         t.place(near: p, in: bounds)
     }
 
     private func hideTip() { tip?.isHidden = true }
-
-    /// 水平位移 → 目标列数。跟网页版 `onResize` 同一个反解：
-    /// `round((当前宽 + dx + gap) / (列宽 + gap))`，夹在 1…cols 之间。
-    private func targetCols(dw: CGFloat, from w: Int) -> Int {
-        let cols = max(1, lastCols)
-        let rowW = max(160, content.bounds.width - 36)
-        let colW = (rowW - T.gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let step = colW + T.gap
-        let curW = CGFloat(w) * colW + CGFloat(w - 1) * T.gap
-        let target = Int(((curW + dw + T.gap) / step).rounded())
-        return max(1, min(cols, target))
-    }
 
     private func toast(_ text: String) {        let t = tx(text, size: 11.5, color: T.cardBg)
         let box = PanelView()
@@ -482,24 +437,24 @@ final class BoardArea: NSView {
 
         let up = MenuAction { [weak store] in store?.move(id, by: -1, in: board) }
         let down = MenuAction { [weak store] in store?.move(id, by: 1, in: board) }
-        let narrow = MenuAction { [weak store] in store?.setWidth(id, to: 1, in: board) }
-        let wide = MenuAction { [weak store] in store?.setWidth(id, to: 2, in: board) }
-        let hAuto = MenuAction { [weak self, weak store] in
-            store?.setHeight(id, to: 0, in: board)
-            self?.boxes[id]?.animate(toHeight: 0)
+        // 尺寸改动：写存档 + 本地重排（notify: false），不整片重建
+        func resize(_ w: Int?, _ rows: Int?) -> MenuAction {
+            MenuAction { [weak self, weak store] in
+                guard let store else { return }
+                if let w { store.setWidth(id, to: w, in: board) }
+                if let rows { store.setRows(id, to: rows, in: board) }
+                self?.grid.apply(ids: store.cards(of: board),
+                                 geoms: store.geoms(for: board),
+                                 rows: (self?.rowsMap(store) ?? [:]),
+                                 animated: true)
+            }
         }
-        let hSmall = MenuAction { [weak self, weak store] in
-            store?.setHeight(id, to: CardH.compact, in: board)
-            self?.boxes[id]?.animate(toHeight: CardH.compact)
-        }
-        let hMid = MenuAction { [weak self, weak store] in
-            store?.setHeight(id, to: CardH.normal, in: board)
-            self?.boxes[id]?.animate(toHeight: CardH.normal)
-        }
-        let hTall = MenuAction { [weak self, weak store] in
-            store?.setHeight(id, to: CardH.tall, in: board)
-            self?.boxes[id]?.animate(toHeight: CardH.tall)
-        }
+        let narrow = resize(2, nil)
+        let wide = resize(CardGridSpec.cols, nil)
+        let hAuto = resize(nil, 0)
+        let hSmall = resize(nil, CardH.compact)
+        let hMid = resize(nil, CardH.normal)
+        let hTall = resize(nil, CardH.tall)
         let del = MenuAction { [weak store] in store?.remove(id, from: board) }
         cardMenuActions += [up, down, narrow, wide, hAuto, hSmall, hMid, hTall, del]
 
@@ -509,15 +464,17 @@ final class BoardArea: NSView {
         menu.addItem(.separator())
 
         menu.addItem(heading("宽度"))
-        menu.addItem(menuItem("一栏", narrow, checked: g.w <= 1))
-        menu.addItem(menuItem("整行", wide, checked: g.w >= 2))
+        menu.addItem(menuItem("两列", narrow, checked: g.w == 2))
+        menu.addItem(menuItem("整行（6 列）", wide, checked: g.w == CardGridSpec.cols))
         menu.addItem(.separator())
 
+        let rows = store.rows(id, in: board)
         menu.addItem(heading("高度"))
-        menu.addItem(menuItem("跟着内容", hAuto, checked: g.h == 0))
-        menu.addItem(menuItem("紧凑", hSmall, checked: abs(g.h - CardH.compact) < 1))
-        menu.addItem(menuItem("标准", hMid, checked: abs(g.h - CardH.normal) < 1))
-        menu.addItem(menuItem("加高", hTall, checked: abs(g.h - CardH.tall) < 1))
+        menu.addItem(menuItem("默认（\(CardRows.default(id)) 行）", hAuto, checked: g.h == 0))
+        menu.addItem(menuItem("紧凑（\(CardH.compact) 行）", hSmall, checked: g.h == CardH.compact))
+        menu.addItem(menuItem("标准（\(CardH.normal) 行）", hMid, checked: g.h == CardH.normal))
+        menu.addItem(menuItem("加高（\(CardH.tall) 行）", hTall, checked: g.h == CardH.tall))
+        _ = rows
         menu.addItem(.separator())
 
         menu.addItem(menuItem("从这块板移除", del))

@@ -14,7 +14,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     var onAppearanceChange: (() -> Void)?
 
     static let appearanceKey = "moshan.appearance"
-    private static let heightOptions: [CGFloat] = [0, CardH.compact, CardH.normal, CardH.tall]
+    /// 新卡片的默认行数（0 = 按卡片类型的默认值，见 CardRows）
+    private static let heightOptions: [Int] = [0, CardH.compact, CardH.normal, CardH.tall]
 
     private var window: NSWindow?
     private var page: FlippedView?
@@ -51,8 +52,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         loginBox?.state = LoginItem.isEnabled ? .on : .off
     }
 
-    private func heightIndex(_ h: CGFloat) -> Int {
-        for (i, v) in Self.heightOptions.enumerated() where abs(v - h) < 1 { return i }
+    private func heightIndex(_ raw: CGFloat) -> Int {
+        // 老版本存的是像素（220/300/420），换算成行数再比
+        var h = raw
+        if h > CGFloat(CardGridSpec.maxRows) {
+            h = ((h + T.gap) / (CardGridSpec.rowH + T.gap)).rounded()
+        }
+        for (i, v) in Self.heightOptions.enumerated() where abs(CGFloat(v) - h) < 1 { return i }
         return 0
     }
 
@@ -167,7 +173,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     private func cardSection() -> NSView {
-        let seg = NSSegmentedControl(labels: ["跟着内容", "紧凑", "标准", "加高"],
+        let seg = NSSegmentedControl(labels: ["默认", "3 行", "5 行", "8 行"],
                                      trackingMode: .selectOne,
                                      target: self, action: #selector(cardHeightChanged(_:)))
         seg.controlSize = .small

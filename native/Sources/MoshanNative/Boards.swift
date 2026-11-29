@@ -1,7 +1,9 @@
 import Foundation
 
 /// 一块工作台：名字 + 卡片顺序 + 每张卡的尺寸。
-/// 尺寸存成 `"2x300"`（跨 2 列、最小高 300），缺省 = 1 列 / 自适应高度。
+/// 尺寸存成 `"2x300"` 这种字符串 —— **v2 起两个数都是「格」**：跨几列 × 跨几行
+/// （6 列网格、行高 56）。v1 的旧存档里第一个数是「1=半宽 / 2=整行」、第二个数是像素，
+/// 读进来时统一迁移一次（见 `migrate()`），用户看到的版面基本不动。
 /// 之所以用字符串而不是嵌套结构：老存档里根本没有这个键，`[String: String]?`
 /// 能直接兼容，不用写自定义 `init(from:)`。
 struct Board: Codable, Identifiable, Equatable {
@@ -15,20 +17,60 @@ struct Board: Codable, Identifiable, Equatable {
     }
 }
 
-/// 一张卡在板上的几何：跨几列 + 最小高度（0 = 跟着内容走）
+/// 一张卡在板上的几何：跨几列 × 跨几行（按 6 列网格算，单位都是「格」）
 struct CardGeom: Equatable {
-    var w: Int = 1
-    var h: CGFloat = 0
+    var w: Int = 2
+    /// 0 = 用这张卡自己的默认行数（`CardRows.default`）
+    var h: Int = 0
 }
 
-/// 卡片高度的档位（右键菜单里那三档，也是拖拽松手时吸附的目标）
+/// 网格常量。照网页版的 `--row:56px` / `repeat(6,minmax(0,1fr))`：
+/// 卡片的宽高都换成「跨几格」，同一行的卡要么一样高、要么差整数格，
+/// 拖的时候也是整格跳 —— 不再有「190/300/420 三个档」那种半像素的中间态。
+enum CardGridSpec {
+    static let cols = 6
+    static let rowH: CGFloat = 56
+    static let maxRows = 40
+    /// 一列最窄的兜底。网页版是 `minmax(0,1fr)` —— 列宽完全跟着窗口走、不留底，
+    /// 但原生这边 1 列卡里还有文字，缩到 100 以下就只剩省略号了。
+    /// 1354 宽的窗口（右栏展开）算下来每列约 132，所以底放在 110 不会顶到。
+    static let minColW: CGFloat = 110
+}
+
+/// 卡片行数档位（右键菜单那三档，也是拖拽松手时吸附的目标）
 enum CardH {
-    static let compact: CGFloat = 220
-    static let normal: CGFloat = 300
-    static let tall: CGFloat = 420
-    static let all: [CGFloat] = [compact, normal, tall]
-    /// 内容再少也留这么高，免得一张空卡塌成一条线
-    static let floor: CGFloat = 190
+    static let compact = 3
+    static let normal = 5
+    static let tall = 8
+    static let all: [Int] = [compact, normal, tall]
+    /// 内容再少也留一行，免得一张空卡塌成一条线
+    static let floor = 2
+}
+
+/// 每张卡的默认行数（没存过尺寸时用）。数值是「原来那版实测高度」换算出来的：
+/// 旧版跟着内容走，工作流水约 336、别的约 190~270，换算成 56+14 一格就是下面这些。
+enum CardRows {
+    static let table: [String: Int] = [
+        "flowlog": 9,     // 工作流水：一屏十几行流水，给足九格免得内容被裁
+        "hostwork": 5,
+        "todo": 5,
+        "event": 4,
+        "svcgrid": 4,
+        "collect": 4,
+        "agentwatch": 6,
+        "llmcost": 4,
+        "media": 5,
+        "meter": 4,
+        "diary": 4,
+        "memo": 4,
+        "trends": 4,
+        "ops": 4,
+    ]
+    static let fallback = 4
+
+    static func `default`(_ card: String) -> Int {
+        max(CardH.floor, table[card] ?? fallback)
+    }
 }
 
 /// 板清单落 UserDefaults。跟网页版那份（localStorage）暂时各存各的 ——
@@ -57,6 +99,8 @@ final class BoardStore {
            !saved.boards.isEmpty {
             boards = saved.boards.filter { !$0.id.isEmpty && !$0.name.isEmpty }
             active = saved.active
+            // v1 → v2：老存档里 w 是「1=半宽 / 2=整行」、h 是像素，这里一次性换成格数
+            if (saved.v ?? 1) < 2 { migrate() }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -67,12 +111,36 @@ final class BoardStore {
         save()
     }
 
-    private struct Saved: Codable { var boards: [Board]; var active: String }
+    private struct Saved: Codable {
+        var boards: [Board]
+        var active: String
+        /// 存档版本：1 = 两栏 + 像素高度（旧），2 = 6 列 × N 行（现在）
+        var v: Int?
+    }
+
+    /// v1 → v2。换算规则：
+    /// · 宽度：旧 `1`（半宽）≈ 现在的 2 列，旧 `2`（整行）= 现在的 6 列；
+    /// · 高度：旧像素 → 行数 = round((px + gap) / (rowH + gap))，0（跟着内容）保持 0。
+    /// 换算完立刻落盘，之后不再跑第二遍。
+    private func migrate() {
+        let step = CardGridSpec.rowH + T.gap
+        for i in boards.indices {
+            guard var sizes = boards[i].sizes else { continue }
+            for (card, raw) in sizes {
+                let parts = raw.split(separator: "x")
+                guard parts.count == 2, let wOld = Int(parts[0]), let hOld = Double(parts[1]) else { continue }
+                let w = wOld <= 1 ? 2 : CardGridSpec.cols
+                let h = hOld > 0 ? max(1, min(CardGridSpec.maxRows, Int(((CGFloat(hOld) + T.gap) / step).rounded()))) : 0
+                sizes[card] = "\(w)x\(h)"
+            }
+            boards[i].sizes = sizes
+        }
+    }
 
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active)
+        let payload = Saved(boards: boards, active: active, v: 2)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -133,12 +201,13 @@ final class BoardStore {
         guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
         guard !boards[i].cards.contains(card) else { return }
         boards[i].cards.append(card)
-        // 设置里选过「新卡片默认高度」的话，新加进来的卡直接用那一档。
-        // 没选（0）就什么都不写，跟以前一样跟着内容走。
+        // 设置里选过「新卡片默认行数」的话，新加进来的卡直接用那一档。
+        // 没选（0）就什么都不写，走 CardRows.default。
         let d = UserDefaults.standard.double(forKey: Self.defaultHeightKey)
         if d > 0 {
             var sizes = boards[i].sizes ?? [:]
-            sizes[card] = "\(Self.wideByDefault.contains(card) ? 2 : 1)x\(Int(d))"
+            let w = Self.wideByDefault.contains(card) ? CardGridSpec.cols : 2
+            sizes[card] = "\(w)x\(Self.rowsFromSetting(d))"
             boards[i].sizes = sizes
         }
         save()
@@ -177,13 +246,30 @@ final class BoardStore {
     private static func parse(_ raw: String?) -> CardGeom? {
         guard let raw else { return nil }
         let parts = raw.split(separator: "x")
-        guard parts.count == 2, let w = Int(parts[0]), let h = Double(parts[1]) else { return nil }
-        return CardGeom(w: max(1, w), h: max(0, CGFloat(h)))
+        guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else { return nil }
+        return CardGeom(w: max(1, min(CardGridSpec.cols, w)),
+                        h: max(0, min(CardGridSpec.maxRows, h)))
     }
 
     func geom(_ card: String, in boardID: String) -> CardGeom {
         if let g = Self.parse(boards.first { $0.id == boardID }?.sizes?[card]) { return g }
-        return CardGeom(w: Self.wideByDefault.contains(card) ? 2 : 1, h: 0)
+        return CardGeom(w: Self.wideByDefault.contains(card) ? CardGridSpec.cols : 2, h: 0)
+    }
+
+    /// 实际行数：存档里 0 就取这张卡的默认行数
+    func rows(_ card: String, in boardID: String) -> Int {
+        let g = geom(card, in: boardID)
+        return g.h > 0 ? max(CardH.floor, g.h) : CardRows.default(card)
+    }
+
+    /// 设置里那一档存的是行数；老版本存的是像素（>40 一律当像素换算）
+    private static func rowsFromSetting(_ d: Double) -> Int {
+        if d <= 0 { return 0 }
+        if d > Double(CardGridSpec.maxRows) {
+            let step = CardGridSpec.rowH + T.gap
+            return max(1, min(CardGridSpec.maxRows, Int(((CGFloat(d) + T.gap) / step).rounded())))
+        }
+        return max(1, min(CardGridSpec.maxRows, Int(d.rounded())))
     }
 
     func geoms(for boardID: String) -> [String: CardGeom] {
@@ -195,23 +281,31 @@ final class BoardStore {
     private func writeGeom(_ card: String, _ g: CardGeom, in boardID: String, notify: Bool = true) {
         guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
         var sizes = boards[i].sizes ?? [:]
-        sizes[card] = "\(max(1, g.w))x\(Int(g.h.rounded()))"
+        sizes[card] = "\(max(1, min(CardGridSpec.cols, g.w)))x\(max(0, min(CardGridSpec.maxRows, g.h)))"
         boards[i].sizes = sizes
         save(notify: notify)
     }
 
-    /// 宽度档位：1 = 一栏，2 = 整行（窗口太窄时由 BoardArea 自己降到 1）
+    /// 跨几列（1…6）
     func setWidth(_ card: String, to w: Int, in boardID: String) {
         var g = geom(card, in: boardID)
-        g.w = w
+        g.w = max(1, min(CardGridSpec.cols, w))
         writeGeom(card, g, in: boardID)
     }
 
-    /// 高度：0 = 自适应（跟着内容），其余是最小高度磅值。
-    /// 默认不重画 —— 调用方自己用 CardBox 的动画过渡，视觉上才是「拉了一下」而不是「跳了一下」。
-    func setHeight(_ card: String, to h: CGFloat, in boardID: String, notify: Bool = false) {
+    /// 拖拽松手一次落定：列 + 行一起写，只落一次盘、只重排一次
+    func setGeom(_ card: String, w: Int, rows: Int, in boardID: String) {
         var g = geom(card, in: boardID)
-        g.h = h
+        g.w = max(1, min(CardGridSpec.cols, w))
+        g.h = g.h == 0 && rows == CardRows.default(card) ? 0 : max(1, min(CardGridSpec.maxRows, rows))
+        writeGeom(card, g, in: boardID)
+    }
+
+    /// 行数（右键菜单三档）。默认不重画 —— 调用方自己用动画过渡，
+    /// 视觉上才是「拉了一下」而不是「跳了一下」。
+    func setRows(_ card: String, to rows: Int, in boardID: String, notify: Bool = false) {
+        var g = geom(card, in: boardID)
+        g.h = max(0, min(CardGridSpec.maxRows, rows))
         writeGeom(card, g, in: boardID, notify: notify)
     }
 }
