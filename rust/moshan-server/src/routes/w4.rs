@@ -35,21 +35,37 @@ fn peek(ctx: &Ctx, headers: &HeaderMap, uri: &Uri) -> Option<Response> {
 
 /// 直接回一段文件内容。账本图/后续 `/api/raw` 都用它。
 /// 只做 `<img>` 需要的那几项头：类型、长度、缓存。Range 留给真正的下载接口。
-pub fn file_bytes(p: &Path, mime: &str, cache: &str) -> Response {
-    match std::fs::read(p) {
-        Ok(bytes) => {
-            let mut res = bytes.into_response();
-            let h = res.headers_mut();
-            if let Ok(v) = HeaderValue::from_str(mime) {
-                h.insert(header::CONTENT_TYPE, v);
-            }
-            if let Ok(v) = HeaderValue::from_str(cache) {
-                h.insert(header::CACHE_CONTROL, v);
-            }
-            res
-        }
-        Err(_) => http_err(404, "文件不存在"),
+///
+/// **流式**：以前是 `std::fs::read` 整块读进来再 `into_response`，一张原图就把几 MB
+/// 常驻在堆上，而且 macOS 的 malloc 不会主动还给系统 —— 攒到几百张就是几百 MB。
+/// 现在交给 `ReaderStream` 按 64KB 一块往下灌，峰值只跟块大小有关。
+/// 顺带把小文件（缩略图）的同步 IO 从 async 线程上撤下来了。
+pub async fn file_bytes(p: &Path, mime: &str, cache: &str) -> Response {
+    let Ok(f) = tokio::fs::File::open(p).await else {
+        return http_err(404, "文件不存在");
+    };
+    let len = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+    // 大图开流之前先把上一批留下的空闲页还回去（节流 25 秒，成本微秒级）。
+    // 光靠后台那 60 秒一轮也行，但「连着翻相册」这种场景里，能早一秒是一秒。
+    if len >= 2 << 20 {
+        crate::mem::relief_soon();
     }
+    let mut res = Response::new(axum::body::Body::from_stream(
+        tokio_util::io::ReaderStream::with_capacity(f, 64 * 1024),
+    ));
+    let h = res.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(mime) {
+        h.insert(header::CONTENT_TYPE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(cache) {
+        h.insert(header::CACHE_CONTROL, v);
+    }
+    if len > 0 {
+        if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
+            h.insert(header::CONTENT_LENGTH, v);
+        }
+    }
+    res
 }
 
 pub async fn all(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Response {
@@ -110,7 +126,7 @@ pub async fn img(
         return http_err(404, "没有这张图");
     };
     if raw != 0 {
-        return file_bytes(&p, ledger::mime_of(&p), "private, max-age=60");
+        return file_bytes(&p, ledger::mime_of(&p), "private, max-age=60").await;
     }
     // 与 `/api/thumb` 同一套：宽限制 80..1200，缩不出来就回原图（功能不能断）。
     let w = q
@@ -119,8 +135,8 @@ pub async fn img(
         .unwrap_or(400)
         .clamp(80, 1200) as u32;
     match storage::make_thumb(&p, w) {
-        Some(t) => file_bytes(&t, "image/jpeg", "private, max-age=600"),
-        None => file_bytes(&p, ledger::mime_of(&p), "private, max-age=60"),
+        Some(t) => file_bytes(&t, "image/jpeg", "private, max-age=600").await,
+        None => file_bytes(&p, ledger::mime_of(&p), "private, max-age=60").await,
     }
 }
 

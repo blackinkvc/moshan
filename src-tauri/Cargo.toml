@@ -29,6 +29,24 @@ custom-protocol = ["tauri/custom-protocol"]
 [profile.release]
 opt-level = "s"
 panic = "abort"
+# 必须显式关掉：Cargo 1.77 起 release profile **默认** `strip = "debuginfo"`，
+# 会把编译期要 dlopen 的 proc-macro dylib 一起 strip —— 本机 macOS 27 + CLT ld 的
+# 组合下那一步会把 Mach-O 的 LINKEDIT 字符串池写歪，之后 dyld 直接拒绝加载：
+#   `mis-aligned LINKEDIT string pool, fileOffset=0x002CEA2C`
+# 上层 crate 于是报一串 `can't find crate for serde_derive / thiserror_impl /
+# time_macros`，看着像依赖缺失，其实是构建配置。
+# 体积在打包后单独 strip 主二进制补回来（scripts 里那步）。
+strip = "none"
+
+# proc-macro（serde_derive / phf_macros / thiserror-impl 这类）必须单独给 opt-level=3。
+# 原因：它们编译产物是 **dylib**，`opt-level = "s"` 在这个 macOS + 系统 ld 的组合下
+# 产出的 Mach-O 会把 LINKEDIT 字符串池摆歪，运行时 dlopen 直接拒绝：
+#   `mis-aligned LINKEDIT string pool, fileOffset=0x002CEA2C`
+# 上层 crate 于是报一串 `can't find crate for serde_derive`，看着像依赖缺失，
+# 实际是构建配置问题。build-override 只作用于 build script 与 proc-macro，
+# 不改变最终二进制的优化档位。
+[profile.release.build-override]
+opt-level = 3
 # 这里刻意不加 `lto` 与 `strip`：
 #   strip = true   → 编译期要 dlopen 的 proc-macro dylib（serde_derive / phf_macros /
 #                    thiserror-impl…）被一起 strip，Mach-O 的 LINKEDIT 字符串池错位，
