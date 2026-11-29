@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-29r">
+<meta name="moshan-page" content="2026-11-29s">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -715,6 +715,12 @@ body.editing .app-tools button{pointer-events:auto}
 .ext-btn[disabled]{opacity:.55}
 .ext-log{margin-top:6px;font-size:10.5px;color:var(--tx3);font-family:ui-monospace,SFMono-Regular,monospace;background:var(--card2);border:1px solid var(--line2);border-radius:7px;padding:5px 7px;max-height:66px;overflow:auto;white-space:pre-wrap}
 .ext-empty{font-size:11.5px;color:var(--tx3);padding:8px 0}
+/* 插件仓库那一页的头：仓库名 + 个数 + 一个去 GitHub 的入口 */
+.repo-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 3px}
+.repo-who{display:flex;align-items:baseline;gap:6px;min-width:0}
+.repo-who b{font-size:12.5px;font-weight:650}
+.repo-hd a{flex:0 0 auto;font-size:11.5px;color:var(--pri);text-decoration:none;border-bottom:1px dashed var(--pri-line)}
+.repo-hd a:hover{color:var(--pri)}
 /* 分类小标题：三十多个程序平铺太长，按用途分堆 */
 .ext-cat-h{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:600;color:var(--tx3);margin:10px 0 1px;letter-spacing:.04em}
 .ext-cat-h:first-child{margin-top:2px}
@@ -6766,8 +6772,23 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <div class="md-b">
     <div class="md-tabs" id="appTabs">
       <button type="button" class="md-tab on" data-ptab="plugin">本机插件</button>
+      <button type="button" class="md-tab" data-ptab="repo">插件仓库</button>
       <button type="button" class="md-tab" data-ptab="third">第三方插件</button>
       <button type="button" class="md-tab" data-ptab="ext">外部应用</button>
+    </div>
+
+    <!-- ①-b 插件仓库（2026-11-29）：`_工作台/store.json` 是装配台仓库的本地索引
+         （仓库里的 `tools/pluginctl.py index` 生成），`repo_url` 指向 GitHub，
+         `repo` 是它在**本机的克隆目录**。装的时候走 `/api/pack/install-path`
+         从本地目录装 —— 和装配台那条 `pluginctl install <id> --lane live` 等价，
+         而且不依赖 GitHub 连得上。同一份再装一次就是更新。 -->
+    <div class="ptab" id="ptabRepo" hidden>
+      <div class="repo-hd">
+        <div class="repo-who"><b id="repoName">插件仓库</b><span class="md-n" id="repoMeta"></span></div>
+        <a id="repoUrl" href="#" target="_blank" rel="noopener" title="在浏览器里打开 GitHub 仓库" hidden>GitHub</a>
+      </div>
+      <div class="ext-list" id="repoList"></div>
+      <div class="md-res" id="repoRes">装好的插件立刻进左栏；已装的再点一次就是更新。</div>
     </div>
 
     <!-- ① 本机插件：自己写的小服务，或工作台里的一张卡 -->
@@ -20177,17 +20198,19 @@ if ($('appPickList')) {
    外部应用那张表已经能装，切过去一眼就能找到。 */
 let appTab = 'plugin';
 function setAppTab(t) {
-  appTab = (t === 'ext' || t === 'third') ? t : 'plugin';
+  appTab = ['plugin', 'repo', 'third', 'ext'].indexOf(t) >= 0 ? t : 'plugin';
   [].forEach.call(document.querySelectorAll('#appTabs .md-tab'), b => {
     b.classList.toggle('on', b.dataset.ptab === appTab);
   });
   $('ptabPlugin').hidden = appTab !== 'plugin';
+  $('ptabRepo').hidden = appTab !== 'repo';
   $('ptabThird').hidden = appTab !== 'third';
   $('ptabExt').hidden = appTab !== 'ext';
   $('plSave').hidden = appTab !== 'plugin';
   $('appSave').hidden = appTab !== 'ext';
-  $('appCancel').textContent = appTab === 'third' ? '关闭' : '取消';
+  $('appCancel').textContent = (appTab === 'third' || appTab === 'repo') ? '关闭' : '取消';
   if (appTab === 'third') extLoad(); else clearTimeout(extTimer);
+  if (appTab === 'repo') repoLoad();
 }
 if ($('appTabs')) {
   $('appTabs').addEventListener('click', e => {
@@ -20207,6 +20230,134 @@ let EXT_DRAFT = null;
 
 function extEntry(id) { return EXT.find(x => x.id === id); }
 function extAdded(id) { return (APPS.builtin || []).some(a => a.ext === id); }
+
+/* ---- 插件仓库（装配台的 GitHub 仓库，2026-11-29）----
+   `store.json` 是 `tools/pluginctl.py index` 落在 `_工作台/store.json` 的索引：
+   `repo` = 仓库在本机的克隆目录，`repo_url` = GitHub 地址，`plugins[].path` = 插件在仓库里的相对路径。
+   装 = `POST /api/pack/install-path {path: repo + '/' + path}`：后端把仓库目录算作允许来处，
+   所以和装配台那条 `pluginctl install <id> --lane live` 等价，且**断网也能装**（不依赖 GitHub 可达）。
+   同一份再装一次就是更新 —— 已装的插件目录会被覆盖，清单跟着重写。 */
+let REPO = null;
+
+function vnum(v) {
+  return String(v || '').replace(/^v/i, '').split(/[.\-+]/).map(x => parseInt(x, 10) || 0);
+}
+function vgt(a, b) {                     // a 比 b 新？
+  const x = vnum(a), y = vnum(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d > 0;
+  }
+  return false;
+}
+
+async function repoLoad(force) {
+  const box = $('repoList');
+  if (!box) return;
+  if (!REPO || force) box.innerHTML = '<div class="ext-empty">读仓库索引…</div>';
+  try {
+    const r = await api('/api/pack/list');
+    REPO = { store: (r && r.store) || null, have: (r && r.plugins) || [] };
+    renderRepoList();
+  } catch (e) {
+    box.innerHTML = '<div class="ext-empty">读不到仓库索引：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderRepoList() {
+  const box = $('repoList');
+  if (!box) return;
+  const st = REPO && REPO.store;
+  const nm = $('repoName'), meta = $('repoMeta'), a = $('repoUrl');
+  const have = {};
+  ((REPO && REPO.have) || []).forEach(p => { have[p.id] = p; });
+
+  if (!st || !Array.isArray(st.plugins) || !st.plugins.length) {
+    if (nm) nm.textContent = '插件仓库';
+    if (meta) meta.textContent = '';
+    if (a) a.hidden = true;
+    box.innerHTML = '<div class="ext-empty">本机还没有仓库索引。<br>'
+      + '在装配台那边跑一次「重生成索引」（<code>tools/pluginctl.py index</code>），'
+      + '它会把仓库目录抄进 <code>_工作台/store.json</code>，这里就能看到全部插件了。</div>';
+    return;
+  }
+  if (nm) nm.textContent = st.name || '插件仓库';
+  if (meta) {
+    const t = st.updated_at ? String(st.updated_at).slice(5, 16).replace('T', ' ') : '';
+    meta.textContent = st.plugins.length + ' 个' + (t ? ' · ' + t : '');
+  }
+  if (a) {
+    if (st.repo_url) { a.hidden = false; a.href = st.repo_url; }
+    else a.hidden = true;
+  }
+
+  const cats = {};
+  (st.categories || []).forEach(c => { cats[c.id] = c.name; });
+
+  box.innerHTML = st.plugins.map(p => {
+    const mine = have[p.id];
+    const cur = mine ? (mine.version || '') : '';
+    const newer = !!mine && !!cur && vgt(p.version, cur);
+    let badge, act;
+    if (!mine) {
+      badge = '<span class="ext-badge"><i></i>未装</span>';
+      act = '<button type="button" class="ext-btn pri" data-repo="' + esc(p.id) + '">安装</button>';
+    } else if (newer) {
+      badge = '<span class="ext-badge run"><i></i>可更新</span>';
+      act = '<button type="button" class="ext-btn pri" data-repo="' + esc(p.id) + '" title="'
+        + esc('已装 ' + cur + ' → 仓库 ' + p.version) + '">更新</button>';
+    } else {
+      badge = '<span class="ext-badge run"><i></i>已装 ' + esc(cur || '?') + '</span>';
+      act = '<button type="button" class="ext-btn" data-repo="' + esc(p.id) + '">重装</button>';
+    }
+    const cat = cats[p.category] || p.category || '';
+    return '<div class="ext-card' + (mine ? ' on' : '') + '">'
+      + '<span class="ai">' + (GLYPH[p.glyph] || GLYPH.plugin) + '</span>'
+      + '<div class="ext-main"><div class="ext-t"><span class="nm">' + esc(p.name || p.id) + '</span>'
+      + (cat ? '<i class="ext-cat">' + esc(cat) + '</i>' : '')
+      + '<i class="ext-cat">v' + esc(p.version || '?') + '</i></div>'
+      + '<div class="ext-n" title="' + esc(p.summary || '') + '">' + esc(p.summary || '') + '</div></div>'
+      + '<div class="ext-act">' + badge + act + '</div></div>';
+  }).join('');
+}
+
+if ($('repoList')) {
+  $('repoList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-repo]');
+    if (!b || b.disabled) return;
+    const id = b.dataset.repo;
+    const st = REPO && REPO.store;
+    const it = st && (st.plugins || []).find(x => x.id === id);
+    if (!it) return;
+    const dir = [st.repo, it.path].filter(Boolean).join('/');
+    const res = $('repoRes');
+    if (!dir) {
+      res.className = 'md-res bad';
+      res.textContent = '仓库目录不明：store.json 里没有 repo 或这个插件的 path';
+      return;
+    }
+    const old = b.textContent;
+    b.disabled = true; b.textContent = '装中…';
+    res.className = 'md-res';
+    res.textContent = '正在从本机仓库目录装 ' + (it.name || id) + '…（大插件可能要一会儿）';
+    try {
+      const r = await api('/api/pack/install-path', {
+        method: 'POST',
+        body: JSON.stringify({ path: dir }),
+        timeout: 180000,
+      });
+      if (!r || !r.ok) throw new Error((r && r.error) || '装失败');
+      loadAll();                 // 左栏入口跟着刷新
+      await repoLoad(true);      // 先重画列表（会把「装好了」冲掉），下面再写一次
+      res.className = 'md-res ok';
+      res.textContent = '装好了：' + (it.name || id) + ' 已写进插件清单，左栏点一下就能开。';
+    } catch (err) {
+      res.className = 'md-res bad';
+      res.textContent = '装不上：' + ((err && err.message) || '没回应');
+      b.disabled = false; b.textContent = old;
+    }
+  });
+}
 
 function extLoad() {
   clearTimeout(extTimer);
@@ -20562,6 +20713,9 @@ function openAppModal(tab) {
   $('extText').value = ''; EXT_DRAFT = null;
   $('extRes').className = 'md-res';
   $('extRes').textContent = '认得出就能加：装法按 .app 本身，不依赖 brew。';
+  // 插件仓库那页
+  $('repoRes').className = 'md-res';
+  $('repoRes').textContent = '装好的插件立刻进左栏；已装的再点一次就是更新。';
   fillGlyphOptions($('plGlyph'));
   $('plGlyph').value = 'plugin';
   plArmed = '';
@@ -20577,6 +20731,7 @@ function openAppModal(tab) {
   m.hidden = false;
   requestAnimationFrame(() => { $('appScrim').classList.add('on'); m.classList.add('on'); });
   setTimeout(() => {
+    if (appTab === 'repo') return;          // 仓库那页没有输入框，别去 focus 隐藏元素
     const f = appTab === 'plugin' ? $('plName') : (appTab === 'third' ? $('extText') : $('appText'));
     f.focus();
   }, 70);
