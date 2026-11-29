@@ -51,6 +51,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
                 try? self?.main.selfTestReport().write(toFile: "/tmp/handles-rects.txt", atomically: true, encoding: .utf8)
             }
+            // MOSHAN_DRAG=1：自己模拟一次「正拖在第一张卡右边中间」，
+            // 好截到导轨线 + 尺寸气泡 + 别的卡让位的画面（合成鼠标在这台机器上不稳）
+            if ProcessInfo.processInfo.environment["MOSHAN_DRAG"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
+                    self?.main.selfTestDrag()
+                }
+            }
         }
 
         if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {

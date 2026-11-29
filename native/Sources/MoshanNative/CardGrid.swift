@@ -21,6 +21,11 @@ final class CardGrid: NSView {
     private var contentHeight: CGFloat = 0
     private var lastLaidWidth: CGFloat = 0
 
+    /// 调整模式下的方格纸：点阵常显，导轨线一上手拖才淡进来
+    private let paper = GridPaper()
+    private let guides = GridGuides()
+    private(set) var editing = false
+
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: contentHeight)
     }
@@ -38,8 +43,31 @@ final class CardGrid: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
+        // 纸在最底下，卡片后来才 addSubview，自然压在它上面
+        addSubview(paper)
+        addSubview(guides)
     }
     required init?(coder: NSCoder) { fatalError("no nib") }
+
+    /// 进/出调整模式：方格纸淡进来（网页版 `body.editing` 时 `::before` 常显）。
+    func setEditing(_ on: Bool) {
+        guard editing != on else { return }
+        editing = on
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            paper.animator().alphaValue = on ? 1 : 0
+        }
+        if !on { setGuides(false) }
+    }
+
+    /// 拖动中把导轨线淡进来 —— 网页版 `body.rszing` 干的就是这个。
+    /// 平时只留点阵（安静），一上手就要准，线跟着淡入，松手淡出。
+    func setGuides(_ on: Bool) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            guides.animator().alphaValue = on ? 1 : 0
+        }
+    }
 
     // MARK: - 摆放
 
@@ -92,17 +120,20 @@ final class CardGrid: NSView {
     }
 
     /// 把一张卡按当前几何摆好；返回整块网格应有的高度（BoardArea 拿它设约束）
+    ///
+    /// `skip`：这张卡自己正被手拖着，frame 已经由 `CardBox` 按指尖设好了，
+    /// 这里别去动它 —— 一动就跟手打架。
     @discardableResult
-    func apply(ids: [String], geoms: [String: CardGeom], rows: [String: Int], animated: Bool = false) -> CGFloat {
+    func apply(ids: [String], geoms: [String: CardGeom], rows: [String: Int],
+               animated: Bool = false, skip: String? = nil) -> CGFloat {
         self.ids = ids
         self.geoms = geoms
         self.rowsOf = rows
         let (rects, bottom) = pack()
         lastLaidWidth = bounds.width
-        contentHeight = max(bottom, rowH)
-        invalidateIntrinsicContentSize()
+        setContentHeight(max(bottom, rowH))
         for (id, box) in boxes {
-            guard let r = rects[id] else { continue }
+            guard id != skip, let r = rects[id] else { continue }
             if animated {
                 NSAnimationContext.runAnimationGroup { ctx in
                     ctx.duration = 0.22
@@ -113,7 +144,49 @@ final class CardGrid: NSView {
                 box.frame = r
             }
         }
+        layoutPaper()
         return bottom
+    }
+
+    /// 拖动中：只改「这张卡占几列几行」，让别的卡实时让位。
+    ///
+    /// 网页版 `setCardSize()` 每个 pointermove 都调一次 `resolveCollisions + applyPositions(true)`，
+    /// 所以别的卡是**边拖边滑开**的，松手不会看到二次跳动 —— 这就是「丝滑」的来源。
+    /// 这里照做：被拖的那张不动（skip），其余带 0.16s 缓动让位。
+    func previewResize(id: String, w: Int, rows: Int) {
+        geoms[id] = CardGeom(w: max(1, min(CardGridSpec.cols, w)),
+                             h: max(0, min(CardGridSpec.maxRows, rows)))
+        rowsOf[id] = max(1, min(CardGridSpec.maxRows, rows))
+        let (rects, bottom) = pack()
+        setContentHeight(max(bottom, rowH))
+        for (other, box) in boxes where other != id {
+            guard let r = rects[other], box.frame != r else { continue }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                box.animator().frame = r
+            }
+        }
+        layoutPaper()
+    }
+
+    private func setContentHeight(_ h: CGFloat) {
+        guard abs(h - contentHeight) > 0.5 else { return }
+        contentHeight = h
+        invalidateIntrinsicContentSize()
+    }
+
+    /// 纸和导轨铺满整个网格（含滚动出来的部分）
+    private func layoutPaper() {
+        let r = NSRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, bounds.height))
+        if paper.frame != r { paper.frame = r }
+        paper.colW = colW
+        paper.rowH = rowH
+        paper.gap = T.gap
+        if guides.frame != r { guides.frame = r }
+        guides.colW = colW
+        guides.rowH = rowH
+        guides.gap = T.gap
     }
 
     /// 单张卡拖完之后的落点（像素 → 格）：气泡读数、提交都用这一份
@@ -133,6 +206,8 @@ final class CardGrid: NSView {
 
     // MARK: - 卡片生命周期
 
+    var firstID: String? { ids.first }
+
     func adopt(_ box: CardBox, id: String) {
         boxes[id] = box
         addSubview(box)
@@ -146,6 +221,7 @@ final class CardGrid: NSView {
     /// 窗口宽度变了：列宽跟着变，重新算一遍
     override func layout() {
         super.layout()
+        layoutPaper()
         guard !ids.isEmpty, abs(bounds.width - lastLaidWidth) > 0.5 else { return }
         lastLaidWidth = bounds.width
         _ = apply(ids: ids, geoms: geoms, rows: rowsOf)

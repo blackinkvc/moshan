@@ -10,10 +10,14 @@ final class CardBox: NSView {
 
     /// 拖拽开始（外面拿它弹尺寸气泡、给卡片描主色边）
     var onResizeBegan: ((RZDir) -> Void)?
-    /// 拖拽过程中：(宽, 高) 当前像素尺寸 —— 只用于气泡读数
+    /// 拖拽过程中：(宽, 高) 当前像素尺寸 —— 用于气泡读数
     var onResizeMove: ((CGFloat, CGFloat) -> Void)?
     /// 松手：(宽, 高)。落几列几行交给 CardGrid 换算
     var onResizeEnd: ((CGFloat, CGFloat) -> Void)?
+    /// 吸附：把「想要多大」换成「整格多大」再返回。
+    /// 网页版 `onResize` 每个 pointermove 都重新 `setCardSize()`，卡片是**跳格**的；
+    /// 上一版原生做成「像素自由跟手、松手才落格」，手感反而黏。这里对齐网页版。
+    var onSnap: ((CGFloat, CGFloat) -> NSSize)?
 
     private let card: NSView
     private let handles = ResizeLayer()
@@ -95,6 +99,17 @@ final class CardBox: NSView {
     var debugRects: String { handles.debugRects() }
 
     func flashHandles() { handles.flash() }
+
+    /// 自测用：跳过合成鼠标，直接走一遍「拖到 w×h」的真实路径
+    /// （onSnap 吸附 → 改 frame → onResizeMove 报气泡 + 别的卡让位）
+    func selfTestResize(to w: CGFloat, _ h: CGFloat) {
+        onResizeBegan?(.se)
+        let snapped = onSnap?(w, h) ?? NSSize(width: w, height: h)
+        frame = NSRect(x: frame.minX, y: frame.minY, width: snapped.width, height: snapped.height)
+        onResizeMove?(snapped.width, snapped.height)
+    }
+
+    func selfTestResizeEnd() { onResizeEnd?(frame.width, frame.height) }
     func debugForceShow(_ on: Bool) { handles.debugForceShow(on) }
 
     // MARK: - 拖拽
@@ -106,19 +121,21 @@ final class CardBox: NSView {
         onResizeBegan?(dir)
     }
 
-    /// 跟着指针自由改 frame —— 宽高都是像素级，松手才落格。
-    /// 拉左边缘 / 上边缘时反过来挪 origin，让右（下）边钉住，手感才对。
+    /// 拖动中：尺寸**当场吸到整格**（网页版 `setCardSize` 每个 pointermove 都做这件事），
+    /// 位置按方向钉住对边 —— 拉左/上边时右（下）边不动，手感才对。
+    /// 松手后由 `CardGrid` 按格子重新归位，看着像「吸回格子里」。
     private func stepDrag(_ dir: RZDir, _ dx: CGFloat, _ dy: CGFloat) {
         var w = startFrame.width + (dir.growsRight ? dx : -dx)
         var h = startFrame.height + (dir.growsDown ? dy : -dy)
         w = max(80, w)
         h = max(56, h)
+        let snapped = onSnap?(w, h) ?? NSSize(width: w, height: h)
         var x = startFrame.minX
         var y = startFrame.minY
-        if dir.growsLeft { x = startFrame.maxX - w }
-        if dir.growsUp { y = startFrame.maxY - h }
-        frame = NSRect(x: x, y: y, width: w, height: h)
-        onResizeMove?(w, h)
+        if dir.growsLeft { x = startFrame.maxX - snapped.width }
+        if dir.growsUp { y = startFrame.maxY - snapped.height }
+        frame = NSRect(x: x, y: y, width: snapped.width, height: snapped.height)
+        onResizeMove?(snapped.width, snapped.height)
     }
 
     private func endDrag() {

@@ -44,6 +44,8 @@ final class BoardArea: NSView {
     private(set) var adjusting = false
     /// 6 列 × N 行的卡片网格（跨几列、跨几行都由它算）
     private let grid = CardGrid()
+    /// 手正按着把手拖（这期间不重建，见 `render`）
+    private var dragging = false
     /// 当前这张板上的卡片外套（网格持有，这里只读）
     private var boxes: [String: CardBox] { grid.boxes }
     private var lastSignature = ""
@@ -208,6 +210,9 @@ final class BoardArea: NSView {
     // MARK: - 重建
 
     func render(hub: Hub, store: BoardStore) {
+        // 手正拖着的时候别整片重建：卡片会被拆掉重搭，拖拽当场断掉。
+        // 下一次刷新（60 秒轮询）会补上，比打断手强。
+        if dragging { return }
         greet.stringValue = Self.greeting()
         subLine.stringValue = "AI 项目 · 本机"
         dateLabel.stringValue = Self.dateFormatter.string(from: Date())
@@ -284,6 +289,8 @@ final class BoardArea: NSView {
             grid.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -36).isActive = true
         }
         grid.apply(ids: cards, geoms: store.geoms(for: store.active), rows: rowsMap(store))
+        // 重建之后调整模式可能还开着：纸和把手都要跟着回来
+        grid.setEditing(adjusting)
     }
 
     private func rowsMap(_ store: BoardStore) -> [String: Int] {
@@ -296,14 +303,30 @@ final class BoardArea: NSView {
         let box = CardBox(card: makeCard(id: id, hub: hub))
 
         box.onResizeBegan = { [weak self] _ in
+            // 一上手就把导轨线淡进来（网页版 body.rszing）
+            self?.dragging = true
+            self?.grid.setGuides(true)
             self?.showTip(w: self?.boxes[id]?.frame.width ?? 0,
                           h: self?.boxes[id]?.frame.height ?? 0)
         }
+        // 尺寸当场吸到整格：卡片跳格、不是像素跟手，跟网页版一样利索
+        box.onSnap = { [weak self] w, h in
+            guard let self else { return NSSize(width: w, height: h) }
+            let s = self.grid.snap(pxW: w, pxH: h)
+            return self.grid.size(w: s.w, rows: s.rows)
+        }
         box.onResizeMove = { [weak self] w, h in
-            self?.showTip(w: w, h: h)
+            guard let self else { return }
+            self.showTip(w: w, h: h)
+            // 别的卡边拖边滑开 —— 松手时不会再有二次跳动
+            let s = self.grid.snap(pxW: w, pxH: h)
+            self.grid.previewResize(id: id, w: s.w, rows: s.rows)
+            self.autoScrollWhileDragging()
         }
         box.onResizeEnd = { [weak self] w, h in
             self?.hideTip()
+            self?.grid.setGuides(false)
+            self?.dragging = false
             guard let self else { return }
             // 像素 → 格，落定后只本地重排一次（notify: false），
             // 不走 onChange 重建 —— 那样整片卡片会被拆掉重搭，看着闪
@@ -344,6 +367,8 @@ final class BoardArea: NSView {
     func toggleAdjust() {
         adjusting.toggle()
         for box in boxes.values { box.setAdjusting(adjusting) }
+        // 方格纸：进模式淡进来，出来淡回去（网页版 body.editing main::before）
+        grid.setEditing(adjusting)
         sizeTile?.on = adjusting
         sizeTile?.toolTip = adjusting
             ? "退出调整（6 列网格，拖四边四角改大小）"
@@ -361,6 +386,15 @@ final class BoardArea: NSView {
             let r = box.convert(box.bounds, to: nil)
             return "\(id) alpha=\(String(format: "%.2f", box.debugHandleAlpha)) box=\(Int(r.width))x\(Int(r.height)) winY=\(Int(r.minY))\n  \(box.debugRects)"
         }.joined(separator: "\n")
+    }
+
+    /// 自测用：把第一张卡「拖」成 3 列 5 行 —— 看方格纸导轨、气泡、其它卡让位
+    func selfTestDrag() {
+        guard let id = grid.firstID, let box = boxes[id] else { return }
+        forceTipPoint = NSPoint(x: 620, y: 470)   // 自测时鼠标不在窗口里，给个定点
+        grid.setGuides(true)
+        box.selfTestResize(to: grid.size(w: 3, rows: 5).width,
+                           grid.size(w: 3, rows: 5).height)
     }
 
     /// 自测用：把每张卡的八向把手都点亮（等于「鼠标正停在这张卡上」），
@@ -381,6 +415,8 @@ final class BoardArea: NSView {
     /// 跟指尖走的小气泡：`3 列 × 5 行`。网页版那个 `.rztip` 的原生版
     /// （深底、白字、tab 数字、贴边翻到左上）。
     private var tip: SizeTip?
+    /// 自测用：气泡的固定落点（正常拖动时用真实鼠标位置）
+    private var forceTipPoint: NSPoint?
 
     private func showTip(w: CGFloat, h: CGFloat, at point: NSPoint? = nil) {
         let s = grid.snap(pxW: w, pxH: h)
@@ -392,11 +428,33 @@ final class BoardArea: NSView {
         }
         t.text = "\(s.w) 列 × \(s.rows) 行"
         // 指尖位置（窗口坐标）→ 本视图坐标；自测时直接给一个点
-        let p = point ?? convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        let p = forceTipPoint ?? point
+            ?? convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
         t.place(near: p, in: bounds)
     }
 
     private func hideTip() { tip?.isHidden = true }
+
+    /// 贴着窗口上下边就自己滚一点 —— 网页版 `onResize` 里那两行 `window.scrollBy`。
+    /// 没有它，一张 9 行的卡往下加行时手指走到屏幕底就顶住了，40 行的上限形同虚设。
+    private func autoScrollWhileDragging() {
+        guard let win = window else { return }
+        let p = win.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let edge: CGFloat = 70
+        let top = win.frame.height
+        var dy: CGFloat = 0
+        if p.y < edge { dy = (edge - p.y) / 4 }                 // 鼠标在下方 → 往下看
+        else if p.y > top - edge { dy = -(p.y - top + edge) / 4 }
+        guard abs(dy) > 0.5 else { return }
+        let clip = scroll.contentView
+        let maxY = max(0, (scroll.documentView?.frame.height ?? 0) - clip.bounds.height)
+        var o = clip.bounds.origin
+        let next = min(maxY, max(0, o.y + dy))
+        guard abs(next - o.y) > 0.5 else { return }
+        o.y = next
+        clip.scroll(to: o)
+        scroll.reflectScrolledClipView(clip)
+    }
 
     private func toast(_ text: String) {        let t = tx(text, size: 11.5, color: T.cardBg)
         let box = PanelView()
