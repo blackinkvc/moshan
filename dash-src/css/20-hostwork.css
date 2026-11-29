@@ -1,0 +1,929 @@
+.cfg-tot{font-size:11px;color:var(--tx3);margin:-3px 0 8px;line-height:1.6}
+.cfg-tot b{color:var(--tx2);font-weight:620;font-variant-numeric:tabular-nums}
+.cfg-facets{display:flex;gap:4px;flex-wrap:wrap;padding-bottom:9px;border-bottom:1px solid var(--line2)}
+.cfg-fc{height:24px;padding:0 9px;border:0;border-radius:7px;background:var(--card2);
+  color:var(--tx3);font:inherit;font-size:11.5px;font-weight:560;cursor:pointer;white-space:nowrap}
+.cfg-fc:hover{color:var(--tx)}
+.cfg-fc.on{background:var(--pri-soft);color:var(--pri)}
+.cfg-fc b{font-weight:640;margin-left:4px;font-variant-numeric:tabular-nums}
+.cfg-list{max-height:330px;overflow:auto;margin-top:4px;overscroll-behavior:contain}
+.cfg-row{display:flex;align-items:flex-start;gap:10px;padding:8px 2px;
+  border-bottom:1px solid var(--line2)}
+.cfg-row:last-child{border-bottom:0}
+.cfg-meta{flex:1;min-width:0}
+.cfg-name{font-size:12.5px;font-weight:600;color:var(--tx);display:flex;
+  align-items:center;gap:6px;flex-wrap:wrap;word-break:break-all;line-height:1.5}
+.cfg-sub{color:var(--tx3);font-size:11px;line-height:1.5;margin-top:2px;word-break:break-all}
+.cfg-cnt{flex:0 0 auto;font-size:11.5px;color:var(--tx3);font-variant-numeric:tabular-nums;
+  padding-top:1px;white-space:nowrap}
+.cfg-tag{font-size:9.5px;font-weight:500;padding:0 5px;border-radius:4px;
+  border:1px solid var(--line);color:var(--tx3);white-space:nowrap}
+.cfg-tag.ok{color:var(--ok);border-color:var(--ok)}
+.cfg-tag.off{opacity:.55}
+.cfg-tag.warn{color:var(--warn,#c98a1b);border-color:currentColor}
+.cfg-note{font-size:10.5px;color:var(--tx3);line-height:1.6;margin-top:8px}
+.cfg-note b{color:var(--tx2)}
+.cfg-at{font-size:10.5px;color:var(--tx3);margin-right:auto;align-self:center}
+.cfg-more{text-align:center;font-size:11px;color:var(--tx3);padding:9px 0 3px}
+
+/* 时间范围 chip：跟卡头同高，不抢标题 */
+.hw-rng{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;
+  margin-right:8px;vertical-align:middle}
+.hw-rng .hw-rg{border:0;background:transparent;color:var(--tx3);font:inherit;font-size:10.5px;
+  font-weight:500;padding:2px 8px;cursor:pointer;line-height:1.5;white-space:nowrap}
+.hw-rng .hw-rg+.hw-rg{border-left:1px solid var(--line)}
+.hw-rng .hw-rg.on{background:var(--pri-soft);color:var(--pri)}
+@media (max-width:640px){
+  /* 手机上卡头放不下「标题 + 四档 chip + 读数」：让 r 整块掉到第二行，
+     标题保持一行，chip 也不再被挤成竖排 */
+  .card[data-card="hwkpi"] .card-h{flex-wrap:wrap;row-gap:7px}
+  .card[data-card="hwkpi"] .card-h>.r{width:100%;margin-left:0;flex-wrap:wrap}
+  .card[data-card="hwkpi"] .card-h>.r>.hw-rng{margin-right:auto}
+}
+
+/* ---- 「这台机器」卡内的折叠栏（2026-11-25）----
+   机器规格 / 磁盘文件本来是巡检页两张独立卡，这里给一份能收起来的：
+   收起只占一行（图标 + 名字 + 一句摘要）；展开时卡片跟着长高（JS 改 --hcell，
+   见 fitHwkSubs），下面那些卡顺着往下让 —— 像拉开的卷轴。真到 40 行还装不下，
+   卡内自己滚（overflow:auto 兜底）。 */
+.card[data-card="hwkpi"]{position:relative}
+.hwk-gear{width:22px;height:22px;border:1px solid transparent;border-radius:6px;
+  background:transparent;color:var(--tx3);padding:0;cursor:pointer;display:inline-grid;
+  place-items:center;vertical-align:middle;margin-right:8px;flex:0 0 auto}
+.hwk-gear svg{width:13px;height:13px;display:block}
+.hwk-gear:hover{background:var(--card2);color:var(--tx2);border-color:var(--line)}
+.hwk-gear[aria-pressed="true"]{background:var(--pri-soft);color:var(--pri);border-color:var(--pri-line)}
+/* 指标块按内容高度（不再吃满，也不许被折叠栏挤扁），剩下的交给折叠栏 ——
+   收起时下面就是原来那片空白，展开就在这里面往下铺、铺不下自己滚。 */
+.card[data-card="hwkpi"] > #hwkBody{flex:0 0 auto;min-height:0}
+.card[data-card="hwkpi"] > .hwk-subs{flex:0 1 auto;min-height:0;overflow:auto;
+  padding:0 13px 10px;display:flex;flex-direction:column;gap:6px;overscroll-behavior:contain}
+/* 收起时（没有展开的栏）下沿那 10px 内边距是白占的：卡本来就矮，这一截正好把
+   第二行压掉一条边。间距也从 6 收到 4 —— 两行各 31/32px，6 行卡刚好只给 67px。
+   展开时都留着，当「卷轴」的收尾留白。 */
+.card[data-card="hwkpi"] > .hwk-subs:not(:has([data-hwksub][open])){padding-bottom:0;gap:4px}
+/* 挂着折叠栏时，指标区那 10px 下内边距让出来 —— 不然两行收起正好贴在卡沿上 */
+.card[data-card="hwkpi"]:has(> .hwk-subs:not([hidden])) > #hwkBody{padding-bottom:2px}
+.hwk-sub{border:1px solid var(--line);border-radius:9px;background:var(--card2);flex:0 0 auto}
+.hwk-sub[hidden],.hwk-subs[hidden]{display:none!important}
+.hwk-sub>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:7px;
+  padding:6px 9px;font-size:11.5px;color:var(--tx2);user-select:none}
+.hwk-sub>summary::-webkit-details-marker{display:none}
+.hwk-sub>summary:hover{color:var(--tx)}
+.hwk-sub>summary .ci{display:inline-grid;place-items:center;width:14px;height:14px;
+  flex:0 0 auto;color:var(--tx3)}
+.hwk-sub>summary .ci svg{width:14px;height:14px;display:block}
+.hwk-sub>summary .t{font-weight:560}
+.hwk-sub>summary .sum{margin-left:auto;font-size:10.5px;color:var(--tx3);min-width:0;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hwk-sub>summary .ar{width:12px;height:12px;color:var(--tx3);flex:0 0 auto;
+  transition:transform .18s var(--ease)}
+.hwk-sub[open]>summary .ar{transform:rotate(90deg)}
+.hwk-sub[open]>summary{border-bottom:1px solid var(--line);color:var(--tx)}
+.hwk-sbody{padding:9px 10px 10px}
+.hwk-sbody .hw-tabbar{margin-bottom:6px}
+/* 折叠栏里窄，规格表一律单列；独立卡那套按容器宽拆两列的规则在这儿不要 */
+.hwk-sbody .mskv{grid-template-columns:max-content minmax(0,1fr);font-size:11px;gap:5px 10px}
+.hwk-sbody .mshero .bx{width:30px;height:30px;font-size:9.5px}
+.hwk-sbody .mshero .nm{font-size:13.5px}
+/* 那三颗「看清单 / brew / 常驻服务」是独立卡的 tab 入口，在这儿点了不会切档
+   （折叠栏里只有规格这一档），所以不摆出来，免得点了没反应 */
+.hwk-sbody .msov{display:none}
+/* 上限之后还要滚：macOS 默认的浮层滚动条不划不出现，这里让它常显 */
+.hwk-subs::-webkit-scrollbar{width:9px}
+.hwk-subs::-webkit-scrollbar-track{background:transparent}
+.hwk-subs::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--tx3) 48%,transparent);
+  border-radius:99px;border:2px solid transparent;background-clip:padding-box}
+.hwk-sbody .dk-row{grid-template-columns:minmax(0,1fr) 54px 62px 26px;gap:6px}
+.hwk-sbody .dk-row.app,.hwk-sbody .dk-row.type{grid-template-columns:minmax(0,1fr) 54px 62px}
+/* 齿轮的设置面板：贴在卡头下沿，卡是 overflow:hidden，所以不会飘出去 */
+.hwk-set{position:absolute;z-index:30;right:11px;top:36px;width:236px;
+  background:var(--card);border:1px solid var(--line);border-radius:10px;
+  box-shadow:var(--sh2);padding:10px 11px;font-size:11.5px}
+.hwk-set[hidden]{display:none!important}
+.hwk-set .t{font-size:10.5px;color:var(--tx3);margin-bottom:6px;letter-spacing:.03em}
+.hwk-set label{display:flex;align-items:center;gap:7px;padding:4px 0;cursor:pointer;color:var(--tx2)}
+.hwk-set label:hover{color:var(--tx)}
+.hwk-set input{accent-color:var(--pri);width:13px;height:13px;margin:0;flex:0 0 auto}
+.hwk-set .n{margin:7px 0 0;font-size:10px;line-height:1.55;color:var(--tx3)}
+
+/* ---- 机器规格（mspec）：抬头 + 键值表 + 可滚的清单 ----
+   三个 tab 各有一个 .hwb，而 .hwb 是 display:flex，[hidden] 打不过它，
+   所以这条 !important 是必须的，不是保险。 */
+.card[data-card="mspec"] .card-h{flex-wrap:wrap;row-gap:7px}
+.card[data-card="mspec"] [hidden]{display:none!important}
+.mshero{display:flex;align-items:center;gap:10px}
+.mshero .bx{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex:0 0 auto;
+  background:color-mix(in srgb,var(--pri) 13%,transparent);color:var(--pri);
+  font:700 10.5px/1 inherit;letter-spacing:-.02em;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pri) 24%,transparent)}
+.mshero .nm{font-size:15px;font-weight:680;letter-spacing:-.02em;line-height:1.2}
+.mshero .sb{font-size:10.5px;color:var(--tx3);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 全宽时把键值表拆成两列：不然左边一列挤着，右边半张卡全是空的。
+   dt/dd 按行优先填，正好是「标签 值 标签 值」并排，不用改 DOM。
+   行数是奇数时最后一格只有左半边，可以接受。 */
+.card[data-card="mspec"]{container-type:inline-size}
+.mskv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 12px;
+  font-size:11.5px;line-height:1.45}
+@container (min-width:820px){
+  /* 第二、四列用 max-content 而不是 1fr：1240px 的卡里 1fr 会把左右两对推开 200px，
+     中间一条大空白，读起来像两张表。贴住内容，右边留白反而更整齐。 */
+  .mskv{grid-template-columns:max-content minmax(0,max-content) max-content minmax(0,max-content);
+    column-gap:32px;align-items:baseline}
+}
+.mskv dt{color:var(--tx3);white-space:nowrap}
+.mskv dd{margin:0;min-width:0;color:var(--tx2);font-variant-numeric:tabular-nums}
+.mskv dd b{font-weight:600;color:var(--tx)}
+.mskv dd i{font-style:normal;color:var(--tx3);font-size:10.5px}
+/* ---- 磁盘文件（2026-11-24）----
+   一行 = 名字 + 占比条 + 大小。占比条用 flex 撑，不用 canvas：
+   这卡要能拖宽拖窄，canvas 每次 resize 都要重画，div 不用。 */
+.dk-body{padding-top:2px}
+.dk-crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11px;
+  color:var(--tx3);margin:0 0 6px;min-height:16px}
+.dk-crumbs b{font-weight:600;color:var(--tx2)}
+.dk-crumbs button{font:inherit;font-size:11px;color:var(--pri);background:none;border:0;
+  padding:0 2px;cursor:pointer}
+.dk-crumbs button:hover{text-decoration:underline}
+.dk-crumbs .sep{opacity:.45}
+.dk-row{display:grid;grid-template-columns:minmax(0,1fr) 62px 74px 30px;
+  gap:8px;align-items:center;padding:3px 4px;border-radius:6px;font-size:11.5px}
+.dk-row.app,.dk-row.type{grid-template-columns:minmax(0,1fr) 62px 74px}
+.dk-row:hover{background:color-mix(in srgb,var(--pri) 6%,transparent)}
+.dk-nm{display:flex;align-items:center;gap:5px;min-width:0}
+.dk-nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dk-nm .ic{flex:0 0 auto;color:var(--tx3);display:grid;place-items:center}
+.dk-nm .ic svg{width:12px;height:12px}
+.dk-bar{height:5px;border-radius:3px;background:color-mix(in srgb,var(--pri) 13%,transparent);
+  overflow:hidden;min-width:0}
+.dk-bar i{display:block;height:100%;background:var(--pri);border-radius:3px}
+.dk-sz{text-align:right;font-variant-numeric:tabular-nums;color:var(--tx2);white-space:nowrap}
+.dk-sz b{font-weight:600;color:var(--tx)}
+.dk-go{justify-self:end;font:inherit;font-size:10px;color:var(--tx3);background:none;
+  border:1px solid color-mix(in srgb,var(--tx3) 30%,transparent);border-radius:5px;
+  padding:0 5px;cursor:pointer;line-height:15px}
+.dk-go:hover{color:var(--pri);border-color:var(--pri)}
+.dk-nm.dir{cursor:pointer}
+.dk-nm.dir:hover span{color:var(--pri)}
+.dk-note{font-size:10.5px;color:var(--tx3);margin:6px 0 0}
+.dk-empty{color:var(--tx3);font-size:11.5px;padding:14px 0;text-align:center}
+/* 安装盘（.dmg）：不是版本历史，是装完没推出的三个安装包。标出来 + 给个推出键。 */
+.wl-view [data-dkvol].dmg{color:color-mix(in srgb,var(--warn) 75%,var(--tx3))}
+.dk-dmg{font-style:normal;font-size:9.5px;line-height:1;margin-left:4px;padding:1px 3px;
+  border-radius:4px;background:color-mix(in srgb,var(--warn) 18%,transparent);
+  color:var(--warn);vertical-align:1px}
+.dk-ej{font:inherit;font-size:10.5px;color:var(--warn);background:none;cursor:pointer;
+  border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);border-radius:6px;
+  padding:1px 6px;margin-left:6px;line-height:15px}
+.dk-ej:hover{background:color-mix(in srgb,var(--warn) 12%,transparent)}
+.msq{display:flex;gap:8px;align-items:center;flex:0 0 auto}.msq input{flex:1 1 auto;min-width:90px;max-width:240px;font:inherit;font-size:11.5px;color:var(--tx);
+  background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:4px 9px;outline:none}
+.msq input:focus{border-color:var(--pri);background:var(--card)}
+.msq input::placeholder{color:var(--tx3)}
+.msq .n{font-size:10.5px;color:var(--tx3);white-space:nowrap;font-variant-numeric:tabular-nums}
+/* 清单自己滚，不让整个 tab 滚：否则底部那行说明会被推到 78 个应用之后，
+   滚到底才看得见；服务 tab 那 33 行摊在 .hwb 里还会被 gap:9px 撑成两倍行距 */
+.mslist{display:flex;flex-direction:column;gap:0;flex:1 1 auto;min-height:0;overflow:auto;
+  margin-top:-2px}
+.card[data-card="mspec"] .hw-note{flex:0 0 auto;border-top:1px solid var(--line);
+  padding-top:7px;margin-top:0}
+/* Token 档底部四格：输入 / 输出 / 缓存命中 / 轮次。进程卡只有 5 个模型，
+   不补这一行，巡检页里这张卡会比邻居矮一大截（grid 等高，白留一片） */
+.hw-toksum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:2px}
+.hw-toksum div{display:flex;align-items:baseline;gap:6px;min-width:0;
+  border:1px solid var(--line);border-radius:10px;background:var(--card2);padding:8px 10px}
+.hw-toksum b{font-size:16px;font-weight:680;letter-spacing:-.03em;color:var(--tx);
+  font-variant-numeric:tabular-nums;line-height:1.1;white-space:nowrap}
+.hw-toksum span{font-size:10.5px;color:var(--tx3);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+@container (max-width:560px){.hw-toksum{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* 花费与用量：这张卡里的响应式规则全是 @container（四格汇总、额度行少两列），
+   但卡片本身没声明容器 —— CSS 一直匹配不上，窄卡里该收的没收。补上。 */
+.card[data-card="hwtok"]{container-type:inline-size}
+/* 卡片高度是整格定死的（本机工作页 6×7 那道格子）：让卡片变成竖向 flex，
+   body 自己 flex:1 撑满并滚 —— 内容一多也不会把卡片撑出格子被裁掉。 */
+.card[data-card="hwtok"]{display:flex;flex-direction:column}
+/* 模型与 Agent 速查（2026-11-21）：先是卡底的常驻面板，用户要求「跟花费、用量
+   并列」，于是改成第五个 tab，这里只剩清单本身的样式。
+   段标题 sticky：从模型段滚进 Agent 段时，还能知道自己在看哪一段。 */
+/* 段标题不 sticky：sticky 的背景只盖住自己那 30px，条目滚过时会在标题下方露出
+   半截（名字被遮、简介下半行还在），看着像排版坏了。整张表就两段、列表又短，
+   让它跟着内容一起滚更干净。 */
+.hw-gl-sec{display:flex;align-items:baseline;gap:7px;
+  padding:8px 0 4px;font-size:10.5px;font-weight:640;
+  color:var(--tx3);letter-spacing:.02em}
+.hw-gl-sec em{font-style:normal;font-weight:500;opacity:.8}
+.hw-gl-i{display:grid;grid-template-columns:minmax(0,1fr) max-content;
+  align-items:baseline;gap:1px 10px;padding:6px 0;border-top:1px solid var(--line)}
+.hw-gl-n{display:flex;align-items:baseline;gap:7px;min-width:0}
+.hw-gl-n b{font-weight:600;font-size:12px;color:var(--tx);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hw-gl-n i{font-style:normal;flex:0 0 auto;font-size:9.5px;font-weight:600;
+  padding:1px 5px;border-radius:4px;background:var(--line);color:var(--tx2);white-space:nowrap}
+.hw-gl-v{font-size:10.5px;color:var(--tx3);white-space:nowrap;text-align:right;
+  line-height:1.5;font-variant-numeric:tabular-nums}
+.hw-gl-d{grid-column:1/-1;font-size:10.5px;color:var(--tx2);line-height:1.5}
+/* 免费档 / 未定价 / 没跑过的：整条压暗一档，别跟「正在花钱的」同样重 */
+.hw-gl-i.off .hw-gl-n b{color:var(--tx2)}
+.hw-gl-i.off .hw-gl-n i{opacity:.7}
+@container (max-width:520px){
+  .hw-gl-n b{font-size:11.5px}
+  .hw-gl-v{font-size:10px}
+  .hw-gl-d{font-size:10.5px}
+  /* 窄卡卡头已经被时间范围占满，再加「17 个模型 · 7 个 Agent」会把标题挤成两行；
+     数量在 tab 里的两段标题上写清了，这里藏掉。 */
+  #hwgStat{display:none}
+}
+/* 额度中断：一行一次事件 —— 时间 / 类型 / 哪个活被打断 / 什么时候重置。
+   窄卡把重置时间藏掉（那一列是「以后」的信息，项目名是「当时」的信息，后者更重要）。 */
+.hwq-list{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;
+  overflow:auto;overscroll-behavior:contain;
+  /* 列表能滚时，底部那半行淡出 —— 不然看着像被卡片切掉了半条 */
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 16px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 16px),transparent)}
+/* 列表自己滚，底部那行说明才不会被 14 条事件推出可视区 */
+#hwqBody{overflow:hidden}
+.hwq-row{display:grid;grid-template-columns:76px max-content minmax(0,1fr) max-content;
+  align-items:center;gap:8px;padding:5px 2px;border-bottom:1px solid var(--line);font-size:11px}
+.hwq-row:last-child{border-bottom:0}
+.hwq-t{font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.hwq-b{font-size:9.5px;font-weight:640;padding:1.5px 6px;border-radius:5px;white-space:nowrap}
+/* tab 上的小点：最近一周有「积分花完」才亮 —— 那种要花钱才能解，别让人不知道 */
+.hwq-dot{display:inline-block;width:5px;height:5px;border-radius:50%;
+  background:var(--bad);margin-left:4px;vertical-align:2px}
+.hwq-row.credit .hwq-b{color:var(--bad);background:var(--bad-soft)}
+.hwq-row.quota .hwq-b{color:var(--warn);background:var(--warn-soft)}
+/* 队列满 / 模型不可用 / 网络中断：都会自己好，用中性色，别跟「要花钱」的抢眼 */
+.hwq-row.hwq-mute .hwq-b{color:var(--tx3);background:var(--line)}
+/* 模型切换：不是中断，是「换个模型接着干」，跟错误区分开。
+   「均衡 → DeepSeek-V4.1-Flash」比会话标题长得多，两个都在 hwq-p 里抢宽度会被
+   压成 0 —— 让它独占第一行（flex-basis:100%），标题和项目落到第二行，行高多 3px 换清晰。 */
+.hwq-row.hwq-sw .hwq-b{color:var(--tx2);background:var(--line);font-weight:600}
+.hwq-row.hwq-sw .hwq-p{row-gap:1px}
+.hwq-row.hwq-sw .hwq-p b{flex:1 1 100%;color:var(--tx2)}
+.hwq-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 7px;min-width:0}
+.hwq-p b{font-weight:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;color:var(--tx2)}
+.hwq-p i{font-style:normal;flex:0 0 auto;font-size:10px;color:var(--tx3)}
+/* 改过名的任务：写现名，后面括号里带当时那个名字。放不下就换行，不截断成「（原…」 */
+.hwq-p i.was{flex:0 1 auto;min-width:0;max-width:100%;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;margin-left:-3px}
+/* 会话在 app 里删了：名字灰掉，后面挂个「已删除」—— 日志还在，账还得留。
+   别用删除线：11px 的中文被一条线穿过就认不出字了，标签本身已经说清。 */
+.hwq-p b.del{color:var(--tx3)}
+.hwq-p i.gdel{font-size:9.5px;line-height:1.6;padding:0 5px;border-radius:4px;
+  background:var(--line);color:var(--tx2);font-weight:600}
+.hwq-p i.prj{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;max-width:40%;opacity:.85}
+.hwq-r{font-size:10px;color:var(--tx3);white-space:nowrap}
+.hwq-alert{font-size:11px;color:var(--bad);background:var(--bad-soft);
+  border-radius:8px;padding:7px 10px}
+/* 项目路径是最先让位的：截断成「WorkBuddy/spaces/2026_11_20…」等于没有信息量 */
+@container (max-width:660px){.hwq-p i.prj{display:none}}
+@container (max-width:560px){
+  .hwq-row{grid-template-columns:68px max-content minmax(0,1fr);gap:6px}
+  .hwq-r{display:none}
+}
+/* 规格 tab 底部那三格：装了应用 / 命令 / 服务各多少，点一下跳到对应 tab */
+.msov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:2px}.msov button{display:flex;align-items:baseline;gap:6px;min-width:0;text-align:left;
+  border:1px solid var(--line);border-radius:10px;background:var(--card2);
+  padding:8px 10px;font:inherit;color:var(--tx2);cursor:pointer}
+.msov button:hover{border-color:var(--pri-line);background:var(--card)}
+.msov b{font-size:19px;font-weight:680;letter-spacing:-.03em;color:var(--tx);
+  font-variant-numeric:tabular-nums;line-height:1.1}
+.msov span{font-size:10.5px;color:var(--tx3);white-space:nowrap}
+.msov em{font-style:normal;margin-left:auto;font-size:10px;color:var(--tx3);white-space:nowrap}
+.msov button:hover em{color:var(--pri)}
+.msgrp{display:flex;align-items:center;gap:7px;font-size:10px;color:var(--tx3);
+  padding:4px 0 3px;letter-spacing:.03em}
+.msgrp b{color:var(--tx2);font-weight:600;letter-spacing:0;font-size:10.5px}
+.msgrp u{flex:1 1 auto;height:1px;background:var(--line);text-decoration:none}
+.msrow{display:flex;align-items:center;gap:8px;padding:3.5px 0;font-size:11.5px;min-width:0;
+  border-bottom:1px solid var(--line2)}
+.msrow:last-child{border-bottom:0}
+.msrow .dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:var(--line2);
+  box-shadow:inset 0 0 0 1px var(--line)}
+.msrow .dot.on{background:var(--ok);box-shadow:0 0 0 2.5px color-mix(in srgb,var(--ok) 16%,transparent)}
+.msrow .n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2)}
+.msrow .v{margin-left:auto;flex:0 0 auto;color:var(--tx3);font-size:10.5px;
+  font-variant-numeric:tabular-nums;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msrow .tag{flex:0 0 auto;font-size:9.5px;color:var(--pri);background:var(--pri-soft);
+  border-radius:5px;padding:1px 5px;line-height:1.4}
+.msrow .tag.brew{color:var(--ok);background:var(--ok-soft)}
+.msrow em{font-style:normal;color:var(--tx3);font-size:10.5px;flex:0 0 auto}
+.msempty{color:var(--tx3);font-size:11px;padding:8px 0}
+}
+.hw-rng .hw-rg:hover:not(.on){color:var(--tx)}
+/* 花费 / 用量 两个 tab（2026-11-21 合并卡）。分段控件直接复用 .wl-view 的样子，
+   这里只给它一层位置：卡头下面、正文上面，左边不留白。 */
+.hw-tabbar{padding:8px 13px 0;display:flex}
+.hw-tabbar .wl-view button{padding:0 11px}
+/* 「24 小时」那张图按「某一天 0-23 点」画，日期在图上自己翻，卡头的时间范围 chip
+   在这档没有意义 —— 藏掉，免得以为点 30 天就会画 30 天，比留着一个点了没反应的
+   按钮诚实（本机工作页和巡检页各有一份，只藏这张卡的）。 */
+#hwRng2.off{display:none}
+/* 24 小时：横轴刻度与图例都是 HTML，不放进 SVG —— 那张图用 preserveAspectRatio="none"
+   横向拉满卡片，SVG 里的字会被一起拉扁。 */
+.hwh-m{display:inline-flex;gap:2px;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.hwh-m button{border:0;background:none;color:var(--tx3);font:inherit;font-size:10px;
+  padding:1px 7px;cursor:pointer;line-height:16px}
+.hwh-m button.on{background:var(--pri);color:#fff}
+/* 日期条：一张图看一天，日期得能往回翻 —— 只能看今天等于没有历史。
+   翻的是「有账的日子」（后端聚合出来的日期表），中间断档就直接跳到上一个有数据的天。 */
+.hwh-d{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:11px;color:var(--tx2)}
+.hwh-d button{flex:0 0 auto;width:22px;height:20px;padding:0;border:1px solid var(--line);
+  border-radius:7px;background:var(--card2);color:var(--tx2);font:inherit;line-height:1;
+  cursor:pointer;transition:border-color .15s var(--ease),color .15s var(--ease)}
+.hwh-d button:hover:not(:disabled){border-color:var(--pri-line);color:var(--pri)}
+.hwh-d button:disabled{opacity:.32;cursor:default}
+.hwh-d b{font-weight:640;font-variant-numeric:tabular-nums;letter-spacing:.2px}
+/* 「回到今天」跟着日期条走，别再挂到行末：原来 margin-left:auto 把它推到右边，
+   跟箭头隔着一整行空白，看着像两个不相干的东西。 */
+.hwh-d .hwh-today{width:auto;height:20px;padding:0 8px;margin-left:2px;font-size:10.5px;
+  color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
+.hwh-x{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:0;margin-top:-2px}
+.hwh-x span{font-size:7.5px;color:var(--tx3);text-align:center;font-variant-numeric:tabular-nums}
+/* 卡片高度是跟「花费」那档共用的，24 小时这档内容更矮 —— 让图去吃掉多出来的高度，
+   而不是在底下留一块白（svg 用 preserveAspectRatio="none"，拉高不会变形）。 */
+.hw-chart.hwh{flex:1 1 auto;min-height:0}
+.hw-chart.hwh .box{flex:1 1 auto;min-height:96px;display:flex;position:relative}
+.hw-chart.hwh .box svg{height:100%!important;min-height:0}
+.hwh-max{position:absolute;left:1px;top:-1px;font-size:7.5px;color:var(--tx3);
+  font-variant-numeric:tabular-nums;pointer-events:none}
+.hwh-leg{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:10px;color:var(--tx2)}
+.hwh-leg .hleg{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.hwh-leg .hleg i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
+.hwh-leg .hleg b{font-weight:600;color:var(--tx3);font-variant-numeric:tabular-nums}
+@container (max-width:560px){
+  .hwh-x span:nth-child(2n){visibility:hidden}
+  .hwh-leg{gap:2px 10px}
+}
+/* 口袋卡切到「脚本」tab：任务那一套（筛选条 / 表头 / 列表 / 页脚）整组 hidden。
+   .wl-bar 自己是 display:flex，[hidden] 的 display:none 会被它打败，所以要 !important。 */
+.wlog > [hidden]{display:none!important}
+/* .hwb 自己写了 display:flex，会让 [hidden] 的 display:none 失效 ——
+   切 tab 靠 hidden 属性，所以得把这条优先级补回来。 */
+.hwb[hidden]{display:none!important}
+.card-h .r [hidden]{display:none!important}
+.card-h .hl{font-size:11px;font-weight:500;color:var(--tx3);text-decoration:none;margin-right:9px}
+.card-h .hl:hover{color:var(--pri)}
+.hwb{padding:11px 13px 10px;display:flex;flex-direction:column;gap:9px;flex:1 1 auto;min-height:0;overflow:auto}
+/* 指标格：四格一排，大数在上、说明在下，进度条压底 */
+.hw-kpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}
+@media (max-width:860px){.hw-kpi{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.hw-k{border:1px solid var(--line);border-radius:10px;background:var(--card2);
+  padding:8px 10px 27px;min-width:0;position:relative;overflow:hidden}
+.hw-k .k{font-size:10.5px;color:var(--tx3);letter-spacing:.03em}
+.hw-k .v{font-size:23px;font-weight:690;letter-spacing:-.03em;line-height:1.14;font-variant-numeric:tabular-nums}
+.hw-k .v small{font-size:10.5px;font-weight:520;color:var(--tx3);margin-left:2px;letter-spacing:0}
+.hw-k .meta{font-size:9.5px;color:var(--tx3);margin-top:3px;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.hw-k .mb{height:3px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:6px}
+.hw-k .mb u{display:block;height:100%;border-radius:2px;background:var(--pri)}
+.hw-k.warn .v{color:var(--warn)}
+.hw-k.warn .mb u{background:var(--warn)}
+.hw-k.bad .v{color:var(--bad)}
+.hw-k.bad .mb u{background:var(--bad)}
+/* 指标格底缘那条迷你折线：这是 8775 那页有的东西，并进工作台时漏画了。
+   绝对定位压在卡片下沿（下面那 27px 内边距就是给它留的），不挤文字。
+   26px + 0.34 是旧页原样的两道数字：太矮显不出形状，太高就顶到 meta 那行；
+   透明度再往上加一点就从「一点点透明」变成一根实线，跟数字抢注意力。 */
+.hw-k .spk{position:absolute;left:0;right:0;bottom:0;height:26px;opacity:.34;
+  pointer-events:none;color:var(--pri)}
+.hw-k .spk svg{width:100%;height:26px;display:block}
+.hw-k.warn .spk{color:var(--warn)}
+.hw-k.bad .spk{color:var(--bad)}
+/* 进程行前面那颗应用图标：.app 用真图标，系统/内核/脚本按类别给个图形 */
+/* 2026-11-21 加了维度切换：一行只报「当前选中的那个维度」，所以右边只剩一列数字
+   （CPU 那列 + 内存那列并成同一格），条形长度也按这个维度归一化 —— 六列并排
+   在半宽卡里会挤成一团。 */
+.hr-p.hwp .row{grid-template-columns:18px minmax(88px,190px) minmax(56px,1fr) 62px;gap:7px}
+/* 图上那一块不参与「剩余高度均分」：两个 .hwb 都是 flex:1 的话，卡片比内容高时
+   空白会平分成两半，图例和排行之间就空出一大条。图按内容高度，剩的都归排行。 */
+.hwb.hwp-c{flex:0 0 auto;overflow:visible;padding-bottom:0}
+.hr-p.hwp .row span.v{text-align:right;font-size:10.5px;color:var(--tx2);white-space:nowrap}
+/* 身份徽标：软件 / 大模型 / 进程共用同一套网格（18 / 15 / 13px）、同一套
+   底色规则（同色 15% 底 + 同色 26% 描边），深浅主题都只剩一个色相在说话 */
+.idb{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;flex:0 0 auto;
+  background:color-mix(in srgb,var(--c,var(--pri)) 15%,transparent);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c,var(--pri)) 26%,transparent);
+  color:var(--c,var(--pri));overflow:hidden;font-weight:700;font-size:8.5px;line-height:1;
+  font-family:inherit;letter-spacing:-.02em}
+.idb img{width:100%;height:100%;object-fit:contain;display:block}
+/* 贴真图标时不要再垫色块：WorkBuddy / TRAE 的 .app 图标自己是圆角方块，
+   底下再压一层品牌色，四角会露出四个色尖（跟进程榜 .plogo.img 同一条规则） */
+.idb.has-img{background:none;box-shadow:none}
+.idb svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+.idb b{font:inherit}
+.idb.sm{width:15px;height:15px;border-radius:4px;font-size:7.5px}
+.idb.sm svg{width:10px;height:10px}
+.idb.xs{width:14px;height:14px;border-radius:4px;font-size:6.8px;letter-spacing:-.03em}
+.idb.xs svg{width:9px;height:9px}
+/* 品牌色是一对（--mc 白天 / --mcd 深色）。这三处以前只取了 --mc，深色主题里
+   名字就一直是「白天的深色」—— 压在本就深的卡面上，读起来发灰。补上深色那一半。 */
+html[data-theme="dark"] .whost .wh-s.tool{color:var(--mcd,var(--tx2))}
+html[data-theme="dark"] .wh-fmeta .wh-c{color:var(--mcd,var(--tx2))}
+html[data-theme="dark"] .hw-tbl .hw-mdl{color:var(--mcd,var(--tx))}
+.hw-own{font-size:9.5px;color:var(--tx3);margin-left:5px;font-weight:400}
+/* 进程行上的 token 标注：只有真会调用模型的那一两个进程有（会话日志按客户端记
+   token，按 pid 归不了），所以给得深一档，别跟「谁的进程」那种灰注一样轻 */
+.hw-own.tok{color:var(--tx2);font-variant-numeric:tabular-nums}
+/* 类别筛选条（模型/模式/专家/工具/连接器/技能/子代理/脚本）：跟客户端 chips
+   分两行，中间一条虚分隔，别让人以为它们是同一组单选 */
+.hw-kinds{margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)}
+.hw-kinds .hw-chip{padding:1px 8px;font-size:10.5px}
+.hw-kinds .hw-chip.off{opacity:.5;text-decoration:line-through}
+/* 近两小时 CPU 多折线 */
+.hw-ml{display:flex;flex-direction:column;gap:5px;min-height:0}
+.hw-ml svg{width:100%;display:block;color:var(--tx3)}
+.hw-ml .lg{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:10px;color:var(--tx3)}
+.hw-ml .lg span{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%}
+/* 长进程名（Google Chrome for Testing Helper…）会把图例顶出卡边，截断比换行干净 */
+.hw-ml .lg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hw-ml .lg i{width:7px;height:7px;border-radius:2px;flex:0 0 auto}
+.hw-note{font-size:10.5px;color:var(--tx3);display:flex;gap:3px 14px;flex-wrap:wrap;
+  font-variant-numeric:tabular-nums;align-items:center}
+.hw-note b{color:var(--tx2);font-weight:600}
+/* 谁在干活：客户端一张折起来的小账，类别（模型/工具/专家…）各一行 */
+.hw-cl{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--card);flex:0 0 auto}
+.hw-clh{display:flex;align-items:center;gap:9px;padding:7px 10px;cursor:pointer;background:var(--card2);
+  user-select:none}
+.hw-clh:hover{background:var(--chip)}
+.hw-clh .nm{font-size:12.5px;font-weight:620;display:flex;align-items:baseline;gap:6px;min-width:0;
+  overflow:hidden;white-space:nowrap}
+.hw-clh .nm small{font-size:10px;color:var(--tx3);font-weight:400}
+.hw-clh .v{margin-left:auto;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums;
+  white-space:nowrap;flex:0 0 auto}
+.hw-clh .v b{color:var(--tx);font-weight:650;font-size:11.5px}
+.hw-clh .arw{font-size:8px;color:var(--tx3);transition:transform .15s var(--ease);flex:0 0 auto}
+.hw-cl.open .hw-clh .arw{transform:rotate(90deg)}
+.hw-clsum{display:none;padding:0 10px 7px 39px;font-size:10.5px;color:var(--tx3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hw-cl:not(.open) .hw-clsum{display:block}
+.hw-clb{display:none;padding:2px 10px 8px}
+.hw-cl.open .hw-clb{display:block}
+.hw-kg{margin-top:4px}
+.hw-kgh{display:flex;align-items:center;gap:6px;padding:3px 0;cursor:pointer;font-size:10px;color:var(--tx3);
+  user-select:none}
+.hw-kgh i{font-style:normal;font-size:9.5px;padding:1px 6px;border-radius:5px;background:var(--chip);
+  color:var(--tx2);flex:0 0 auto}
+.hw-kgh i.model{background:var(--pri-soft);color:var(--pri)}
+.hw-kgh i.expert{background:var(--ok-soft);color:var(--ok)}
+.hw-kgh b{font-weight:600;color:var(--tx3);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.hw-kgh .ln{flex:1 1 auto;height:1px;background:var(--line2)}
+.hw-kgh em{font-style:normal;font-size:8px;transition:transform .15s var(--ease);flex:0 0 auto}
+.hw-kg.open .hw-kgh em{transform:rotate(180deg)}
+.hw-kgb{display:none;padding-top:2px}
+.hw-kg.open .hw-kgb{display:block}
+.hw-krow{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 54px minmax(0,92px);gap:8px;
+  align-items:center;padding:3px 0;font-size:11.5px}
+.hw-krow .kbg{position:absolute;left:0;top:2px;bottom:2px;border-radius:4px;background:var(--pri-soft);
+  pointer-events:none}
+.hw-krow .kn{position:relative;display:flex;align-items:center;gap:5px;min-width:0;color:var(--tx2)}
+.hw-krow .kn .knm{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hw-krow .kn .kfail{font-size:10px;color:var(--bad);margin-left:5px;flex:0 0 auto}
+.hw-krow .kc{position:relative;text-align:right;color:var(--tx3);font-size:10.5px;
+  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* token 折算：一个大数 + 一张按模型的明细表 */
+.hw-big{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.hw-big .n{font-size:29px;font-weight:700;letter-spacing:-.035em;line-height:1;
+  color:var(--pri);font-variant-numeric:tabular-nums}
+.hw-big .l{font-size:10.5px;color:var(--tx3)}
+.hw-big .why{font-size:10px;color:var(--tx3);margin-left:auto}
+/* 「用量」档顶上那三格提示词账：平均每条多少字 / 一共多少条 / 活跃几天。
+   数据是 /api/overview 的 prompts 段，跟详情页「提示词」那一页同一份聚合。 */
+.hw-prm{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;
+  padding:9px 11px;border:1px solid var(--line);border-radius:11px;background:var(--card2)}
+.hw-prm>div{min-width:0}
+.hw-prm b{display:block;font-size:17px;font-weight:700;letter-spacing:-.025em;
+  color:var(--tx);line-height:1.2;font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hw-prm b em{font-style:normal;font-size:10px;font-weight:600;color:var(--tx3);margin-left:2px}
+.hw-prm i{display:block;font-style:normal;font-size:10px;color:var(--tx3);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:520px){
+  .hw-prm{gap:6px;padding:8px}
+  .hw-prm b{font-size:15px}
+}
+/* 提示词那张卡：跟 hwtok 一样走竖向 flex，body 撑满后自己滚 */
+.card[data-card="hwprm"]{container-type:inline-size;display:flex;flex-direction:column}
+
+/* ---- 逐日 / 逐时那七张（2026-11-25）----
+   都只有一条主图 + 一句读数，所以共用一套很薄的版式：顶上一句大头，
+   底下一排柱子或格子。不引第二套配色，全靠 --pri 的深浅表达多寡。 */
+.card[data-card="hwcal"],.card[data-card="hwhod"],.card[data-card="hwscreen"],
+.card[data-card="hwphr"],.card[data-card="hwlink"],.card[data-card="hwptok"],
+.card[data-card="hwpsec"]{container-type:inline-size;display:flex;flex-direction:column}
+.hs-top{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;flex:0 0 auto}
+.hs-top .n{font-size:19px;font-weight:700;letter-spacing:-.03em;line-height:1;
+  color:var(--pri);font-variant-numeric:tabular-nums}
+.hs-top .n em{font-style:normal;font-size:10px;font-weight:600;color:var(--tx3);margin-left:3px}
+.hs-top .s{font-size:10.5px;color:var(--tx3);line-height:1.45}
+/* 日历格：26 列 × 7 行，列宽自己分，行高也自己分 —— 卡多高就铺多满 */
+.cal-grid{display:flex;gap:3px;flex:1 1 auto;min-height:0;overflow:hidden}
+.cal-w{display:flex;flex-direction:column;gap:3px;flex:1 1 0;min-width:0}
+.cal-c{flex:1 1 0;min-height:4px;border-radius:2px;background:var(--pri);opacity:.07}
+.cal-c.off{background:var(--line2);opacity:1}
+/* 24 小时柱：每根柱子上下两段（AI / 人），高度按当小时合计占峰值的比例 */
+.hs-bars{display:flex;align-items:flex-end;gap:3px;flex:1 1 auto;min-height:0;
+  padding-top:2px;overflow:hidden}
+.hs-bar{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;
+  height:100%;border-radius:2px 2px 0 0;overflow:hidden;position:relative}
+.hs-bar>i{display:block;width:100%;flex:0 0 auto}
+.hs-bar .a{background:var(--pri);opacity:.85}
+.hs-bar .h{background:var(--pri);opacity:.32}
+.hs-bar .g{background:var(--line2);opacity:1}
+.hs-bar.idle>i{background:var(--line2);opacity:1}
+.hs-x{display:flex;justify-content:space-between;font-size:9px;color:var(--tx3);
+  font-variant-numeric:tabular-nums;flex:0 0 auto}
+/* 屏幕时间 / 每条耗时：一行应用 = 名字 + 长条 + 时长 */
+.hs-rows{display:flex;flex-direction:column;gap:5px;flex:1 1 auto;min-height:0;overflow:auto}
+.hs-grp{font-size:9.5px;color:var(--tx3);letter-spacing:.04em;margin:3px 0 -1px}
+.hs-grp:first-child{margin-top:0}
+.hs-row{display:grid;grid-template-columns:minmax(52px,92px) minmax(0,1fr) auto;gap:8px;
+  align-items:center;font-size:10.5px;min-width:0}
+.hs-row .nm{color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-row .bb{height:7px;border-radius:999px;background:var(--line2);overflow:hidden;min-width:0}
+.hs-row .bb>i{display:block;height:100%;border-radius:999px;background:var(--pri);opacity:.72}
+.hs-row .vv{color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:520px){
+  .hs-row{grid-template-columns:minmax(44px,74px) minmax(0,1fr) auto}
+}
+.hw-prm-x{display:flex;justify-content:space-between;font-size:9px;color:var(--tx3);
+  font-variant-numeric:tabular-nums}
+.hw-tbl{width:100%;border-collapse:collapse;font-size:11px;font-variant-numeric:tabular-nums}
+.hw-tbl th{font-weight:520;color:var(--tx3);font-size:10px;text-align:right;padding:0 0 5px;
+  border-bottom:1px solid var(--line2);white-space:nowrap}
+.hw-tbl th:first-child{text-align:left}
+.hw-tbl td{padding:4px 0;text-align:right;color:var(--tx2);border-bottom:1px solid var(--line2);
+  white-space:nowrap}
+.hw-tbl td:first-child{text-align:left;color:var(--tx);max-width:170px;overflow:hidden;
+  text-overflow:ellipsis}
+.hw-tbl tr:last-child td{border-bottom:0}
+.hw-tbl .dash{color:var(--tx3);opacity:.7}
+/* 模型名：徽标 + 名字，名字用模型品牌色（跟进程卡 / 谁在干活同一个色） */
+.hw-tbl .hw-mdl{display:inline-flex;align-items:center;gap:5px;max-width:100%;vertical-align:-3px;
+  color:var(--mc,var(--tx))}
+.hw-tbl .hw-mdl em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 任务清单：第二列左对齐并吃满剩余宽度，长了省略 */
+.hw-tbl.tw th:nth-child(2){text-align:left}
+.hw-tbl.tw td:nth-child(2){text-align:left;max-width:0;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;padding-right:12px}
+.hw-tbl.tw td:first-child{max-width:none}
+.hw-tbl tbody tr:hover td{background:var(--card2)}
+.hw-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px}
+.hw-price{font-size:10px;color:var(--tx3);line-height:1.6;display:flex;flex-direction:column;gap:2px;
+  border-top:1px solid var(--line2);padding-top:7px}
+.hw-price .flag{color:var(--warn)}
+.hw-price .flag.ok{color:var(--ok)}
+/* Cherry Studio 的实付块：跟上面 WorkBuddy 的点数表**不是一个货币**，用一条分隔线
+   隔开，标题里直接写清付给谁、按什么价。 */
+.hw-ext{border-top:1px solid var(--line2);padding-top:8px}
+.hw-ext-h{display:flex;align-items:baseline;gap:7px;margin-bottom:4px}
+.hw-ext-h b{font-size:11.5px;font-weight:650;color:var(--tx)}
+.hw-ext-h i{font-style:normal;font-size:10px;color:var(--tx3)}
+.hw-ext-h span{margin-left:auto;font-size:13px;font-weight:650;color:var(--tx);
+  font-variant-numeric:tabular-nums}
+.hw-ext-n{font-size:10px;color:var(--tx3);line-height:1.6;margin-top:5px}
+/* ---- 计费账号（2026-11-21）----
+   为什么单开一张卡：百炼和硅基流动都有充值折扣、代金券、赠送额度、限时调价，
+   价表乘 token 算出来的钱跟账单永远对不齐。把账号录进来，余额和月度账单直接
+   问供应商要；本地估算留在旁边只当参照，差额一眼看得出。 */
+.card[data-card="hwbill"]{container-type:inline-size;display:flex;flex-direction:column}
+#hwbBody{overflow:hidden}
+.hwb-list{display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-height:0;overflow:auto;
+  overscroll-behavior:contain;
+  /* 能滚时底部淡出：四个账号刚好超出卡片高度，硬切一刀看着像排版坏了 */
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 14px),transparent);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 14px),transparent)}
+.hwb-acc{border:1px solid var(--line);border-radius:12px;background:var(--card2);
+  padding:8px 10px 7px}
+.hwb-acc.bad{border-color:color-mix(in srgb,var(--bad) 30%,var(--line))}
+.hwb-h{display:flex;align-items:center;gap:7px;min-width:0}
+.hwb-h b{font-size:12px;font-weight:650;color:var(--tx);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.hwb-h i{font-style:normal;font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:5px;
+  background:var(--line);color:var(--tx2);white-space:nowrap;flex:0 0 auto}
+.hwb-h .hwb-ts{margin-left:auto;font-size:10px;color:var(--tx3);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.hwb-h .hwb-ts.bad{color:var(--bad)}
+.hwb-acts{display:flex;gap:4px;flex:0 0 auto}
+.hwb-btn{border:1px solid var(--line);background:var(--card);border-radius:7px;
+  padding:2px 8px;font:inherit;font-size:10.5px;color:var(--tx2);cursor:pointer;line-height:1.6}
+.hwb-btn:hover{border-color:var(--pri-line);color:var(--pri)}
+.hwb-btn.pri{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri);font-weight:600}
+.hwb-btn.dang:hover{border-color:color-mix(in srgb,var(--bad) 40%,var(--line));color:var(--bad)}
+.hwb-btn[disabled]{opacity:.5;cursor:default}
+.hwb-kv{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 26px;margin-top:6px}
+.hwb-cell{display:flex;flex-direction:column;gap:1px;min-width:0}
+/* 两格之间一条竖线：余额 / 账单 / 估算 / 差额 是四种口径，不加分隔会读成一串数字 */
+.hwb-cell+.hwb-cell{border-left:1px solid var(--line);padding-left:26px}
+.hwb-cell span{font-size:9.5px;color:var(--tx3);white-space:nowrap}
+.hwb-cell b{font-size:14px;font-weight:660;letter-spacing:-.02em;color:var(--tx);
+  font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap}
+.hwb-cell small{font-size:9.5px;color:var(--tx3);white-space:nowrap}
+.hwb-cell.est b{color:var(--tx2);font-weight:600}
+/* 差额：对得上给绿，对不上给黄（不是红 —— 折扣本身是好事，只是估算不算数了） */
+.hwb-cell.gap.low b{color:var(--warn)}
+.hwb-cell.gap.eq b{color:var(--ok)}
+.hwb-foot{font-size:10px;color:var(--tx3);line-height:1.55;margin-top:5px;
+  display:flex;gap:4px 12px;flex-wrap:wrap}
+.hwb-foot .warn{color:var(--warn)}
+.hwb-foot .bad{color:var(--bad)}
+.hwb-bar{display:flex;align-items:center;gap:8px;flex:0 0 auto;padding-top:7px;
+  margin-top:1px;border-top:1px solid var(--line)}
+.hwb-bar span{font-size:9.5px;color:var(--tx3);margin-left:auto;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+/* 录入表单：供应商一行 chip，其余一行一个字段 */
+.hwb-form{display:flex;flex-direction:column;gap:7px;flex:1 1 auto;min-height:0;overflow:auto}
+.hwb-pv{display:flex;gap:5px;flex-wrap:wrap}
+.hwb-f{display:flex;align-items:center;gap:9px}
+.hwb-f label{flex:0 0 108px;font-size:10px;color:var(--tx3);text-align:right;line-height:1.35}
+.hwb-f input{flex:1 1 auto;min-width:0;height:28px;padding:0 9px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx);
+  font:inherit;font-size:11.5px;outline:none}
+.hwb-f input:focus{border-color:var(--pri);background:var(--card)}
+.hwb-f input::placeholder{color:var(--tx3)}
+.hwb-tip{font-size:10px;color:var(--tx3);line-height:1.6;padding-left:117px}
+.hwb-tip.bad{color:var(--bad)}
+.hwb-tip code{font-size:9.5px;background:var(--chip);padding:1px 4px;border-radius:4px}
+.hwb-empty{padding:14px 4px;display:flex;flex-direction:column;gap:8px;flex:1 1 auto;
+  justify-content:center;max-width:780px}
+.hwb-empty b{font-size:13px;color:var(--tx2);font-weight:640}
+.hwb-empty span{font-size:11px;color:var(--tx3);line-height:1.7}
+/* 空状态里那张「各家能读到什么」的小表：四列，金额列居中，钥匙列左对齐 */
+.hwb-need{display:grid;grid-template-columns:max-content 40px 64px minmax(0,1fr);
+  align-items:baseline;column-gap:14px;row-gap:3px;margin:2px 0 4px;max-width:560px}
+.hwb-need .h{font-size:9.5px;color:var(--tx3);letter-spacing:.02em;
+  border-bottom:1px solid var(--line);padding-bottom:3px}
+.hwb-need .c1{font-size:11px;color:var(--tx2);font-weight:600}
+.hwb-need .c2{font-size:10.5px;color:var(--tx3)}
+.hwb-need .yes{font-size:11px;color:var(--ok);text-align:center}
+.hwb-need .no{font-size:11px;color:var(--tx3);text-align:center}
+@container (max-width:560px){
+  .hwb-cell b{font-size:13px}
+  .hwb-f label{flex-basis:74px}
+  .hwb-tip{padding-left:95px}
+}
+.hw-ext-n b{color:var(--tx2);font-weight:600}
+.hw-ext-n .warn{color:var(--warn)}
+.hw-price code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;
+  background:var(--chip);padding:1px 5px;border-radius:4px}
+/* 今天内存曲线（2026-11-29）：左轴 MB、右轴 GB、500 MB 基准线。
+   两条量级差 20 倍的线画同一根轴，小的那条必然贴在轴底下 —— 所以整机走右轴。
+   颜色只在**这张卡**里定义：--c-* 那套是系统地图卡片私有的（不进全局 token），
+   这里借用不到，硬套会算成 none —— 线直接消失、圆点变黑。 */
+.card[data-card="hwmemday"]{--md-svc:#db2777;--md-app:#0e8ba8;--md-all:#64748b}
+:root[data-theme="dark"] .card[data-card="hwmemday"]{--md-svc:#f472b6;--md-app:#22d3ee;--md-all:#94a3b8}
+.md-nav{display:inline-flex;align-items:center;gap:1px;border:1px solid var(--line);
+  border-radius:7px;overflow:hidden;flex:0 0 auto}
+.md-nav button{font:inherit;font-size:10.5px;line-height:1;padding:4px 6px;background:none;
+  border:0;color:var(--tx3);cursor:pointer}
+.md-nav button:hover:not([disabled]){color:var(--tx);background:var(--chip)}
+.md-nav #mdDate{min-width:50px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.md-nav button[disabled]{opacity:.28;cursor:default}
+.md-day{display:flex;flex-direction:column;gap:6px;min-height:0}
+.md-day svg{display:block;width:100%;color:var(--tx3)}
+.md-lg{display:flex;gap:2px 14px;flex-wrap:wrap;font-size:10.5px;color:var(--tx3)}
+.md-lg span{display:inline-flex;align-items:center;gap:5px}
+.md-lg i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
+.md-lg em{font-style:normal;color:var(--tx2);font-variant-numeric:tabular-nums}
+.md-lg .md-k{color:var(--tx3);opacity:.8}
+/* 走势图：一张卡里三块（token 柱 / CPU 多线 / 机器线），各自独立滚 */
+.hw-chart{display:flex;flex-direction:column;gap:6px;min-height:0}
+.hw-chart .cap{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--tx3)}
+.hw-chart svg{width:100%;display:block;color:var(--tx3)}
+.hw-chart .box{flex:0 0 auto}
+.hw-legend{display:flex;gap:10px;flex-wrap:wrap;font-size:10px;color:var(--tx3)}
+.hw-legend span{display:inline-flex;align-items:center;gap:4px}
+.hw-legend i{width:7px;height:7px;border-radius:2px;background:currentColor}
+.hw-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.hw-chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 9px;
+  display:inline-flex;align-items:center;gap:4px;
+  font-size:11px;color:var(--tx3);cursor:pointer;font-family:inherit;line-height:1.5}
+.hw-chip:hover{border-color:var(--pri-line);color:var(--tx2)}
+.hw-chip.on{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri);font-weight:600}
+.hw-chip b{font-weight:600;margin-left:5px;font-variant-numeric:tabular-nums;opacity:.8}
+/* 本机工作页早先给这四张卡定过「半宽并排」——那时这页是两列、高度随内容。
+   2026-11-20 十六改之后这页也走首页那张方格纸，占几列一律由 data-w 说了算，
+   这条写死的 grid-column:auto 会把 data-w="6" 顶掉（实测宽度只剩一格），
+   所以整段撤掉：默认尺寸改由 PAGE_SZ.host 给，用户拖过之后照旧只认存档。 */
+.whost .wl-day{padding:9px 13px 2px}
+.wl-auto{font-size:11px;color:var(--tx3)}
+.wl-add{padding:0 15px;background:var(--card2)}
+.wl-form{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:9px 0 11px}
+/* hidden 属性自带的 display:none 会被上面的 display:flex 顶掉，必须显式写回来 */
+.wl-form[hidden]{display:none}
+.wl-form input[type=text]{
+  flex:1 1 220px;min-width:0;height:30px;padding:0 10px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx);
+  font-size:12.5px;font-family:inherit;outline:none;
+}
+.wl-form input[type=text]:focus{border-color:var(--pri);background:var(--card)}
+.wl-form select{
+  height:30px;padding:0 6px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card);color:var(--tx2);font-size:12px;font-family:inherit;outline:none;
+}
+.wl-form button{
+  height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card);font-size:12px;font-weight:560;color:var(--tx2);
+}
+.wl-form button:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.wl-form button.pri{background:var(--pri-solid);border-color:var(--pri-solid);color:#fff}
+.wl-form button.pri:hover{filter:brightness(1.06);color:#fff}
+
+/* —— 任务清单卡（2026-11-19 加）——
+   只列「有哪些任务」，不是执行记录。agent 分页 + 按日期归档的紧凑列表。 */
+.atk{display:flex;flex-direction:column;min-height:0}
+.atk-bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 13px;border-bottom:1px solid var(--line2);
+  align-items:center}
+/* agent 标签单独一层：切「列表/甘特」那个小开关要能贴到右边，不能被 flex-wrap 顶掉 */
+.atk-tabs{display:flex;flex-wrap:wrap;gap:6px;flex:1 1 auto;min-width:0}
+.atk-tabs:empty{flex:0 0 auto}
+.atk-tab{
+  display:inline-flex;align-items:center;gap:5px;height:25px;padding:0 9px;
+  border:1px solid var(--line);border-radius:13px;background:var(--card);
+  color:var(--tx2);font-size:11.5px;font-weight:560;font-family:inherit;cursor:pointer;
+  transition:background .14s,border-color .14s,color .14s;
+}
+.atk-tab:hover{border-color:var(--pri-line);color:var(--pri)}
+.atk-tab.on{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
+.atk-tab .d{width:6px;height:6px;border-radius:50%;background:var(--tx3)}
+.atk-tab.on .d{background:currentColor}
+.atk-tab .n{font-size:10px;opacity:.72;font-variant-numeric:tabular-nums}
+.atk-list{flex:1 1 auto;min-height:70px;max-height:340px;overflow:auto;padding:2px 0}
+.atk-day{
+  position:sticky;top:0;z-index:1;padding:5px 13px;font-size:10.5px;font-weight:700;
+  letter-spacing:.03em;color:var(--tx3);background:var(--card);border-bottom:1px solid var(--line2);
+  display:flex;align-items:center;gap:5px;
+}
+/* 当天合计 token：贴在日头右侧，跟左边「N 项」一左一右形成对照 */
+.atk-daytok{
+  margin-left:auto;font-size:9.5px;font-weight:600;letter-spacing:0;
+  color:var(--tx3);font-variant-numeric:tabular-nums;
+}
+.atk-row{
+  /* 六列：箭头 / 名字 / 跨天 / 轮数 / token / 来源 —— 少留一列，多的那个
+     （来源）会自己换到第二行去，看着像排版坏了 */
+  display:grid;grid-template-columns:var(--atk-cols,14px minmax(0,1fr) 50px 44px 62px 70px);
+  gap:7px;align-items:center;
+  padding:6px 13px 6px 9px;border-bottom:1px solid var(--line2);font-size:12px;
+  cursor:pointer;user-select:none;
+}
+.atk-row:hover{background:var(--card2)}
+.atk-row.on{background:var(--card2)}
+.atk-cv{font-size:9px;color:var(--tx3);transition:transform .14s;text-align:center;line-height:1}
+.atk-row.on .atk-cv{transform:rotate(90deg);color:var(--pri)}
+.atk-cv.off{opacity:.25}
+.atk-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx)}
+.atk-row.on .atk-name{font-weight:600}
+.atk-n{font-size:10px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 整组都没有 token 账（TRAE 这类对话库加密、只有命令证据）：token 那格不渲染，
+   列模板由 JS 换成五列（--atk-cols），这里不再用 CSS 兜 */
+.atk-head{display:none}
+.whost[data-view="tasks"] .atk-head:not([hidden]){display:grid}
+.atk-head{
+  grid-template-columns:var(--atk-cols,14px minmax(0,1fr) 50px 44px 62px 70px);gap:7px;
+  padding:4px 13px 4px 9px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);
+  background:var(--card2);font-size:9.5px;font-weight:600;color:var(--tx3);letter-spacing:.04em;
+}
+.atk-head .wht-h{position:relative;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:none}
+.atk-head .wht-h[data-num]{text-align:right}
+/* token：这条任务「这一天」烧了多少（不是整条任务累计 —— 同一条任务会挂在
+   好几个活跃日下面，写累计的话每天看到的都是同一个大数，看不出哪天贵）。
+   单位 tok 单独一层，窄卡里藏掉留数字，别把任务名挤没。 */
+.atk-tok{font-size:10px;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap;
+  text-align:right}
+.atk-tok i{font-style:normal;font-size:9px;opacity:.55;margin-left:1px}
+.atk-src{
+  flex:0 0 auto;font-size:10px;color:var(--tx3);border:1px solid var(--line);
+  border-radius:8px;padding:1px 6px;white-space:nowrap;
+}
+.atk-src.ocr{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
+.atk-kids{padding:2px 13px 8px 31px;background:var(--card2);border-bottom:1px solid var(--line2)}
+.atk-kid{display:grid;grid-template-columns:66px minmax(0,1fr);gap:8px;padding:3px 0;font-size:11.5px;
+  line-height:1.45;color:var(--tx2);border-bottom:1px dashed var(--line2)}
+.atk-kid:last-child{border-bottom:0}
+.atk-kid .t{color:var(--tx3);font-variant-numeric:tabular-nums;font-size:10.5px;padding-top:1px;white-space:nowrap}
+.atk-kid .x{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.atk-more{font-size:10.5px;color:var(--tx3);padding:4px 0 0}
+.atk-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 13px;border-top:1px solid var(--line2);
+}
+.atk-note{font-size:10px;color:var(--tx3);line-height:1.3}
+/* 「数据 03:31」：会话流水上次扫到几点。很久不动就是采集侧卡了，读失败染成警告色 */
+#atkScan{font-variant-numeric:tabular-nums}
+#atkScan.old{color:var(--warn)}
+.atk-empty{padding:18px 13px;text-align:center;color:var(--tx3);font-size:12px}
+/* 「数据源」：换台电脑装完第一件事就是查这个 —— 没数据到底是没装，
+   还是目录不对。只读一遍 stat，不解析内容。 */
+.atk-lnk{
+  border:0;background:transparent;padding:0;font:inherit;font-size:10px;
+  color:var(--tx3);cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;
+}
+.atk-lnk:hover{color:var(--pri)}
+.atk-srcbox{padding:7px 13px 9px;border-top:1px solid var(--line2);display:grid;gap:3px}
+.atk-srcrow{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:6px;
+  font-size:10.5px;color:var(--tx2);align-items:baseline}
+.atk-srcrow b{font-weight:600;color:var(--tx)}
+.atk-srcrow .p{color:var(--tx3);font-size:9.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atk-srcrow .n{color:var(--tx3);font-size:9.5px;font-variant-numeric:tabular-nums}
+.atk-srcrow.off b{color:var(--tx3);font-weight:400}
+/* 跨天标记：这条任务到底干了几天。清单按「活跃日」分组，同一条会在每一天
+   各出现一次，所以必须有个东西一眼说明「这是连续的、不是又开了个新任务」。 */
+.atk-span{
+  font-size:9.5px;padding:1px 5px;border-radius:999px;white-space:nowrap;
+  color:var(--pri);background:var(--pri-soft);border:1px solid var(--pri-line);
+  font-variant-numeric:tabular-nums;
+}
+.atk-span.q{color:var(--tx3);background:transparent;border-color:var(--line2)}
+/* 窄卡（手机 / 半格）里的任务清单：六列放不下，先让「来源」这一列退场，
+   再把 token 的单位收掉 —— 数字还在，任务名不至于被挤成「还是…」。
+   这些规则必须写在上面 .atk-row 之后：容器查询不提升特异性，同优先级是
+   后写的赢，写在前面等于没写。 */
+@container (max-width:560px){
+  .whost .atk-row{grid-template-columns:14px minmax(0,1fr) auto auto auto;gap:6px}
+  .atk-head{display:none!important}
+  .whost .atk-row .atk-src{display:none}
+  .whost .atk-row .atk-tok i{display:none}
+  .whost .atk-list.notok .atk-row{grid-template-columns:14px minmax(0,1fr) auto auto}
+  .whost .atk-day{font-size:10px}
+}
+/* 视图切换：列表 / 甘特。贴着卡片右上角，不占第二行。 */
+.atk-seg{display:inline-flex;border:1px solid var(--line2);border-radius:999px;overflow:hidden;
+  margin-left:auto;flex:0 0 auto}
+.atk-seg button{
+  border:0;background:transparent;color:var(--tx3);font:inherit;font-size:10.5px;
+  padding:2px 8px;cursor:pointer;line-height:1.5;
+}
+.atk-seg button.on{background:var(--pri-soft);color:var(--pri)}
+.atk-seg button:hover:not(.on){color:var(--tx)}
+/* —— 甘特 ——
+   一根条 = 一个任务，从它第一个活跃日画到最后一个。中间断掉的日子留空，
+   免得「断断续续干了一周」看起来像「连着干了一周」。 */
+.gt{display:flex;flex-direction:column;min-height:0}
+.gt-scroll{flex:1 1 auto;overflow:auto;max-height:340px;padding:0 0 6px}
+/* 列：任务名 / token（整条任务累计）/ 时间轴。
+   整组没有 token 账时（TRAE 只有命令证据）data-tok="0"，连这一列一起收掉，
+   否则每行名字和条之间会空出一条白。 */
+.gt-axis,.gt-row{display:grid;grid-template-columns:132px 54px minmax(0,1fr);align-items:center}
+#atkGantt[data-tok="0"] .gt-axis,
+#atkGantt[data-tok="0"] .gt-row{grid-template-columns:132px minmax(0,1fr)}
+.gt-axis{padding:6px 13px 3px;position:sticky;top:0;background:var(--card);z-index:2}
+.gt-axis .lab{font-size:9.5px;color:var(--tx3)}
+.gt-th{font-size:9px;font-weight:600;letter-spacing:.04em;color:var(--tx3);
+  text-align:right;padding:0 10px 0 0;line-height:14px}
+.gt-tok{font-size:10.5px;text-align:right;padding-right:10px;color:var(--tx3);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gt-tok.b{color:var(--tx2);font-weight:600}
+.gt-sum{font-size:9.5px;color:var(--tx3);font-variant-numeric:tabular-nums;margin-right:auto}
+#atkGantt[data-tok="0"] .gt-th,
+#atkGantt[data-tok="0"] .gt-tok{display:none}
+.gt-ticks{position:relative;height:14px;font-size:9px;color:var(--tx3);
+  font-variant-numeric:tabular-nums}
+.gt-ticks span{position:absolute;top:0;white-space:nowrap;font-size:8.5px;line-height:14px}
+.gt-ticks span.m{color:var(--tx2);font-weight:600}
+.gt-row{cursor:default}
+.gt-row:hover{background:var(--card2)}
+.gt-row.on{background:var(--card2)}
+.gt-name{
+  font-size:11.5px;padding:3px 8px 3px 13px;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;color:var(--tx);
+}
+.gt-row.on .gt-name{font-weight:600;color:var(--pri)}
+.gt-track{
+  display:grid;gap:0;padding:3px 13px 3px 0;position:relative;
+}
+.gt-cell{height:14px;border-radius:0;background:transparent}
+.gt-cell.d{background:var(--pri);opacity:.34}
+.gt-cell.d.a1{opacity:.55}
+.gt-cell.d.a2{opacity:.75}
+.gt-cell.d.a3{opacity:.95}
+/* 只知道首末、中间不确定的（TRAE 项目会话）：画斜纹，别冒充精确 */
+.gt-cell.f{background:repeating-linear-gradient(45deg,var(--pri) 0 2px,transparent 2px 5px);opacity:.3}
+/* 一段连续的日子：只有两头圆角，中间两天接缝处不分开，看着是一根条 */
+.gt-cell.bs{border-radius:3px 0 0 3px}
+.gt-cell.be{border-radius:0 3px 3px 0}
+.gt-cell.bs.be{border-radius:3px}
+.gt-cell.now{box-shadow:inset 0 0 0 1.5px var(--pri)}
+.gt-axis .gt-track{padding-top:0}
+.gt-wins{display:flex;gap:4px;padding:0 0 4px;justify-content:flex-end}
+.gt-wins button{
+  border:1px solid var(--line2);background:transparent;color:var(--tx3);border-radius:999px;
+  font:inherit;font-size:10px;padding:1px 7px;cursor:pointer;
+}
+.gt-wins button.on{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
+
+/* —— 母任务卡（2026-11-25）——
+   「任务清单」那张卡的母任务口径：会话按 WorkBuddy 的空间（侧栏那个分组）归并，
+   空间就是母任务，名下十几条会话是子任务，子任务再展开是那里面说过的话。
+   六个视角（列表 / 甘特 / 消耗 / 热图 / 成本 / 效率）共用一份 /api/tasks，
+   切视角只重画，不重新拉数。 */
+.card[data-card="hwtask"]{container-type:inline-size;display:flex;flex-direction:column}
+.card[data-card="hwtask"] > .hwb{padding:9px 0 0;gap:7px;overflow:hidden}
+.tsk-bar{display:flex;align-items:center;gap:8px;padding:0 13px;flex-wrap:wrap}
+.tsk-bar .wl-view button{padding:0 9px}
+.tsk-hint{margin-left:auto;font-size:9.5px;color:var(--tx3);font-variant-numeric:tabular-nums;

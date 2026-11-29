@@ -17,6 +17,7 @@ mod imaging;
 mod jsonio;
 mod ledger;
 mod live;
+mod mem;
 mod migrate;
 mod paths;
 mod proxy;
@@ -94,12 +95,16 @@ async fn main() {
             ctx.state_dir.display()
         );
         start_background(ctx.clone());
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
-            .await
-            .expect("server");
+        // 挂 ConnectInfo：`/px` 反代要拿真实对端地址写给插件（见 px.rs::peer_ip）。
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .expect("server");
         return;
     }
 
@@ -305,11 +310,14 @@ async fn main() {
             Some(cfg) => tasks.push(tokio::spawn(serve_tls(b.listener, cfg, app, rx))),
             None => tasks.push(tokio::spawn(async move {
                 let mut rx = rx;
-                let _ = axum::serve(b.listener, app)
-                    .with_graceful_shutdown(async move {
-                        let _ = rx.changed().await;
-                    })
-                    .await;
+                let _ = axum::serve(
+                    b.listener,
+                    app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(async move {
+                    let _ = rx.changed().await;
+                })
+                .await;
             })),
         }
     }
@@ -334,8 +342,8 @@ async fn serve_tls(
             r = listener.accept() => r,
             _ = stop.changed() => break,
         };
-        let tcp = match accepted {
-            Ok((s, _peer)) => s,
+        let (tcp, peer) = match accepted {
+            Ok(v) => v,
             Err(e) => {
                 eprintln!("[moshan-rs] TLS 接入失败：{e}");
                 continue;
@@ -347,6 +355,9 @@ async fn serve_tls(
             let Ok(stream) = acceptor.accept(tcp).await else {
                 return;
             };
+            // TLS 这条路径是手喂 hyper 的，`into_make_service_with_connect_info`
+            // 用不上，就把 ConnectInfo 直接塞进请求扩展里 —— `/px` 反代要读它。
+            let app = app.layer(axum::Extension(axum::extract::ConnectInfo(peer)));
             let io = hyper_util::rt::TokioIo::new(stream);
             let svc = hyper_util::service::TowerToHyperService::new(app);
             let _ = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
@@ -512,6 +523,10 @@ fn build_app(ctx: Arc<paths::Ctx>) -> Router {
 /// 结果就是：弹窗没人点 → 主线程卡在 open → 端口一个都没绑 → 窗口白屏，
 /// 用户还以为应用坏了。放到绑定之后的独立线程里，端口先能服务，授权框慢慢点。
 fn start_background(ctx: Arc<paths::Ctx>) {
+    // 内存归还：macOS 的 malloc 不会主动把空闲页还给系统，进程 RSS 只涨不落。
+    // 60 秒一次（`MOSHAN_NO_MEM_RELIEF=1` 可关，对拍时用）。
+    mem::spawn(env_flag("MOSHAN_NO_MEM_RELIEF"));
+
     // 媒体根看门狗：没被系统隐私授权时 `open()` 会同步卡死，必须先在后台探出来，
     // 否则请求会一条条堆在 `open()` 里永远不返回。详见 `paths::spawn_library_probe`。
     paths::spawn_library_probe(ctx.library_dir.clone());

@@ -1689,3 +1689,148 @@ pub async fn remove(State(ctx): CtxState, headers: HeaderMap, uri: Uri, raw: Byt
     let lid = str_or_empty(&body, "id");
     Json(remove_launcher(&ctx, &lid)).into_response()
 }
+
+// ------------------------------------------------------------ 停止服务（左栏右键）
+//
+// 插件是独立进程 + 固定端口，中台拉起时 `spawn_detached` 完就把句柄丢了，
+// 所以要停只能反查：端口 → PID（lsof -ti）→ TERM → 等端口关 → 不行再 KILL。
+//
+// 两条硬规矩：
+//   1. 绝不按进程名 kill。同一台机器上跑着好几个 python，名字一模一样。
+//   2. 中台自己的口（8325/8327/8322）一律拒。右键一次把中台弄没了，谁也救不回来。
+
+/// 中台自己占的口，永远不许停。
+fn protected_ports() -> [u16; 3] {
+    [8325, 8327, 8322]
+}
+
+/// 谁在监听这个口。`lsof -ti` 只回 PID，一列一个。
+fn pids_on_port(port: u16) -> Vec<i32> {
+    let arg = format!("-tiTCP:{port}");
+    let out = match std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", arg.as_str(), "-sTCP:LISTEN"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return Vec::new(),
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<i32>().ok())
+        .collect()
+}
+
+/// 端口查不到时的兜底：命令行里含启动脚本路径的进程。
+/// 只认 `cmd` 里那串相对路径（如 `_插件/refine/run.command`），比按名字匹配安全。
+fn pids_from_cmd(script: &str) -> Vec<i32> {
+    if script.len() < 4 {
+        return Vec::new();
+    }
+    let out = match std::process::Command::new("/usr/bin/pgrep")
+        .args(["-f", script])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return Vec::new(),
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| l.trim().parse::<i32>().ok())
+        .collect()
+}
+
+fn signal(pid: i32, sig: &str) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args([sig, &pid.to_string()])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+pub fn stop_app(ctx: &Ctx, aid: &str) -> Value {
+    let Some(spec) = builtin_spec(ctx, aid) else {
+        return json!({"ok": false, "error": "没有这个入口"});
+    };
+    let name = str_or_empty(&spec, "name");
+    let port = spec
+        .get("port")
+        .and_then(|v| util::int_of(v).ok())
+        .unwrap_or(0);
+    let remote = util::py_strip(&str_or_empty(&spec, "host"));
+
+    if !remote.is_empty() {
+        return json!({"ok": false,
+                      "error": format!("{name} 在 {remote} 上跑，本机停不了；去那台机器上关")});
+    }
+    if port <= 0 || port > 65535 {
+        return json!({"ok": false,
+                      "error": format!("{name} 没有独立服务（它只是中台里的一页），没东西可停")});
+    }
+    let port = port as u16;
+    if protected_ports().contains(&port) {
+        return json!({"ok": false, "error": "这是中台自己，停了整页都会断"});
+    }
+
+    if !util::port_open("127.0.0.1", port, 200) {
+        return json!({"ok": true, "already": true, "port": port,
+                      "note": format!("{name} 本来就没在跑")});
+    }
+
+    let mut pids = pids_on_port(port);
+    if pids.is_empty() {
+        // 有些插件把监听放在子进程里，lsof 归到的 PID 可能已经退出；
+        // 再用启动脚本路径兜一次。
+        let script = str_or_empty(&spec, "cmd");
+        pids = pids_from_cmd(&script);
+    }
+    if pids.is_empty() {
+        return json!({"ok": false,
+                      "error": format!("{name} 的端口 {port} 有服务，但查不到是哪个进程（可能以别的用户身份在跑）")});
+    }
+    // 别误杀中台自己
+    let me = std::process::id() as i32;
+    pids.retain(|p| *p != me && *p > 1);
+    if pids.is_empty() {
+        return json!({"ok": false, "error": "只查到自己，没动手"});
+    }
+
+    let t0 = std::time::Instant::now();
+    for p in &pids {
+        signal(*p, "-TERM");
+    }
+    while t0.elapsed().as_secs_f64() < 6.0 {
+        if !util::port_open("127.0.0.1", port, 150) {
+            return json!({"ok": true, "port": port, "pids": pids,
+                          "seconds": util::round1(t0.elapsed().as_secs_f64())});
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    // 6 秒还没退，强杀
+    for p in &pids {
+        signal(*p, "-KILL");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    if util::port_open("127.0.0.1", port, 200) {
+        return json!({"ok": false, "port": port, "pids": pids,
+                      "error": format!("{name} 杀不掉，端口 {port} 还占着")});
+    }
+    json!({"ok": true, "port": port, "pids": pids, "forced": true,
+           "seconds": util::round1(t0.elapsed().as_secs_f64())})
+}
+
+pub async fn stop(State(ctx): CtxState, headers: HeaderMap, uri: Uri, raw: Bytes) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let body = match body_obj(&raw, &headers) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let aid = str_or_empty(&body, "id");
+    // 杀进程 + 等端口关，最多 8 秒，别占着 tokio worker
+    let ctx2 = ctx.clone();
+    let out = tokio::task::spawn_blocking(move || stop_app(&ctx2, &aid))
+        .await
+        .unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}));
+    Json(out).into_response()
+}

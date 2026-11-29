@@ -184,6 +184,31 @@ pub fn boot() -> Result<String, BootError> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    // 服务端的 stdout/stderr 落到 `~/Library/Application Support/Moshan/logs/sidecar.log`。
+    // 从 LaunchServices 启动时没有终端可看，出问题只能靠这份日志（之前排查
+    // 「端口在监听但一个字节不回」就是因为完全没日志，绕了很久）。
+    if let Some(dir) = paths::log_file().parent() {
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("sidecar.log"))
+        {
+            if let Ok(f2) = f.try_clone() {
+                cmd.stdout(Stdio::from(f2));
+            }
+            cmd.stderr(Stdio::from(f));
+        }
+    }
+
+    // 子进程单独成一个进程组：壳是 AppKit 应用，跟着它走会继承一堆会话级状态
+    // （终端前台进程组、信号屏蔽字）。服务端要的是「一个干净的本机守护进程」。
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -51,6 +51,7 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/apps", get(apps::list))
         .route("/api/apps/add", post(apps::add))
         .route("/api/apps/launch", post(apps::launch))
+        .route("/api/apps/stop", post(apps::stop))
         .route("/api/apps/preview", post(apps::preview))
         .route("/api/apps/update", post(apps::update))
         .route("/api/apps/remove", post(apps::remove))

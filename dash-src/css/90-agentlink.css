@@ -1,0 +1,49 @@
+/* 连接 Agent 浮层。样式全部 al- 前缀，不碰卡片里现有的任何一条规则。 */
+#alMask{position:fixed;inset:0;z-index:200;background:rgba(17,20,32,.26);
+  display:none;align-items:center;justify-content:center;padding:18px}
+#alMask.on{display:flex}
+.al-box{width:min(580px,100%);max-height:84vh;display:flex;flex-direction:column;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  box-shadow:var(--sh2)}
+.al-h{display:flex;align-items:baseline;gap:8px;padding:13px 15px 11px;flex-wrap:wrap;
+  border-bottom:1px solid var(--line2);background:var(--card2)}
+.al-h b{font-size:13px}
+.al-h .al-sub{font-size:10.5px;color:var(--tx3);line-height:1.5;flex:1;min-width:0}
+.al-x{border:0;background:none;font-size:13px;line-height:1;color:var(--tx3);
+  cursor:pointer;padding:0 2px}
+.al-x:hover{color:var(--tx)}
+.al-b{padding:12px 15px;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.al-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card)}
+.al-card.dim{background:var(--card2)}
+.al-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.al-nm{font-size:12.5px;font-weight:600;color:var(--tx)}
+.al-card.dim .al-nm{color:var(--tx3)}
+.al-tag{font-size:9.5px;line-height:1.7;padding:0 5px;border-radius:4px;
+  border:1px solid var(--line);color:var(--tx3);white-space:nowrap}
+.al-tag.on{color:var(--ok);border-color:rgba(13,159,110,.35);background:var(--ok-soft)}
+.al-tag.warn{color:var(--warn);border-color:rgba(192,121,8,.3);background:var(--warn-soft)}
+.al-tag.lock{color:var(--tx3)}
+.al-btns{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.al-btns button{font:10.5px -apple-system,sans-serif;padding:2px 8px;border-radius:6px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);cursor:pointer}
+.al-btns button:hover:not(:disabled){color:var(--pri);border-color:var(--pri-line);
+  background:var(--pri-soft)}
+.al-btns button:disabled{opacity:.4;cursor:default}
+.al-kv{font-size:10.5px;color:var(--tx3);line-height:1.75;margin-top:5px}
+.al-kv b{color:var(--tx2);font-weight:540}
+.al-kv code{font:10px ui-monospace,Menlo,monospace;color:var(--tx2)}
+.al-evi{margin-top:5px;display:flex;flex-direction:column;gap:1px}
+.al-ev{display:flex;gap:6px;align-items:baseline;font-size:10px;color:var(--tx3);min-width:0}
+.al-ev .dt{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:none;
+  position:relative;top:-1px}
+.al-ev.lock .dt{background:var(--tx3)}
+.al-ev .lb{flex:none;color:var(--tx2)}
+.al-ev .p{font-family:ui-monospace,Menlo,monospace;color:var(--tx3);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.al-pre{margin:6px 0 0;padding:9px 10px;background:var(--card2);border:1px solid var(--line);
+  border-radius:8px;font:10px/1.65 ui-monospace,Menlo,monospace;color:var(--tx2);
+  white-space:pre-wrap;max-height:44vh;overflow:auto}
+.al-f{display:flex;align-items:center;gap:8px;padding:9px 15px;border-top:1px solid var(--line2);
+  background:var(--card2);font-size:10.5px;color:var(--tx3)}
+.al-f #alMsg{flex:1;min-width:0}
+.al-f button{font-size:10.5px}

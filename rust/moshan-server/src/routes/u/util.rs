@@ -10,12 +10,19 @@ use std::path::Path;
 
 /// `server.py:_SEC_HEADERS` 里与 body 无关的那几项。页面的安全头照抄，
 /// 免得同一个页面走 Rust 应答时少了 CSP（前端行为会不一样）。
+///
+/// 为什么不再是 `X-Frame-Options: DENY` + `frame-ancestors 'none'`（2026-11-29）：
+/// 装配台（Tauri 外壳）要把工作台那页嵌进自己中间那块，而它给插件页留的就是 iframe。
+/// 只认「本机」这个范围：`tauri:`（装配台的 WebView 源）、`http://tauri.localhost`、
+/// 以及本机任意端口（`python3 -m http.server 8901` 那种预览）。**远端站点依旧进不来**，
+/// 手机 / 局域网 / 尾巴上的浏览器拿到的是同一份头，ancestor 匹配不上就被拒。
+/// 有意不再发 X-Frame-Options：它只有 DENY/SAMEORIGIN 两档，表达不了白名单，
+/// 留着反而会盖掉 CSP 的判断。
 pub fn sec_headers() -> Vec<(&'static str, &'static str)> {
     vec![
         ("cache-control", "no-store, max-age=0"),
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
-        ("x-frame-options", "DENY"),
         (
             "content-security-policy",
             "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; \
@@ -23,7 +30,9 @@ pub fn sec_headers() -> Vec<(&'static str, &'static str)> {
              connect-src 'self'; \
              frame-src 'self' http://127.0.0.1:* http://localhost:* \
              https://127.0.0.1:* https://localhost:*; \
-             frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+             frame-ancestors 'self' tauri: http://tauri.localhost \
+             http://127.0.0.1:* http://localhost:*; \
+             base-uri 'none'; form-action 'self'",
         ),
     ]
 }

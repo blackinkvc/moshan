@@ -1,0 +1,1701 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
+     改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
+<meta name="moshan-page" content="2026-11-29x">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>AI 项目工作台</title>
+<!-- 数据来自本机口袋服务 /api/dash；待办/行程/日记/备忘存 <数据根>/09-个人工作台/notes.json
+     （服务端同时铺一份 markdown 镜像到同目录） -->
+<script>
+/* 主题必须在样式之前定下来，否则暗色用户进页面会先白闪一下。
+   dash_theme: auto | light | dark（设置面板可改，缺省 auto 跟随系统） */
+(function(){
+  var t = 'auto';
+  /* localStorage 是按「源」隔离的（8775 / 8778 / 8780 各算一个源），所以工作台和
+     五个插件页之间永远同步不了。cookie 只按域名、不按端口 —— 127.0.0.1 上所有
+     端口共用一份。全站主题就存这个键：cuntu_theme。 */
+  try {
+    var m = document.cookie.match(/(?:^|; )cuntu_theme=([^;]*)/);
+    if (m) t = decodeURIComponent(m[1]);
+    else t = localStorage.getItem('dash_theme') || 'auto';
+  } catch(e){}
+  var dark = t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme:dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+})();
+</script>
+<style>
+/*@css:css/00-tokens-base.css*/
+/*@css:css/10-worklog.css*/
+/*@css:css/20-hostwork.css*/
+/*@css:css/30-tasks.css*/
+/*@css:css/40-plan-docs.css*/
+/*@css:css/50-cards.css*/
+</style>
+
+
+
+</head>
+<body class="booting bar-empty">
+
+<!-- 左侧功能列表（2026-11-27）—— 顶栏那排只留前 3 颗（APP_BAR_KEEP），其余全搬到这儿；
+     这 3 颗也照列，用户说的「跟上面的胶囊可以重复」。内容由 renderSide() 现填：
+     跟顶栏同一份数据、同一个点击行为（launchEntry），不会出现「点左边和点上面不一样」。
+     收起状态记在 localStorage 的 dash_side；窄屏（≤900px）不占位，改成抽屉。
+     注意：这块必须在 .top 之前、且不是 .top 的子节点 —— 它是 fixed 定位的独立一列，
+     塞进 sticky 的顶栏里会跟着顶栏一起被裁。 -->
+<aside class="side" id="sideNav" aria-label="功能列表">
+  <div class="side-h">
+    <b>功能</b><span class="n" id="sideN"></span>
+    <button type="button" class="side-fold" id="sideFold" title="收起功能列表" aria-label="收起功能列表">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="5.4" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
+    </button>
+  </div>
+  <div class="side-scroll" id="sideScroll"></div>
+  <div class="side-f">
+    <button type="button" id="sideAdd" title="加一个插件：填名字和端口，或粘一个应用/网址">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>插件
+    </button>
+    <!-- 网页模式（2026-11-29）：关窗只销毁窗口、服务常驻，所以这一页在系统浏览器里
+         能一直用下去。WebView 里 window.open 只会再开一个 WebView，必须让服务端去 open。 -->
+    <button type="button" id="sideWeb" title="在浏览器里打开工作台（网页模式；关掉这个窗口服务也不停）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M3 9h18"/><circle cx="6.2" cy="6.8" r=".85" fill="currentColor" stroke="none"/><circle cx="9.0" cy="6.8" r=".85" fill="currentColor" stroke="none"/></svg>网页
+    </button>
+  </div>
+</aside>
+<!-- 抽屉遮罩只在窄屏显形（见 CSS 的 ≤900px 那段） -->
+<div class="side-mask" id="sideMask"></div>
+
+<!-- 右侧「本页卡片」直达（2026-11-29）—— 用户要的是「右边加个可以收起的栏目，
+     放这个页面的卡片直达」。列表由 railRender() 现扫 main 里当前页看得见的卡，
+     标题取 data-title，顺序按屏幕上的位置（用户拖过的卡，DOM 顺序和视觉顺序不一样）。
+     点一行 = focusCard()（跟 ?v=xxx#card=id 那条深链同一个动作：滚过去 + 闪一下）。 -->
+<aside class="rail" id="cardRail" aria-label="本页卡片直达">
+  <div class="rail-h">
+    <b>本页卡片</b><span class="n" id="railN"></span>
+    <button type="button" class="rail-fold" id="railFold" title="收起卡片直达" aria-label="收起卡片直达">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="13.0" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
+    </button>
+  </div>
+  <div class="rail-rows" id="railRows"></div>
+  <div class="rail-mini" id="railMini"></div>
+</aside>
+<div class="rail-mask" id="railMask"></div>
+
+<div class="top">
+  <div class="top-in">
+    <div class="brand">
+      <span class="logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.8"/><rect x="14" y="3" width="7" height="5" rx="1.8"/><rect x="14" y="12" width="7" height="9" rx="1.8"/><rect x="3" y="16" width="7" height="5" rx="1.8"/></svg>
+      </span>
+      <span class="brand-tx">
+        <b>工作台</b>
+        <i>AI 项目 · 本机</i>
+      </span>
+    </div>
+    <!-- 今日条：2026-11-19 从「首屏第一张卡」搬进顶栏中间的空档。
+         用户的原话是「红框内不要当做卡片了，内容放到蓝色矩形里面」——
+         那块空白就是 brand 和右侧按钮之间，现在归它。
+         它不再带 data-card：不参与布局快照、不能拖、没有编辑工具。
+         内容按重要性排：日期 → 问候 → 今天走了多少 → 四个数字 → 系统 → 记一句。 -->
+    <section class="tdb" id="todayBox" aria-label="今日概览">
+      <span class="tdb-hi" id="tdHi">你好</span>
+      <div class="td-day">
+        <div class="td-day-track" id="tdTrack">
+          <span class="td-day-fill" id="tdFill"></span>
+          <span class="td-day-now" id="tdNow"></span>
+          <span class="td-day-lab" id="tdNowLab"></span>
+        </div>
+      </div>
+      <span class="tdb-left"><b id="tdLeft">—</b><i id="tdPct"></i></span>
+    </section>
+    <div class="meta">
+      <span class="pill" id="clock">—</span>
+      <span class="pill sync"><i class="dot" id="syncDot"></i><span id="syncTxt">读取中</span></span>
+      <div class="tools">
+        <!-- 左右各一颗「面板」开关（2026-11-29 用户指定：左边那颗管左边，右边那颗管右边）：
+             图案是同一个样式，实心块画在哪边就指哪边 —— 左边实心＝功能列表，右边实心＝本页卡片。
+             · #btnSide 只在 ≤900 出现：那一档左栏是抽屉，抽屉里没有别的开关能把它叫出来；
+               901 以上左栏是常驻一列，开关一直在它自己的标题栏上（#sideFold），不必再占一颗。
+             · #btnRail 现在各档都在：宽屏是常驻一列 + 46px 窄条，≤1180 是右滑抽屉，都靠它。 -->
+        <button class="icon" id="btnSide" title="功能列表（收起 / 展开）" aria-label="功能列表" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="5.4" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="icon" id="btnRail" title="本页卡片（收起 / 展开）" aria-label="本页卡片" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="13.0" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="icon" id="btnTheme" title="切换深浅色" aria-label="切换深浅色"></button>
+        <!-- 这就是「调卡片大小」那颗（2026-11-20）：用户口中的「夜间和设置之间那颗按钮」
+             指的就是它 —— 之前误听成要加一颗「按年」，占位的假按钮已撤掉，别再加重复的。
+             名字补上「卡片大小」四个字：这颗在巡检页里只干改大小这一件事。 -->
+        <button class="icon" id="btnLayout" title="调整卡片大小 / 布局" aria-label="调整卡片大小 / 布局" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        </button>
+        <button class="icon" id="btnSettings" title="设置" aria-label="设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M18 7h2M4 17h4M12 17h8"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
+        </button>
+        <button class="icon" id="btnRefresh" title="刷新" aria-label="刷新">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v5h-5"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <!-- 状态显示小工具（2026-11-22 用户命名）：四个数字（待办 / 行程 / 流水 / 入库）
+       + 系统胶囊 + 记一句的笔。原来挤在第一行「问候 + 时间条」的右边，
+       宽屏还能过、一窄就顶到右上角胶囊上；搬到插件条上面独立成一行：
+       左边数字、右边状态与动作，跟下面那排「看图 / 阅读」同宽对齐。
+       它和插件条一起待在 sticky 的 .top 里，所以滚动时一起钉在顶上。 -->
+  <div class="statusbar">
+    <div class="stbar-in">
+      <div class="tdb-kpis" id="tdKpis"></div>
+      <button class="td-sys" id="tdSys" type="button" title="跳到系统巡检">
+        <i class="td-dot" id="tdSysDot"></i><span id="tdSysTx">系统</span>
+      </button>
+      <span class="stbar-pen">
+        <button class="tdb-pen" id="tdbPen" type="button" title="记一句今天的流水"
+                aria-label="记一句今天的流水" aria-expanded="false" aria-controls="tdCapForm">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg>
+        </button>
+        <!-- 速记输入框挂在笔自己身上（.stbar-pen 是它的定位父级）：跟着笔走，
+             不再像以前那样按整块顶栏的右边缘对齐，搬几次位置都不会飘。 -->
+        <form class="tdb-cap" id="tdCapForm" autocomplete="off" hidden>
+          <span class="tdb-cap-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg>
+          </span>
+          <input id="tdCapInput" maxlength="200" placeholder="记一句今天的流水，回车存下" aria-label="记一句今天的流水">
+          <button type="submit" id="tdCapBtn">记下</button>
+        </form>
+      </span>
+    </div>
+  </div>
+  <!-- 插件条：口袋 / 看图 / 阅读 / 影音 / 巡检 / 本机工作 / 记账 / Token 价格追踪 …
+       这一排统一叫「插件」。三种来源：卡片自己声明（data-tool）、口袋内置、
+       <数据根>/_工作台/plugins.json（自己加的）。由 renderApps() 现填，
+       模板里先留空壳，避免首屏闪一排占位。 -->
+  <div class="appbar">
+    <div class="appbar-in" id="appBar"></div>
+  </div>
+</div>
+
+<main>
+  <!-- 今日条已搬到顶栏（2026-11-19 四改），这里不再有它的卡片。
+       顶区现在只放两张工作卡（各占半列）和工作流水（整行）。 -->
+  <div class="col topzone" id="topZone">
+
+  <!-- 两张卡各管一件事，不互相掺（2026-11-18 用户指出的分工）：
+       左「中台在做的事」= 中台里各插件干的活（口袋抓图/存文章/OCR、虫巢锁屏
+         卸软件、设备开关灯、游戏记录），全部由各插件自己的日志现算，不接补记
+         —— 「谁改了 pocket 的代码」是那个客户端干的，不是 pocket 干的。
+       右「本机工作」= 这台电脑上别的活：各 AI 客户端（WorkBuddy / Cherry
+         Studio …）每轮一条、pocket 折成一天一条、补记的几条。执行者一律写清
+         是「哪个客户端 + 哪个模型」，换 Trae / Cherry 之后一眼能看出换过工具。
+       两张都是正经卡片（三改：2026-11-18 用户问「这两个为什么不能拖」）——
+       带 data-card、默认 data-w="1" 各占半列，于是并排；拖到别处、拖大拖小
+       全跟别的卡一样。右卡与左卡一样有表格 / 流水两种视图。
+       同一任务同一天同结果会合成「×N」，点那个数字才展开明细。 -->
+  <!-- 合卡经过（2026-11-21）：原来首页一张「口袋工作」、本机工作页一张「口袋在
+       做的事」，同一份 pocket 日志的两个切面；现在是一张卡两个 tab，同一份 DOM：
+       它既是首页那张（默认位置、可拖可缩），也是本机工作页的那张（PAGES.host
+       里列着，页面视图搬过去而已），两边的尺寸各存一份，互不覆盖。 -->
+  <!-- 中台在做的事（2026-11-21 二次改名 + 并入别的插件）：原来叫「口袋在做的事」，
+       只读 pocket.jsonl。可中台不止口袋 —— 虫巢能锁屏/卸软件、设备能开关灯、
+       游戏能记时长，它们各自在自己的目录里记账。现在后端把这些账都翻成同一种
+       item（多带 plugin 字段），卡头多一行插件筛选条，按 plugins.json 现生成：
+       加一个插件、改个名、换个端口，这里自动跟着变，不用改页面。
+       以前的两次结构没动：合卡（首页那张 + 本机工作页那张同一份 DOM，尺寸各存
+       一份）、两个 tab（任务 / 口袋脚本）。 -->
+  <section class="card wlog split" data-card="pocketwork" data-title="中台在做的事" data-view="table">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7h9"/><path d="M3.5 12h13"/><path d="M3.5 17h7"/><circle cx="18" cy="7" r="2.2"/><circle cx="20" cy="17" r="2.2"/></svg></span>
+      中台在做的事
+      <span class="r"><span id="wlStat">—</span><span id="hpkStat" hidden>—</span></span>
+    </div>
+    <div class="hw-tabbar"><div class="wl-view" id="pkTab" role="group" aria-label="任务 / 口袋脚本">
+      <button type="button" data-pktab="task" class="on" aria-pressed="true">任务</button>
+      <button type="button" data-pktab="script" aria-pressed="false" title="口袋自己的脚本：次数 / 失败 / 最近一次">口袋脚本</button>
+    </div></div>
+    <!-- 插件筛选条：由 worklog.plugins 现生成（plugins.json 里加一个插件，
+         这里自动多一颗）。它跟下面那条「全部/进行中/失败/AI」是两把筛子，
+         叠加生效：选「虫巢」再选「失败」= 虫巢干崩的那些。 -->
+    <div class="wl-plugbar" id="pkPlug"></div>
+    <div class="wl-bar" id="pkBar">
+      <div class="wl-tabs" id="wlTabs">
+        <button type="button" class="wl-tab on" data-wl="all"><span class="d"></span>全部<span class="n" id="wlNAll"></span></button>
+        <button type="button" class="wl-tab" data-wl="run"><span class="d"></span>进行中<span class="n" id="wlNRun"></span></button>
+        <button type="button" class="wl-tab" data-wl="fail"><span class="d"></span>失败<span class="n" id="wlNFail"></span></button>
+        <button type="button" class="wl-tab" data-wl="ai"><span class="d"></span>AI<span class="n" id="wlNAi"></span></button>
+      </div>
+      <div class="wl-right">
+        <div class="wl-find">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+          <input type="text" id="wlSearch" placeholder="搜索任务 / 脚本 / 模型" autocomplete="off" spellcheck="false" aria-label="搜索工作记录">
+        </div>
+        <div class="wl-view" id="wlView" role="group" aria-label="切换视图">
+          <button type="button" data-wlv="table" class="on" title="表格视图：按列对比谁干的、花了多久">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>表格
+          </button>
+          <button type="button" data-wlv="flow" title="流水视图：按时间一条条读">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6.5h12M8 12h12M8 17.5h8"/><circle cx="4.4" cy="6.5" r="1.1"/><circle cx="4.4" cy="12" r="1.1"/><circle cx="4.4" cy="17.5" r="1.1"/></svg>流水
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="wl-head" id="pkHead"><span>状态</span><span>任务</span><span>执行者</span><span>开始</span><span>耗时</span></div>
+    <div class="wl-list" id="wlList"></div>
+    <div class="wl-foot" id="pkFoot">
+      <span class="wl-auto">各插件的日志自动汇的账，不用手填</span>
+      <button type="button" class="wl-more" id="wlMore">展开全部</button>
+    </div>
+    <div class="hwb" id="hpkBody" hidden></div>
+  </section>
+
+  <!-- 本机工作：这台电脑除了口袋还在干什么。
+       WorkBuddy 一轮一问一条 —— 任务就是当时那句话，明细是改了哪些文件、走了几步；
+       pocket 折成一天一条 —— 它在左边那格已经有细账，这一格只需要认得出这个名字。 -->
+  <section class="card whost" data-card="hostwork" data-title="Agent 监控">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M2 20h20"/><path d="M9.5 8.5h5"/><path d="M9.5 12h3"/></svg></span>
+      Agent 监控
+      <span class="r"><span class="hwcap" id="whCap" hidden>
+        <a class="hcp" id="capDisk" data-cap="disk" href="#" title="磁盘占用 · 点进巡检看「这台机器」"><i>磁盘</i><b>—</b></a>
+        <a class="hcp" id="capMem" data-cap="mem" href="#" title="内存占用 · 点进巡检看「这台机器」"><i>内存</i><b>—</b></a>
+      </span><span id="whStat">—</span><button type="button" class="wh-imp" id="whCfg" title="各家的分组 / 任务 / 插件 / Skill / MCP 一眼看完"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9"/><path d="M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3"/><path d="M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>配置面</button><button type="button" class="wh-imp" id="whImp" title="从本机其它 AI 客户端导入历史账"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11"/><path d="M7.8 10.4L12 14.6l4.2-4.2"/><path d="M4 17.5v1.2A2.3 2.3 0 0 0 6.3 21h11.4A2.3 2.3 0 0 0 20 18.7v-1.2"/></svg>导入数据</button></span>
+    </div>
+    <div class="wl-bar">
+      <!-- 筛选条由数据现生成：客户端名来自 /api/dash 的 worklog.clients，
+           以后多接一个客户端（Trae / Cursor…）这里自动多一颗 chip -->
+      <div class="wl-tabs" id="whTabs"></div>
+      <div class="wl-right">
+        <div class="wl-view" id="whView" role="group" aria-label="切换视图">
+          <button type="button" data-whv="table" class="on" title="表格视图：按列对齐看谁干的、花了多久">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>表格
+          </button>
+          <button type="button" data-whv="flow" title="流水视图：按时间一条条读">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6.5h12M8 12h12M8 17.5h8"/><circle cx="4.4" cy="6.5" r="1.1"/><circle cx="4.4" cy="12" r="1.1"/><circle cx="4.4" cy="17.5" r="1.1"/></svg>流水
+          </button>
+          <button type="button" data-whv="who" title="谁在干活：客户端 → 类别（模型/工具/专家/技能/脚本）→ 明细">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.4 19.5c.6-3.2 2.9-5 5.6-5s5 1.8 5.6 5"/><circle cx="17.2" cy="9.4" r="2.4"/><path d="M16 14.6c2.4.2 4.1 1.8 4.6 4.4"/></svg>谁在干活
+          </button>
+          <button type="button" data-whv="tasks" title="任务清单：各 agent 名下有哪些任务，点开看逐轮对话；列表 / 甘特两档">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>任务清单
+          </button>
+          <button type="button" data-whv="smart" title="合表：把前四档的数据并成一张可配列的智能表格 —— 选列、拖列头换序、拖右缘改宽、点列头排序">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16M15 4v16"/></svg>合表
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="wh-head" id="whHead"></div>
+    <!-- 流水档的极简表头：只为了让「时间列」有个可拖的抓手（时间轴本身没有列头，
+         不加这条就没地方下手）。两列跟 .wl-fr 共用同一个宽度变量。 -->
+    <div class="wh-flowhead" id="whFlowHead" hidden>
+      <span class="wht-h" data-col="ftime" data-num="1" title="时间（拖右缘改宽）">时间<i class="wht-rz" data-rz="ftime"></i></span>
+      <span></span><span>内容</span>
+    </div>
+    <div class="wl-list" id="whList"></div>
+    <!-- 第五档「合表」：前四档的数据并成一张可配列的智能表格。
+         列显隐 / 列顺序 / 列宽记在 localStorage 的 wst.* 上（跟 _test/合表原型.html 同一套键，
+         以后想再单独开原型看效果，两边读的是同一份偏好）。 -->
+    <div class="wh-smart" id="whSmart" hidden>
+      <div class="st-bar">
+        <div class="st-find">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input type="text" id="stQ" placeholder="搜指令 / 任务 / 项目 / 模型" autocomplete="off">
+        </div>
+        <button type="button" class="st-btn" id="stCols" title="选择这张表显示哪些列">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>
+          列 <b id="stColN">—</b>
+        </button>
+        <button type="button" class="st-btn" id="stReset" title="列宽、列显示和列顺序恢复默认">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+          重置
+        </button>
+        <span class="st-hint">拖列头换位置 · 拖右缘改宽 · 点列头排序 · 点行看明细</span>
+      </div>
+      <div class="st-scroll" id="stScroll">
+        <div class="st-head" id="stHead"></div>
+        <div class="st-body" id="stBody"></div>
+      </div>
+      <div class="st-foot">
+        <div class="r" id="stSum"></div>
+        <div class="r"><span>数据 <b id="stAt">—</b></span><span>·</span><span id="stRows">—</span></div>
+      </div>
+      <div class="st-pop" id="stPop" hidden></div>
+    </div>
+    <!-- 补记挪到右卡：它记的是「哪个客户端改了哪些文件」，本来就是本机的事 -->
+    <div class="wl-add">
+      <form class="wl-form" id="wlForm" hidden>
+        <input type="text" id="wlTask" placeholder="做完了什么，如「把工作记录拆成两张卡」" autocomplete="off" maxlength="80">
+        <select id="wlClient" aria-label="哪个客户端">
+          <option value="WorkBuddy">WorkBuddy</option>
+          <option value="Trae">Trae</option>
+          <option value="Cherry Studio">Cherry Studio</option>
+          <option value="Claude Code">Claude Code</option>
+          <option value="Cursor">Cursor</option>
+          <option value="">手记（我自己记的）</option>
+        </select>
+        <select id="wlStatus" aria-label="状态">
+          <option value="ok">成功</option>
+          <option value="fail">失败</option>
+          <option value="run">进行中</option>
+        </select>
+        <select id="wlKind" aria-label="谁做的">
+          <option value="ai">AI</option>
+          <option value="code">代码</option>
+          <option value="both">代码 + AI</option>
+        </select>
+        <input type="text" id="wlWho" placeholder="具体是谁（DeepSeek-V4.1-Flash / dash.html）" autocomplete="off" maxlength="60">
+        <button type="submit" class="pri">记下</button>
+        <button type="button" id="wlCancel">取消</button>
+      </form>
+    </div>
+    <div class="wl-foot">
+      <button type="button" class="wl-addbtn" id="wlAddOpen">＋ 记一笔</button>
+      <!-- 连接别的 AI 客户端：装一份说明书进它的技能目录，再按它回报的路径导数据 -->
+      <button type="button" class="wl-addbtn" id="alOpen" title="把中台接给 Trae / Cursor / 其它 Agent，并导入它的工作记录">连接 Agent</button>
+      <button type="button" class="wl-more" id="whMore">展开全部</button>
+    </div>
+    <!-- 任务清单（2026-11-21 并进来当第四档视图）：原 agenttasks 独立卡。
+         各 agent 名下有哪些任务、点开看这段任务里具体聊了什么；列表 / 甘特两档。
+         任务名取 WorkBuddy 侧栏那份标题（sessions 表），不再从第一句话猜短标题；
+         子项是逐轮缓存里的用户原话（已剔掉 task-notification / 摘要这类假发言）。
+         数据走 /api/tasks，跟 worklog、/api/overview 都不是同一份。 -->
+    <div class="atk-body" id="atkBody" hidden>
+      <div class="atk-bar">
+        <div class="atk-tabs" id="atkTabs"></div>
+        <span class="atk-seg" id="atkSeg">
+          <button type="button" data-v="list" class="on">列表</button>
+          <button type="button" data-v="gantt">甘特</button></span>
+      </div>
+      <div class="atk-head" id="atkHead"></div>
+      <div class="atk-list" id="atkList"></div>
+      <div class="gt" id="atkGantt" hidden>
+        <div class="gt-scroll" id="atkGanttBody"></div>
+      </div>
+      <div class="atk-srcbox" id="atkSrcBox" hidden></div>
+      <div class="atk-foot">
+        <span class="atk-note">跨天的任务在每一天都出现 ·
+          <span id="atkScan" title="会话流水上一次扫描的时间">数据 —</span> ·
+          <button type="button" class="atk-lnk" id="atkSrc">数据源</button></span>
+        <button type="button" class="wl-more" id="atkMore">展开全部</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 母任务（2026-11-25，用户点名的第五张）：紧挨着 Agent 监控那张放。
+       数据跟「任务清单」那一档是同一份 /api/tasks，但口径不同 —— 那边一行一条
+       会话；这边先按 WorkBuddy 的**空间**归并（个人中台 / 墨山插件 / 新闻摘录 …，
+       即侧栏那个分组，用户叫它「母任务」），母任务一行，点开是它名下那十几条
+       会话（子任务），再点开是那条会话里说过的话。六个视角共用一份数据：
+       列表 / 甘特 / 消耗 / 热图 / 成本 / 效率 —— 切视角不重新拉接口。 -->
+  <section class="card" data-card="hwtask" data-hostonly="host" data-title="母任务" data-h="9">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h7M4 12h7M4 17.5h7"/><path d="M14 6.5h6M14 12h6M14 17.5h6" opacity=".55"/></svg></span>
+      母任务
+      <span class="r"><span class="hw-rng" id="tskRng" role="group" aria-label="时间范围"></span>
+        <span id="tskStat">—</span></span>
+    </div>
+    <div class="hwb tsk-body">
+      <div class="tsk-bar">
+        <div class="wl-view" id="tskView" role="group" aria-label="视角">
+          <button type="button" data-tskv="list" class="on" aria-pressed="true">列表</button>
+          <button type="button" data-tskv="gantt" aria-pressed="false">甘特</button>
+          <button type="button" data-tskv="rank" aria-pressed="false">消耗</button>
+          <button type="button" data-tskv="heat" aria-pressed="false">热图</button>
+          <button type="button" data-tskv="cost" aria-pressed="false">成本</button>
+          <button type="button" data-tskv="eff" aria-pressed="false">效率</button>
+        </div>
+        <span class="tsk-hint" id="tskHint"></span>
+      </div>
+      <div class="tsk-wrap" id="tskBody"></div>
+    </div>
+  </section>
+
+  <!-- 下面六张是原「本机工作」独立服务（8775）里的卡片，2026-11-20 并进工作台：
+       数据同源（/api/overview），跟着口袋进程一起跑，不再另起一个服务。
+       2026-11-21 起它们不再被 CSS 锁死在某页：默认只在本机工作页出现，
+       但首页可以从「隐藏卡片」里挑上来，跟普通卡一样能拖能改大小。
+       「这台机器」(hwkpi) 已经归巡检页 —— 机器健康是巡检的事，不是「谁在干活」。 -->
+  <section class="card" data-card="hwkpi" data-hostonly="ops" data-title="这台机器">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7.5h.01M7 17h.01"/></svg></span>
+      这台机器
+      <span class="r"><span class="hw-rng" id="hwRng" role="group" aria-label="时间范围"></span>
+        <a class="hl" id="hmachGo" href="#" title="谁在吃内存 / CPU —— 进程榜在 Agent 监控页">进程榜 ↗</a>
+        <button type="button" class="hwk-gear" id="hwkGear" aria-pressed="false"
+          title="这张卡下面显示哪些栏目" aria-label="卡片设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 00.34 1.87l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.87-.34 1.7 1.7 0 00-1.03 1.56V21a2 2 0 11-4 0v-.11A1.7 1.7 0 008.4 19.3a1.7 1.7 0 00-1.87.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.7 1.7 0 004 15a1.7 1.7 0 00-1.56-1.03H2.3a2 2 0 110-4h.11A1.7 1.7 0 004 8.94a1.7 1.7 0 00-.34-1.87l-.06-.06a2 2 0 112.83-2.83l.06.06A1.7 1.7 0 009.3 4.6h.1A1.7 1.7 0 0010.4 3.04V2.9a2 2 0 114 0v.11a1.7 1.7 0 001.03 1.56 1.7 1.7 0 001.87-.34l.06-.06a2 2 0 112.83 2.83l-.06.06A1.7 1.7 0 0020 8.94v.11a1.7 1.7 0 001.56 1.03h.14a2 2 0 110 4h-.11A1.7 1.7 0 0019.4 15z"/></svg>
+        </button>
+        <span id="hwkStat">—</span></span>
+    </div>
+    <div class="hwb" id="hwkBody"></div>
+    <!-- 下面两个折叠栏（2026-11-25）：机器规格 / 磁盘文件，本来各是巡检页一张独立卡。
+         用户要「在空白处能收起来看一眼」—— 所以这里给的是同一份内容、同一份数据：
+         规格吃 HR.data（零额外请求），磁盘走 /api/disk/*（展开才拉）。
+         独立卡还在，两处各自渲染、互不影响（见 mountDiskbrowse）。
+         显示与否由卡头那颗齿轮决定，存 dash_hwksub，默认两个都开。 -->
+    <div class="hwk-subs" id="hwkSubs">
+      <details class="hwk-sub" data-hwksub="mspec">
+        <summary>
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.8"/><path d="M9.5 2.5v3M14.5 2.5v3M9.5 18.5v3M14.5 18.5v3M2.5 9.5h3M2.5 14.5h3M18.5 9.5h3M18.5 14.5h3"/></svg></span>
+          <span class="t">机器规格</span>
+          <span class="sum" data-hwksum="mspec">—</span>
+          <svg class="ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 5l7 7-7 7"/></svg>
+        </summary>
+        <div class="hwk-sbody" data-hwkbox="mspec"></div>
+      </details>
+      <details class="hwk-sub" data-hwksub="diskbrowse">
+        <summary>
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="5" width="18.4" height="8.2" rx="2"/><rect x="2.8" y="15" width="18.4" height="4" rx="1.6"/><circle cx="17" cy="9.1" r="1.1" fill="currentColor" stroke="none"/></svg></span>
+          <span class="t">磁盘文件</span>
+          <span class="sum" data-hwksum="diskbrowse">—</span>
+          <svg class="ar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 5l7 7-7 7"/></svg>
+        </summary>
+        <div class="hwk-sbody" data-dkcard="1">
+          <div class="hw-tabbar">
+            <div class="wl-view" data-dk="mode" role="group" aria-label="结构 / 应用 / 类型">
+              <button type="button" data-dkmode="struct" class="on" aria-pressed="true">结构</button>
+              <button type="button" data-dkmode="apps" aria-pressed="false">应用</button>
+              <button type="button" data-dkmode="types" aria-pressed="false">类型</button>
+            </div>
+            <div class="wl-view" data-dk="vols" role="group" aria-label="磁盘"></div>
+          </div>
+          <div class="hwb dk-body" data-dk="body"></div>
+        </div>
+      </details>
+    </div>
+    <div class="hwk-set" id="hwkSet" hidden>
+      <div class="t">这张卡下面显示</div>
+      <label><input type="checkbox" data-hwkshow="mspec" checked> 机器规格</label>
+      <label><input type="checkbox" data-hwkshow="diskbrowse" checked> 磁盘文件</label>
+      <p class="n">巡检页另有同名独立卡（那边规格还带软件 / 服务两档），两边互不影响。</p>
+    </div>
+  </section>
+
+  <!-- 机器规格（2026-11-21 新增）：巡检要能说清「这是台什么机器、上面有什么」。
+       「这台机器」答的是「现在还撑得住吗」（磁盘/内存/负载的实时盘面），
+       这张答的是「它是什么」和「装了些什么」—— 型号、芯片、架构、缓存、
+       性能参数，以及 78 个应用 / 27 个命令 / 33 个常驻服务各是什么。
+       三段各有缓存（规格 15 分钟、软件 5 分钟、服务 1 分钟），不跟着 25 秒轮询跑。 -->
+  <section class="card" data-card="mspec" data-hostonly="ops" data-title="机器规格">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.8"/><path d="M9.5 2.5v3M14.5 2.5v3M9.5 18.5v3M14.5 18.5v3M2.5 9.5h3M2.5 14.5h3M18.5 9.5h3M18.5 14.5h3"/></svg></span>
+      机器规格
+      <span class="r"><span id="mspecStat">—</span></span>
+    </div>
+    <div class="hw-tabbar"><div class="wl-view" id="mspecTab" role="group" aria-label="规格 / 软件 / 服务">
+      <button type="button" data-mstab="hw" class="on" aria-pressed="true">规格</button>
+      <button type="button" data-mstab="sw" aria-pressed="false">软件</button>
+      <button type="button" data-mstab="svc" aria-pressed="false">服务</button>
+    </div></div>
+    <div class="hwb" id="mspecBody"></div>
+    <div class="hwb" id="mspecSw" hidden></div>
+    <div class="hwb" id="mspecSvc" hidden></div>
+  </section>
+
+  <!-- 磁盘文件（2026-11-24）：巡检要能回答「这块盘被谁吃掉了」。
+       三个模式共用同一份卷列表：结构（一层层点进去，点「算」才递归算总量）、
+       应用（.app 各占多少，.app 是目录，不单独算就是一团糊涂账）、
+       类型（图片/视频/文档各占多少）。首屏只列一层 —— 全盘递归会卡死，
+       这一版的前身就是在根目录上递归，最后只剩两行 0 字节。 -->
+  <section class="card" data-card="diskbrowse" data-hostonly="ops" data-title="磁盘文件">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.8" y="5" width="18.4" height="8.2" rx="2"/><rect x="2.8" y="15" width="18.4" height="4" rx="1.6"/><circle cx="17" cy="9.1" r="1.1" fill="currentColor" stroke="none"/></svg></span>
+      磁盘文件
+      <span class="r"><span data-dk="stat">—</span><button type="button" class="dk-ej" data-dk="eject" hidden>推出安装盘</button></span>
+    </div>
+    <div class="hw-tabbar">
+      <div class="wl-view" data-dk="mode" role="group" aria-label="结构 / 应用 / 类型">
+        <button type="button" data-dkmode="struct" class="on" aria-pressed="true">结构</button>
+        <button type="button" data-dkmode="apps" aria-pressed="false">应用</button>
+        <button type="button" data-dkmode="types" aria-pressed="false">类型</button>
+      </div>
+      <div class="wl-view" data-dk="vols" role="group" aria-label="磁盘"></div>
+    </div>
+    <div class="hwb dk-body" data-dk="body"></div>
+  </section>
+
+  <!-- 花费与用量（2026-11-21 合并）：原来是「Token 与折算」和「用量走势」两张卡，
+       说的其实是同一件事的两面 —— 花了多少钱、这些钱换来多少 token 和多少机器时间。
+       合一张、两个 tab：花费（钱 / 单价 / 按模型明细）、用量（每天 token 柱 + CPU 多线）。
+       数据同一份 /api/overview，两个 body 各自渲染，切 tab 只切显隐。 -->
+  <section class="card" data-card="hwtok" data-hostonly="host" data-title="花费与用量">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l8 4v9.6l-8 4-8-4V7.2z"/><path d="M12 12l8-4M12 12v8.6M12 12L4 8"/></svg></span>
+      花费与用量
+      <span class="r"><span class="hw-rng" id="hwRng2" role="group" aria-label="时间范围"></span>
+        <span id="hwtStat">—</span><span id="hwcStat" hidden>—</span><span id="hwhStat" hidden>—</span><span id="hwqStat" hidden>—</span><span id="hwgStat" hidden>—</span></span>
+    </div>
+    <div class="hw-tabbar"><div class="wl-view" id="hwTab" role="group" aria-label="花费 / 用量 / 24 小时 / 额度 / 速查">
+      <button type="button" data-hwtab="cost" class="on" aria-pressed="true">花费</button>
+      <button type="button" data-hwtab="use" aria-pressed="false">用量</button>
+      <button type="button" data-hwtab="hour" aria-pressed="false">24 小时</button>
+      <button type="button" data-hwtab="quota" aria-pressed="false">额度<i class="hwq-dot" style="display:none"></i></button>
+      <button type="button" data-hwtab="gloss" aria-pressed="false">速查</button>
+    </div></div>
+    <div class="hwb" id="hwtBody"></div>
+    <div class="hwb" id="hwcBody" hidden></div>
+    <div class="hwb" id="hwhBody" hidden></div>
+    <div class="hwb" id="hwqBody" hidden></div>
+    <div class="hwb" id="hwgBody" hidden></div>
+  </section>
+
+  <!-- 计费账号（2026-11-21）：价表乘 token 只是估算，供应商的折扣 / 代金券 /
+       赠送额度它一概不知道。这里把账号录一次，余额和月度账单直接问官方要，
+       估算只当参照并排摆着，差多少一眼看见。密钥只写本机文件（600），
+       接口回来的一律打码。 -->
+  <section class="card" data-card="hwbill" data-hostonly="host" data-title="计费账号">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12h5M9.5 15.2h3"/></svg></span>
+      计费账号
+      <span class="r"><span id="hwbStat">—</span>
+        <button type="button" class="hwb-btn pri" data-hwbill="add" id="hwbAdd">+ 录入账号</button></span>
+    </div>
+    <div class="hwb" id="hwbBody"></div>
+  </section>
+
+  <section class="card" data-card="hwproc" data-hostonly="ops" data-title="进程消耗">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19.5v-5M12 19.5v-11M19 19.5v-7"/><path d="M3 21h18"/></svg></span>
+      进程消耗
+      <span class="r"><span id="hwpStat">—</span></span>
+    </div>
+    <div class="hw-tabbar"><div class="wl-view" id="hwpTabs" role="group" aria-label="看哪个维度">
+      <button type="button" data-hwpm="cpu" class="on" aria-pressed="true">CPU</button>
+      <button type="button" data-hwpm="mem" aria-pressed="false">内存</button>
+      <button type="button" data-hwpm="dw" aria-pressed="false">磁盘写</button>
+      <button type="button" data-hwpm="net" aria-pressed="false">网络</button>
+      <button type="button" data-hwpm="pwr" aria-pressed="false">耗电</button>
+      <button type="button" data-hwpm="tok" aria-pressed="false">Token</button>
+    </div></div>
+    <div class="hwb hwp-c" id="hwpChart"></div>
+    <div class="hwb" id="hwpBody"></div>
+  </section>
+
+  <!-- 今天内存曲线（2026-11-29）：回答「跑一天有没有冲到 500 MB」。
+       「进程消耗」那张只有近一小时、进程一重启就清空，答不了这个问题。
+       这张按天攒 24 个点：巡检插件的常驻线程每 5 分钟记一笔，落在
+       <数据根>/_本机工作/内存采样/<日期>.jsonl，接口 /api/proc/day。
+       走 /px/inspect/ 反代而不是中台 —— 巡检才是天天活着的那个，中台挂了这条线
+       也照记（前十天没有新采样，就拿 进程.jsonl 里的 moshan 那一条回填）。 -->
+  <section class="card" data-card="hwmemday" data-hostonly="ops" data-title="今天内存曲线">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5l5.5-6 4 3.5 3.5-5.5 5 6"/><path d="M3 21h18"/></svg></span>
+      今天内存曲线
+      <span class="r">
+        <span class="md-nav" id="mdNav">
+          <button type="button" data-mdd="-1" title="前一天" aria-label="前一天">‹</button>
+          <button type="button" id="mdDate" title="回到今天">今天</button>
+          <button type="button" data-mdd="1" title="后一天" aria-label="后一天">›</button>
+        </span>
+        <span id="mdStat">—</span>
+      </span>
+    </div>
+    <div class="hwb" id="mdChart"></div>
+    <div class="hwb" id="mdFoot"></div>
+  </section>
+
+  <!-- ===== 节奏四张（2026-11-22）：跟「本机工作」同一页，数据合在 /api/pulse 里 =====
+       都只算「本机这台机器上我在干什么」，不是中台插件干的活，所以归本机工作页；
+       首页想摆哪张，编辑态里从「隐藏卡片」挑（带「本机工作」标签那批）。 -->
+
+  <!-- 提示词（2026-11-25）：一天说了多少字、平均每条多长、多少天在说话。
+       数据是 /api/overview 的 prompts 段（由 workstat.view 派生），跟详情页
+       /hostwork 的「提示词」那一页是同一份聚合 —— 不在这张卡上另算一套。
+       单独一张，不并进「花费与用量」：token 是烧掉的资源，字数是我说出口的量，
+       两者偶尔要对着看，但不该挤在同一个 tab 里互相稀释。 -->
+  <section class="card" data-card="hwprm" data-hostonly="host" data-title="提示词" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v11H12l-4.5 3.5v-3.5H4z"/><path d="M8 9.5h8M8 12.6h5"/></svg></span>
+      提示词
+      <span class="r"><span class="hw-rng" id="prmUnit" role="group" aria-label="按字还是按 token">
+          <button type="button" class="hw-rg on" data-prmu="字" aria-pressed="true">字</button>
+          <button type="button" class="hw-rg" data-prmu="tok" aria-pressed="false">token</button>
+        </span><span class="hw-rng" id="hwRng3" role="group" aria-label="时间范围"></span>
+        <span id="hwprmStat">—</span></span>
+    </div>
+    <div class="hwb" id="hwprmBody"></div>
+  </section>
+
+  <!-- ===== 逐日 / 逐时的七张（2026-11-25）=====
+       用户 11-25 00:04 给过一份清单，17:37 又定「都单独一张卡，不要合并」，
+       所以这些不并 tab、不塞进「花费与用量」，一指标一张卡。
+       数据同一份 /api/workstat?days=180（跟 /hostwork 详情页同一份聚合）：
+       一次拉、七张卡共用 —— 各拉一遍会把同一个聚合算七次，还会几张卡对不上数。 -->
+
+  <!-- 提示词分时：24 个钟点各发了几条、每条平均多少字（长条是条数，色深是字数）。 -->
+  <section class="card" data-card="hwphr" data-hostonly="host" data-title="提示词分时" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.4 2"/></svg></span>
+      提示词分时
+      <span class="r"><span id="phrStat">—</span></span>
+    </div>
+    <div class="hwb" id="phrBody"></div>
+  </section>
+
+  <!-- 链接与图片：提示词里带出去的链接、贴进来的图，一天各多少。 -->
+  <section class="card" data-card="hwlink" data-hostonly="host" data-title="链接与图片" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.6a3.6 3.6 0 0 0 5.1 0l2.6-2.6a3.6 3.6 0 1 0-5.1-5.1L11.4 7.1"/><path d="M14 10.4a3.6 3.6 0 0 0-5.1 0l-2.6 2.6a3.6 3.6 0 1 0 5.1 5.1l1.2-1.2"/></svg></span>
+      链接与图片
+      <span class="r"><span id="lnkStat">—</span></span>
+    </div>
+    <div class="hwb" id="lnkBody"></div>
+  </section>
+
+  <!-- 活跃度：GitHub 那种「一天一格」。切四种口径，178 天一次铺开。 -->
+  <section class="card" data-card="hwcal" data-hostonly="host" data-title="活跃度" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="4" height="4" rx="1"/><rect x="10" y="4.5" width="4" height="4" rx="1"/><rect x="16.5" y="4.5" width="4" height="4" rx="1"/><rect x="3.5" y="10" width="4" height="4" rx="1"/><rect x="10" y="10" width="4" height="4" rx="1"/><rect x="16.5" y="10" width="4" height="4" rx="1"/><rect x="3.5" y="15.5" width="4" height="4" rx="1"/><rect x="10" y="15.5" width="4" height="4" rx="1"/></svg></span>
+      活跃度
+      <span class="r"><span class="hw-rng" id="calRng" role="group" aria-label="看哪个口径">
+        <button type="button" class="hw-rg on" data-cal="ai">AI 时长</button>
+        <button type="button" class="hw-rg" data-cal="human">人在电脑前</button>
+        <button type="button" class="hw-rg" data-cal="prompts">提示词</button>
+        <button type="button" class="hw-rg" data-cal="chars">字数</button></span>
+        <span id="calStat">—</span></span>
+    </div>
+    <div class="hwb" id="calBody"></div>
+  </section>
+
+  <!-- 分小时：一天 24 个钟点，AI 干了多久 / 我在电脑前多久（秒来自 workstat.hours）。 -->
+  <section class="card" data-card="hwhod" data-hostonly="host" data-title="分小时" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9.5"/><path d="M9 20V4.5"/><path d="M14 20v-7"/><path d="M19 20v-11"/><path d="M3 20h18"/></svg></span>
+      分小时
+      <span class="r"><span id="hodStat">—</span></span>
+    </div>
+    <div class="hwb" id="hodBody"></div>
+  </section>
+
+  <!-- 屏幕时间：每个软件分开，像手机上那份。数据是 knowledgeC 的系统库。 -->
+  <section class="card" data-card="hwscreen" data-hostonly="host" data-title="屏幕时间" data-h="4">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12.5" rx="1.8"/><path d="M8.5 20h7M12 16.5V20"/></svg></span>
+      屏幕时间
+      <span class="r"><span id="scrStat">—</span></span>
+    </div>
+    <div class="hwb" id="scrBody"></div>
+  </section>
+
+  <!-- 每条 token：一条提示词摊到多少 token（含缓存读入，口径写在卡上）。 -->
+  <section class="card" data-card="hwptok" data-hostonly="host" data-title="每条 token" data-h="4">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v17"/><path d="M17 7.2H9.6a2.9 2.9 0 0 0 0 5.8h4.8a2.9 2.9 0 0 1 0 5.8H6.5"/></svg></span>
+      每条 token
+      <span class="r"><span id="ptkStat">—</span></span>
+    </div>
+    <div class="hwb" id="ptkBody"></div>
+  </section>
+
+  <!-- 每条耗时：一条提示词从发出去到收尾花多久，分成 agent / 专家 / 插件三段看。 -->
+  <section class="card" data-card="hwpsec" data-hostonly="host" data-title="每条耗时" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.6"/><path d="M12 9.6V13l2.6 1.7"/><path d="M9.4 3.4h5.2"/></svg></span>
+      每条耗时
+      <span class="r"><span id="psecStat">—</span></span>
+    </div>
+    <div class="hwb" id="psecBody"></div>
+  </section>
+
+  <!-- 分 agent：每个 agent 各占多少条、多少时长、多少 token（按 token 排）。
+       「花费与用量」里已经有分基础模型的表，这张只补 agent 这一维。 -->
+  <section class="card" data-card="hwagent" data-hostonly="host" data-title="分 agent" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.6" y="7" width="16.8" height="12.4" rx="2.4"/><path d="M12 3.4V7"/><circle cx="8.6" cy="13" r="1.1"/><circle cx="15.4" cy="13" r="1.1"/></svg></span>
+      分 agent
+      <span class="r"><span id="agtStat">—</span></span>
+    </div>
+    <div class="hwb" id="agtBody"></div>
+  </section>
+
+  <!-- 时间投入：一天里真正坐在电脑前多久。
+       口径不是「首末时间差」（挂机一夜会把 40 分钟说成 8 小时），而是相邻两次
+       操作间隔 ≤5 分钟的那些小段累加 —— 跟「活跃时段」那张图是同一把尺子。 -->
+  <section class="card" data-card="hwtime" data-hostonly="host" data-title="时间投入" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 2"/></svg></span>
+      时间投入
+      <span class="r"><button type="button" class="pz-win pz-sc" data-pzsc title="只看某一摊工作"><span class="pz-sct">全部范畴</span></button><button type="button" class="pz-win" id="tmStat" data-pzwin="time" title="点一下换统计窗口">近 30 天</button></span>
+    </div>
+    <div class="tm-body" id="tmBody"><div class="tm-empty">读取中…</div></div>
+  </section>
+
+  <!-- 活跃时段：7×24 热力格子。每格是「这一周几的这个钟点，累计在干活多少分钟」，
+       跨 75 天累计 —— 看得出一周里哪一段最容易进入状态。 -->
+  <section class="card" data-card="hwhour" data-hostonly="host" data-title="活跃时段" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span>
+      活跃时段
+      <span class="r"><button type="button" class="pz-win pz-sc" data-pzsc title="只看某一摊工作"><span class="pz-sct">全部范畴</span></button><button type="button" class="pz-win" id="hrStat" data-pzwin="hour" title="点一下换统计窗口">近 90 天</button></span>
+    </div>
+    <div class="hr-body" id="hrBody"><div class="mn-empty">读取中…</div></div>
+  </section>
+
+  <!-- 知识地层：每一周一条，厚度按「这一周各空间的 token 占比」切段。
+       连续几周都在同一个空间 = 一条贯穿的矿脉，换了方向立刻看出来。
+       小空间的 token 常被大空间压成一条线，所以按 √token 缩放开方后再归一。 -->
+  <section class="card" data-card="hwstrat" data-hostonly="host" data-title="知识地层" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/><path d="M3.5 13c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/><path d="M3.5 17.5c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/></svg></span>
+      知识地层
+      <span class="r"><button type="button" class="pz-win pz-sc" data-pzsc title="只看某一摊工作"><span class="pz-sct">全部范畴</span></button><button type="button" class="pz-win" id="stlStat" data-pzwin="strat" title="点一下换统计窗口">近 9 周</button></span>
+    </div>
+    <div class="stl-body" id="stlBody"><div class="mn-empty">读取中…</div></div>
+  </section>
+
+  <!-- 知识指数：每天一根堆叠柱，四段 = 读（Read/Grep/看图）/ 写（Write/Edit）/
+       跑（Bash / 子代理 / 其余工具）/ 问（我自己敲的每一轮）。单位是「动作次数」，
+       不是 token —— token 那张在「花费与用量」里，别在这里再画一遍。 -->
+  <section class="card" data-card="hwindex" data-hostonly="host" data-title="知识指数" data-h="5">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V13"/><path d="M9.3 19.5V8"/><path d="M14.7 19.5v-5"/><path d="M20 19.5V4.5"/></svg></span>
+      知识指数
+      <span class="r"><button type="button" class="pz-win pz-sc" data-pzsc title="只看某一摊工作"><span class="pz-sct">全部范畴</span></button><button type="button" class="pz-win" id="ixStat" data-pzwin="index" title="点一下换统计窗口">近 30 天</button></span>
+    </div>
+    <div class="ix-body" id="ixBody"><div class="ix-empty">读取中…</div></div>
+  </section>
+
+
+    <!-- 工作流水：跨 agent 的逐条记录（不是「今天」，是档案），默认待在顶区整行。
+       照样是正经卡片，想挪到别处、想收窄都由你。
+       数据一次拉一个月（/api/flow?month=），勾选只回写那一条，不做整份覆盖
+       —— 两个标签页同时开着也不会互相冲掉。 -->
+  <section class="card fw" data-card="flowlog" data-title="工作流水">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg></span>
+      工作流水
+      <span class="r"><span id="fwStat">—</span></span>
+    </div>
+    <div class="fw-bar">
+      <div class="fw-months" id="fwMonths"></div>
+      <div class="wl-find fw-find">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+        <input type="text" id="fwSearch" placeholder="搜这半年：红驼 / 威华 / 社保" autocomplete="off" spellcheck="false" aria-label="搜索工作流水">
+      </div>
+    </div>
+    <div class="fw-bar fw-bar2">
+      <div class="wl-tabs" id="fwCats"></div>
+    </div>
+    <div class="fw-body" id="fwBody"></div>
+    <div class="wl-foot">
+      <span class="fw-hint" id="fwHint"></span>
+      <button type="button" class="wl-more" id="fwMore">展开整月</button>
+    </div>
+  </section>
+
+  <!-- 月相（2026-11-22）：主页的一张「中台小工具」卡。
+       每天一个月亮，亮面 = 当天投入在当月峰值里的占比（线性，越多越圆）；
+       有会话但没 token 账的日子画虚线圈，空白日只留一个淡点，不画圆圈骗人。
+       数据 /api/pulse；‹ › 翻月份，默认停在最新有账的那个月。 -->
+  <section class="card" data-card="moon" data-title="月相" data-w="3" data-h="5"
+           data-tool="月相" data-tool-glyph="moon" data-tool-group="other"
+           data-tool-note="每天一个月亮 · 亮面是当天投入在当月的占比">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.6A8.6 8.6 0 1 1 9.4 3.5a6.9 6.9 0 0 0 11.1 11.1z"/><path d="M17.5 3.2l.7 1.6 1.6.7-1.6.7-.7 1.6-.7-1.6-1.6-.7 1.6-.7z"/></svg></span>
+      月相
+      <span class="r">
+        <button type="button" class="pz-win pz-sc" data-pzsc title="只看某一摊工作"><span class="pz-sct">全部范畴</span></button>
+        <button type="button" class="mn-nav" id="mnPrev" title="上个月">‹</button>
+        <span id="mnTitle">—</span>
+        <button type="button" class="mn-nav" id="mnNext" title="下个月">›</button>
+      </span>
+    </div>
+    <div class="mn-body" id="mnBody"><div class="mn-empty">读取中…</div></div>
+  </section>
+  </div>
+
+  <div class="grid">
+    <!-- 列 1：今天 —— 传输助手 / 待办 / 行程 / 日记。
+         备忘原本也在这列，四张卡会把中间列底部拉出 260px 空白；
+         「随手记一句」本就属信息侧，挪去第二列，三列高度也齐了。 -->
+    <div class="col">
+      <!-- 每日简报（2026-11-21）：五段账收在一张卡里 —— 中台 / 昨日 token /
+           工作与计划 / 新闻 / 关注。默认只展开第一段，其余点标题才展开（五段全铺
+           就是八百字，一屏看不完）。
+           数据：/api/brief（当天算一次落盘在 10-系统记录/简报/，白天读同一份）。
+           推送：/api/brief/push —— **一段一条微信**，不是一整篇：微信那头是 4B，
+           一次灌五段会溢出上下文，所以 brief.py 里本来就是分条发的。 -->
+      <section class="card" data-card="brief" data-title="每日简报"
+               data-tool="每日简报" data-tool-glyph="brief"
+               data-tool-note="中台 / token / 工作 / 新闻 / 关注 · 早 8 点分条推微信">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H6.5A1.5 1.5 0 0 0 5 5v14a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V9z"/><path d="M13.5 3.5V9H19"/><path d="M8.5 13h7M8.5 16.5h4.5"/></svg></span>
+          每日简报
+          <span class="r" id="bfAt">—</span>
+        </div>
+        <div class="bf-bar">
+          <select class="bf-sel" id="bfDay" aria-label="选择日期"></select>
+          <button type="button" class="bf-btn" id="bfRebuild" title="重新算一遍（会重扫会话流水）">重建</button>
+          <button type="button" class="bf-btn pri" id="bfPush" title="一段一条发到微信">发微信</button>
+        </div>
+        <div class="bf-body" id="bfBody"><div class="bf-empty">读取中…</div></div>
+      </section>
+
+      <!-- 文件传输助手：群聊式的两列 —— 手机（以及以后任何别的设备）发来的在左，
+           本机发的在右，中间是同一条时间线；
+           它不回话、不回答、不闲聊（4B 不参与入站，见 ~/.openclaw/dev/pocket-intake）。
+           数据：<数据根>/14-传输/消息.jsonl（只追加）+ 文件/年月/。 -->
+      <section class="card tf" data-card="transfer" data-title="文件传输助手"
+               data-tool="文件传输助手" data-tool-glyph="transfer"
+               data-tool-note="手机发来的在左 / 本机发的在右">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="11" height="17" rx="2.2"/><path d="M7.5 17.5h4"/><path d="M15.5 8.5h4.5M17.5 6.5l2.5 2-2.5 2"/></svg></span>
+          文件传输助手
+          <span class="r"><span id="tfStat">—</span></span>
+        </div>
+        <div class="tf-push" id="tfPush" hidden>
+          <button type="button" class="tfp-h" id="tfPushBtn" aria-expanded="false"
+                  title="点开看为什么没到手机">
+            <b id="tfpN">有东西</b><span>没推到手机</span>
+            <span class="why" id="tfpWhy"></span><i>›</i>
+          </button>
+          <div class="tfp-b" id="tfPushB" hidden></div>
+        </div>
+        <div class="tf-body" id="tfBody"><div class="tf-in" id="tfIn"></div></div>
+        <div class="tf-bar">
+          <button type="button" class="tf-clip" id="tfClip" title="发文件 / 图片（也可以直接拖进来）">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5 12.6 19a5 5 0 0 1-7-7l7.6-7.6a3.3 3.3 0 0 1 4.7 4.7l-7.6 7.6a1.7 1.7 0 0 1-2.4-2.4l6.9-6.9"/></svg>
+          </button>
+          <input type="file" id="tfFile" multiple hidden>
+          <textarea id="tfInput" rows="1" placeholder="发给自己：一句话、一个链接、一个文件" aria-label="发给自己"></textarea>
+          <button type="button" class="tf-send" id="tfSend">发送</button>
+        </div>
+        <div class="tf-hint" id="tfHint">手机发来的在左，这儿发出去的在右</div>
+      </section>
+
+      <section class="card" data-card="aiplan" data-title="AI 工作计划" data-w="3" data-h="9">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5h9.5A1.5 1.5 0 0 1 20 6.5v13A1.5 1.5 0 0 1 18.5 21h-13A1.5 1.5 0 0 1 4 19.5V6.5A1.5 1.5 0 0 1 5.5 5H7"/><rect x="7" y="3" width="6" height="4" rx="1.2"/><path d="M8.5 11.5h7M8.5 15.5h4.5"/></svg></span>
+          AI 工作计划
+          <span class="r">
+            <button class="mini" id="plSync" title="把未完成的计划推进 Agent 总线，别的 AI 就能读到">同步</button>
+            <button class="mini" id="plImportBtn" title="把 AI 写的长期计划表粘进来">导入</button>
+            <span id="plStat">–</span>
+          </span>
+        </div>
+        <div class="pl-bar"><i id="plBar"></i></div>
+        <div class="pl-body" id="plList"><div class="pl-none">读计划中…</div></div>
+
+        <div class="pl-imp" id="plImp" hidden>
+          <textarea id="plImpText" placeholder="把 AI 写的长期工作计划整段粘进来。认得 # 标题、- [ ] 勾选、1. 编号，缩进会自动变成子任务。"></textarea>
+          <div class="row">
+            <input id="plImpName" placeholder="项目名（留空取一级标题）" autocomplete="off">
+            <button id="plImpPrev">预览</button>
+          </div>
+          <div class="prev" id="plImpPrevBox" hidden></div>
+          <div class="row">
+            <button class="go" id="plImpGo" disabled>导入</button>
+            <button id="plImpCancel">取消</button>
+          </div>
+        </div>
+
+        <div class="pl-inbox">
+          <div class="pl-ibh">
+            <b>自由添加</b><span id="plIbN"></span>
+            <span class="r"><button id="plTriage" title="拿不准归哪的，让本机模型判一下">AI 归位</button></span>
+          </div>
+          <div class="pl-ibl" id="plIbList"></div>
+          <div class="pl-add">
+            <input id="plInput" placeholder="不知道归哪个子任务？写在这里，回车" autocomplete="off">
+            <button id="plAdd">加</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" data-card="todo" data-title="待办">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span>
+          待办
+          <span class="r"><button class="mini" id="todoDemoClear" style="display:none">清空示例</button><span id="todoStat"></span></span>
+        </div>
+        <div class="todo-add">
+          <input id="todoInput" type="text" placeholder="加一条待办，回车提交" autocomplete="off">
+          <button id="todoAdd">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            加
+          </button>
+        </div>
+        <div id="todoList"></div>
+      </section>
+
+      <section class="card" data-card="event" data-title="行程">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2.4"/><path d="M3 10h18"/><path d="M8 3v4M16 3v4"/><path d="M8 14h3M8 17.5h6"/></svg></span>
+          行程
+          <span class="r"><button class="mini" id="evAll" title="显示过去的行程">历史</button><span id="evStat"></span></span>
+        </div>
+        <div class="ev-add">
+          <input class="tt" id="evTitle" type="text" placeholder="加一条行程，如「从上海飞北京 明天15:30 CA123」" autocomplete="off">
+          <div class="ev-when">
+            <input type="date" id="evDate" aria-label="日期">
+            <input type="time" id="evTime" aria-label="时间（留空＝全天）">
+            <button id="evAdd" title="加入行程">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              加
+            </button>
+            <button id="evMore" class="ev-more" type="button" title="出发/到达/途经/航班/路费/延误，或让模型读一段话">详细</button>
+          </div>
+        </div>
+
+        <div id="evList"></div>
+      </section>
+
+      <section class="card" data-card="diary" data-title="日记">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h11l5 5v11H4z"/><path d="M15 4v5h5"/><path d="M8 13h8M8 17h5"/></svg></span>
+          日记
+          <span class="r">
+            <button class="mini" id="diaryPrev" title="前一天" aria-label="前一天">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg>
+            </button>
+            <span id="diaryDay"></span>
+            <button class="mini" id="diaryNext" title="后一天" aria-label="后一天">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button class="mini" id="diaryToday">今天</button>
+          </span>
+        </div>
+        <div class="diary-h"><span id="diaryWords">0 字</span><span class="sp"></span><span id="diarySaved"></span></div>
+        <textarea id="diary" placeholder="今天发生了什么…"></textarea>
+      </section>
+
+      <!-- 记账：丢订单截图 → OCR 认字 + 裁产品图 → 一件一张小展示卡（2026-11-18 加）。
+           钱在顶上三块数字里，列表只负责「买了什么、多少钱、还留着吗」。
+           data-tool* 三个属性 = 这个工具自己的入口声明：服务端扫页面就生成顶栏药丸、
+           ＋入口弹窗里那颗「记账」、以及 #card=ledger 深链。新工具照抄这三行即可。 -->
+      <section class="card lg" data-card="ledger" data-title="记账"
+               data-tool="记账" data-tool-glyph="ledger" data-tool-note="截图记账 / 卖出盈亏">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 9h6M9 13h4"/></svg></span>
+          记账
+          <button class="lg-drop" id="lgAdd" title="粘一张订单截图进来（也可以拖进这张卡、或直接 ⌘V）">＋ 丢截图</button>
+        </div>
+        <div class="lg-stats" id="lgStats"></div>
+        <div id="lgBusy" class="lg-busybar" hidden><i class="sp2"></i><span id="lgBusyTxt">认字中…</span></div>
+        <div class="lg-grid" id="lgGrid"></div>
+        <div class="lg-empty" id="lgEmpty" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H20v13H6.5A2.5 2.5 0 0 1 4 16.5z"/><path d="M4 8.5V7a2 2 0 0 1 2-2h11"/><circle cx="16.5" cy="12.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+          <b>丢一张订单截图进来</b>
+          <span>淘宝 / 京东 / 闲鱼的订单详情页都行。自动认字、裁出商品图；认不准的字段点开自己改。</span>
+          <button class="mini" data-lgadd>选一张截图</button>
+        </div>
+        <div class="lg-foot" id="lgFoot" hidden>
+          <span id="lgFootTxt"></span>
+          <span class="sp"></span>
+          <button type="button" id="lgMore">展开全部</button>
+          <button type="button" id="lgOpenDir">打开文件夹</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 列 2：信息侧（备忘 + 采集 + 阅读） -->
+    <div class="col">
+      <section class="card" data-card="memo" data-title="备忘速记">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 12h10"/><path d="M4 19h13"/></svg></span>
+          备忘速记
+          <span class="r" id="memoStat"></span>
+        </div>
+        <div class="memo-add">
+          <input id="memoInput" type="text" placeholder="随手记一句，回车提交" autocomplete="off">
+          <button id="memoAdd" title="添加" aria-label="添加">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+        <div id="memoList"></div>
+      </section>
+
+      <section class="card" data-card="collect" data-title="采集监控">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M8 11l4 4 4-4"/><path d="M4 19h16"/></svg></span>
+          采集监控
+          <span class="r" id="collectAt"></span>
+        </div>
+        <div class="stats" id="collectStats"></div>
+        <div id="collectList"></div>
+      </section>
+
+      <section class="card" data-card="read" data-title="阅读进度">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/></svg></span>
+          阅读进度
+          <span class="r" id="readAt"></span>
+        </div>
+        <div class="card-b" id="readHead"></div>
+        <div id="readList"></div>
+      </section>
+    </div>
+
+    <!-- 列 3：巡检 -->
+    <div class="col">
+      <section class="card" data-card="ops" data-title="系统巡检">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9.5-4.1-1.9-7-5.2-7-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+          系统巡检
+          <span class="r" id="opsAt"></span>
+        </div>
+        <div class="card-b" id="svcBox"></div>
+        <div id="opsList"></div>
+        <!-- 使用报告：机器指标的长期报告（日报/周报/月报/季报/半年报/年报）。
+             放在巡检卡底部而不是单开一张卡——三列已经满了，再塞一张会把
+             中间列底下拉出两百多像素的空白。 -->
+        <div class="rep" id="repRow" hidden>
+          <span class="rep-l">使用报告</span>
+          <span class="rep-t" id="repTxt"></span>
+          <button class="rep-b" id="repGo">打开</button>
+        </div>
+      </section>
+
+      <!-- 服务方阵：巡检的子卡（2026-11-20 新增）。
+           不替上面那排胶囊 —— 胶囊是清单（全名、按需标签、数得清几个），
+           这张是仪表（11 格等大、只看谁在跑）。两张卡吃同一份 S.services，
+           点格子也走同一套 onSvcClick，数据与动作都不另起一套。 -->
+      <section class="card" data-card="svcgrid" data-title="服务方阵" data-w="3">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg></span>
+          服务方阵
+          <span class="r" id="svcgAt"></span>
+        </div>
+        <div class="card-b" id="svcGridBox"></div>
+      </section>
+
+      <!-- 系统地图：巡检的子卡（2026-11-20 十四改）。
+           原来是独立文件 _图/流程总图.html —— 用户说「实装一下，是巡检的子卡片之一」。
+           所以现在是工作台里一张普通的卡：同一套 token、同一个主题、同一套卡头，
+           不再是「另一个产品里的一页」。骨架（业务线语义、六阶段、落盘目录）写死，
+           实况格子吃 S.services / APPS.custom：加插件、掉服务，当轮就变。
+           只在 ?v=ops 出现（data-hostonly="ops"），不进首页布局与存档。 -->
+      <section class="card sysmap" data-card="sysmap" data-hostonly="ops" data-title="系统地图">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7h4.5l3.5 10H20"/><path d="M6 17h3.2"/><circle cx="4" cy="7" r="2.1"/><circle cx="20" cy="17" r="2.1"/><circle cx="12.5" cy="12" r="2.1"/></svg></span>
+          系统地图
+          <span class="r" id="smapAt"></span>
+        </div>
+        <div class="card-b">
+          <div class="smap-bar">
+            <div class="smap-seg" id="smapSeg" role="tablist" aria-label="视图">
+              <button type="button" data-mv="chain" class="on" role="tab" aria-selected="true">全链路</button>
+              <button type="button" data-mv="open" role="tab" aria-selected="false">打开即直达</button>
+            </div>
+            <span class="smap-meta" id="smapMeta"></span>
+          </div>
+          <div class="smap-wrap" id="smapWrap">
+            <div class="smap-scroll" id="smapScroll"><svg id="smapSvg" viewBox="0 0 1520 768" preserveAspectRatio="xMidYMin meet"></svg></div>
+          </div>
+          <p class="smap-foot" id="smapFoot"></p>
+        </div>
+      </section>
+
+      <!-- 巡检日志：巡检的子卡（2026-11-21 收敛）。
+           8774 原来有一张自己的页面（inspect_ui.html，六张卡），用户定了调子：
+           「工作台 ?v=ops 才是巡检唯一的脸，8774 那个独立页不再维护/不可见」。
+           于是那边的 / 重定向回这里，日志、当轮报告、跑一轮全收进这张卡 ——
+           工作台不再往外跳到 127.0.0.1:8774（手机上也就能用了）。
+           数据来自 /api/dash 的 inspect 段（pocket 现读三份 jsonl + 报告目录）。 -->
+      <section class="card" data-card="inspLog" data-hostonly="ops" data-title="巡检日志">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l5 5V20a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V5a1.5 1.5 0 0 1 1-1.5z"/><path d="M13.5 3.7V9h5.2"/><path d="M8 13.2h7M8 16.4h4.4"/></svg></span>
+          巡检日志
+          <span class="r" id="inspAt"></span>
+        </div>
+        <div class="card-b" id="inspBody">
+          <div class="ilg-top">
+            <span class="ilg-live" id="inspLive"></span>
+            <span class="ilg-act">
+              <button type="button" class="ilg-b" id="inspRun">跑一轮</button>
+              <button type="button" class="ilg-b pri" id="inspHeal">巡检并自愈</button>
+            </span>
+          </div>
+          <div id="inspDowns"></div>
+          <div class="ilg" id="inspRows"></div>
+        </div>
+      </section>
+
+      <!-- 终端风暴看门狗（2026-11-25）：答的是「机器是不是被一堆终端窗口拖住了」，
+           这跟「机器还撑得住吗」是同一个问题，所以摆在巡检页。
+           数据来自 /api/dash 的 storm 段（读 _本机工作/异常.json，由 stormwatch.py
+           每 5 分钟扫一遍进程采样写入）。没出事的时候它就是一只趴着睡觉的狗 ——
+           不抢视线，但账一直在记。出事时它抬头，把峰值和那一刻最占内存的进程摆出来。 -->
+      <section class="card" data-card="storm" data-hostonly="ops" data-title="风暴看门狗">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8.5C6 5.5 8.7 3.5 12 3.5s6 2 6 5"/><path d="M6.5 4.2 4.4 8c-.5 1-.2 2.1.7 2.8"/><path d="M17.5 4.2 19.6 8c.5 1 .2 2.1-.7 2.8"/><path d="M5.8 9.4c0-2.2 2.7-3.9 6.2-3.9s6.2 1.7 6.2 3.9v4.2c0 3.5-2.8 6.2-6.2 6.2s-6.2-2.7-6.2-6.2z"/><path d="M9.8 11h.01M14.2 11h.01"/><path d="M10.9 14.2h2.2l-1.1 1.4z"/></svg></span>
+          风暴看门狗
+          <span class="r" id="swAt"></span>
+        </div>
+        <div class="card-b" id="swBody">
+          <div class="sw-top">
+            <svg class="sw-dog" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="16.4" cy="29.6" rx="4.9" ry="9.8" fill="var(--card)" transform="rotate(-9 16.4 29.6)"/>
+              <ellipse cx="47.6" cy="29.6" rx="4.9" ry="9.8" fill="var(--card)" transform="rotate(9 47.6 29.6)"/>
+              <path d="M17.6 31.4c0-7.2 6.4-11.8 14.4-11.8s14.4 4.6 14.4 11.8v8.2c0 7.8-6.4 12.8-14.4 12.8s-14.4-5-14.4-12.8z"/>
+              <path d="M25.6 31.4h.01M38.4 31.4h.01" stroke-width="4.2"/>
+              <ellipse cx="32" cy="39.4" rx="3.7" ry="2.7" fill="currentColor" stroke="none"/>
+              <path d="M32 42.1v2.6M32 44.7c-1.7 0-2.8-.9-3.4-1.9M32 44.7c1.7 0 2.8-.9 3.4-1.9"/>
+            </svg>
+            <div class="sw-stat">
+              <b id="swNow">—</b>
+              <i id="swBase"></i>
+            </div>
+          </div>
+          <div class="sw-list" id="swList"></div>
+        </div>
+      </section>
+
+      <!-- 功能文档：三份静态说明页（2026-11-21）。用户定的位置是「巡检里面」，
+           所以跟着巡检四卡走，不占首页位置、不进布局存档（data-hostonly="ops"）。
+           文件在 _工作台/docs/*.html，由口袋 /docs/<name> 提供（server.py 白名单）。
+           新增一份：往 docs/ 放文件 + server.py 的 DOCS 加一行 + 这里加一行入口。 -->
+      <section class="card" data-card="fdocs" data-hostonly="ops" data-title="功能文档">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14z"/><path d="M10 4h4v16h-4z"/></svg></span>
+          功能文档
+          <span class="r">三张底图</span>
+        </div>
+        <div class="card-b">
+          <p class="fd-note">这套系统自己的说明书：有哪些东西、怎么实现、名字什么意思。</p>
+          <a class="fd-row" href="/docs/panorama" target="_blank" rel="noopener">
+            <span class="fd-k">全景</span>
+            <span class="fd-t"><b>功能全景图</b><i>七层架构 · 22 个模块 · 端口与数据域</i></span>
+            <span class="fd-go">打开 ↗</span>
+          </a>
+          <a class="fd-row" href="/docs/impl" target="_blank" rel="noopener">
+            <span class="fd-k">实现</span>
+            <span class="fd-t"><b>实现原理</b><i>88 条要点 · 41 条踩坑 · 流程与降级路径</i></span>
+            <span class="fd-go">打开 ↗</span>
+          </a>
+          <a class="fd-row" href="/docs/gloss" target="_blank" rel="noopener">
+            <span class="fd-k">释义</span>
+            <span class="fd-t"><b>功能与名称释义</b><i>22 条定义 · 33 个名词 · 命名约定</i></span>
+            <span class="fd-go">打开 ↗</span>
+          </a>
+        </div>
+      </section>
+
+      <section class="card" data-card="trends" data-title="新闻与磁盘">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9M9 19V5M14 19v-7M19 19v-4"/></svg></span>
+          新闻与磁盘
+          <span class="r" id="trendsAt"></span>
+        </div>
+        <div class="card-b" id="trendsBox"></div>
+      </section>
+      <section class="card" data-card="media" data-title="媒体库">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 10h4M17 10h4M3 14h4M17 14h4"/></svg></span>
+          媒体库
+          <span class="r" id="mediaAt"></span>
+        </div>
+        <div class="card-b" id="mediaBox"></div>
+        <div id="mediaList"></div>
+      </section>
+
+      <!-- Token 价格追踪：API / 套餐 / 本地部署 三条线的单位成本 + 多源交叉校验。
+           这里读的是它写下的快照（13-算价/out/accuracy.json），只读不重算 ——
+           跟媒体库那张卡一个口径：服务没开也照样有数，点进去才拉 8776。 -->
+      <section class="card" data-card="llmcost" data-title="Token 价格追踪">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4l4 6 4-6"/><path d="M12 10v10"/><path d="M8.2 13h7.6M8.2 16.6h7.6"/></svg></span>
+          Token 价格追踪
+          <span class="r" id="lcAt"></span>
+        </div>
+        <div class="card-b" id="lcBox"></div>
+        <div id="lcList"></div>
+      </section>
+
+      <!-- 我的应用：只在有自定义入口、且那个入口勾了「生成卡片」时才出现。
+           空的时候整张卡 display:none（见 .card[data-empty="1"]），
+           不然一个空卡比没有卡更碍眼。 -->
+      <section class="card" data-card="apps" data-title="外部插件" data-empty="1">
+        <div class="card-h">
+          <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z"/></svg></span>
+          外部插件
+          <span class="r" id="appsN"></span>
+        </div>
+        <div class="card-b" id="appsList"></div>
+        <div class="apfoot"><button type="button" id="appsAddMore">＋ 再加一个应用</button></div>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- 页脚不再放五个服务的文字入口：顶栏入口条已经能探活、能开、能编辑，
+       底下这排纯链接既重复又没状态（点开才知道服务没起）。 -->
+  <div class="foot">
+    <span id="footPath"></span>
+    <span class="sp"></span>
+    <a href="#" id="btnExport">导出备份</a>
+    <span id="footBuild"></span>
+  </div>
+</main>
+
+<!-- ===== 设备台账：新增 / 编辑（一个表单两用） ===== -->
+<!-- ===== 设置抽屉 ===== -->
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="设置" hidden>
+  <div class="dr-h">
+    <b>设置</b>
+    <button class="icon" id="btnSetClose" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dr-b">
+    <div class="set-grp">
+      <div class="set-t">外观</div>
+      <div class="set-row">
+        <div class="sl"><b>主题</b><span>跟随时随系统自动切深浅</span></div>
+        <div class="seg" id="segTheme">
+          <button data-v="auto">跟随</button><button data-v="light">浅色</button><button data-v="dark">深色</button>
+        </div>
+      </div>
+
+      <!-- 皮肤（2026-11-22）：四选一。存服务端 _工作台/appearance.json，不存 localStorage ——
+           插件页各跑一个端口，localStorage 彼此不通；而且换台机器该是同一个样子。
+           按钮由 JS 按 /api/appearance 返回的清单生成，名字只维护在 appearance.py 一处。 -->
+      <div class="set-row set-col">
+        <div class="sl"><b>皮肤</b><span>工作台和全部插件页同时生效，刷新即所见</span></div>
+      </div>
+      <div class="skins" id="setSkins" role="radiogroup" aria-label="皮肤"></div>
+
+      <div class="set-row set-col">
+        <div class="sl"><b>强调色</b><span id="accentNote">只作用于三种新皮肤；经典皮肤保留原靛紫</span></div>
+      </div>
+      <div class="accs" id="setAccent"></div>
+
+      <!-- 背景（2026-11-22 晚）：跟强调色并列的第二维。auto = 每套皮肤用自己的默认底，
+           选某张 = 四套共用这一张。图在 _工作台/wallpapers/<key>.jpg，缩略图直接引真图。 -->
+      <div class="set-row set-col">
+        <div class="sl"><b>背景</b><span id="wallNote">跟随皮肤：每套用它自己的默认底</span></div>
+      </div>
+      <div class="walls" id="setWall" role="radiogroup" aria-label="背景"></div>
+
+      <div class="set-row">
+        <div class="sl"><b>动效</b><span>关掉后卡片不再淡入上浮</span></div>
+        <button class="sw" id="swMotion" role="switch" aria-checked="true" aria-label="动效"></button>
+      </div>
+    </div>
+    <div class="set-grp">
+      <div class="set-t">数据</div>
+      <div class="set-row">
+        <div class="sl"><b>自动刷新</b><span>只在窗口前台时轮询</span></div>
+        <div class="seg" id="segInt">
+          <button data-v="15">15s</button><button data-v="30">30s</button><button data-v="60">60s</button><button data-v="0">关</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="sl"><b>显示过去的行程</b><span>默认只列今天及以后</span></div>
+        <button class="sw" id="swPast" role="switch" aria-checked="false" aria-label="显示过去的行程"></button>
+      </div>
+    </div>
+    <div class="set-grp">
+      <div class="set-t">布局</div>
+      <div class="set-row">
+        <div class="sl"><b>卡片排序</b><span>拖动换位置，或收起不看的卡</span></div>
+        <button class="btn-line" id="btnLayoutFromSet">调整</button>
+      </div>
+      <div class="set-row">
+        <div class="sl"><b>恢复默认</b><span>卡片回到初始三列，全部显示</span></div>
+        <button class="btn-line" id="btnResetLayout">恢复</button>
+      </div>
+    </div>
+    <div class="set-grp">
+      <div class="set-t">插件</div>
+      <div id="setApps"></div>
+      <div class="set-row">
+        <div class="sl"><b>加外部应用</b><span>粘贴应用名、.app 路径、bundle id 或网址</span></div>
+        <button class="btn-line" id="setAddApp">新增</button>
+      </div>
+    </div>
+    <div class="set-grp">
+      <div class="set-t">AI 历史账</div>
+      <div class="set-row">
+        <div class="sl"><b>导入已有历史</b><span id="impHint">把 WorkBuddy / Cherry Studio 的历史会话折成基线账写进数据根 —— 换电脑只拷了数据根、源目录不在了，也还能看见</span></div>
+        <button class="btn-line" id="btnImpScan">扫描</button>
+      </div>
+      <div class="set-row" id="impRow" hidden>
+        <div class="sl"><b id="impSum">—</b><span id="impDetail">只读扫描，还没写任何东西</span></div>
+        <button class="btn-line" id="btnImpDo">导入</button>
+      </div>
+    </div>
+    <div class="set-grp">
+      <div class="set-t">关于</div>
+      <div class="set-row">
+        <div class="sl"><b>数据根</b><span id="setRoot" style="word-break:break-all">—</span></div>
+        <button class="btn-line" id="btnOpenRoot">在访达中打开</button>
+      </div>
+      <div class="set-row">
+        <div class="sl"><b>快捷</b><span>Esc 关抽屉；布局编辑中再按一次退出</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="dr-f" id="setFoot">主题、布局、刷新间隔只存这台浏览器；皮肤和强调色存服务器（_工作台/appearance.json），所以插件页和别的浏览器打开也是同一个样子。</div>
+</aside>
+
+<!-- ===== 记账详情抽屉（点一张小展示卡打开） ===== -->
+<!-- 行程的详细 / 编辑表单：2026-11-18 从卡里挪出来做成居中弹窗。
+     卡片只有 395px，出发/途经/到达三行挤在一起、日期框被压到「2026/11/1」；
+     现在整块浮在页面上，宽 560，窄屏靠容器查询退回两行版式。 -->
+<div class="scrim" id="evScrim" hidden></div>
+  <!-- 详细 / 编辑面板：一个表单两用 —— 新行程从空白开始，点列表某行就预填它 -->
+  <div class="ev-panel" id="evPanel" role="dialog" aria-modal="true" aria-labelledby="evpHead" hidden>
+    <div class="evp-head">
+      <b id="evpHead">新行程</b>
+      <button type="button" class="evp-x" id="evpClose" aria-label="收起">×</button>
+    </div>
+    <input class="evp-title" id="evpTitle" type="text" placeholder="标题（不填就按路线自动生成）" autocomplete="off">
+
+    <!-- 一段话 → 本机 4B 读成字段。放最上面：先写话，再看它填得对不对 -->
+    <div class="evp-ai">
+      <textarea id="evpText" rows="2" placeholder="写一段也行：11月18日晚10点从广州飞成都，19号凌晨2点20落地，CZ3401，机票860"></textarea>
+      <div class="evp-air">
+        <button type="button" id="evpRead">✦ 让模型读一下</button>
+        <span class="evp-note" id="evpNote"></span>
+      </div>
+    </div>
+
+    <div class="evp-line">
+      <span class="evp-lb">出发</span>
+      <input id="evpFrom" type="text" placeholder="出发地" autocomplete="off">
+      <input id="evpDate" type="date" aria-label="出发日期">
+      <input id="evpTime" type="time" aria-label="出发时刻">
+    </div>
+    <div class="evp-stops">
+      <span class="evp-lb">途经</span>
+      <div class="evp-stoplist" id="evpStops"></div>
+      <button type="button" class="evp-add" id="evpAddStop">＋ 加一站</button>
+    </div>
+    <div class="evp-line">
+      <span class="evp-lb">到达</span>
+      <input id="evpTo" type="text" placeholder="到达地" autocomplete="off">
+      <input id="evpEndDate" type="date" aria-label="到达日期（跨天填）">
+      <input id="evpEndTime" type="time" aria-label="到达时刻">
+    </div>
+
+    <div class="evp-fields">
+      <label><span>航班 / 车次</span><input id="evpFlight" type="text" placeholder="CA123" autocomplete="off"></label>
+      <label><span>路费</span><i class="unit"><input id="evpFee" type="number" min="0" step="1" placeholder="0">元</i></label>
+      <label><span>延误</span><i class="unit"><input id="evpDelay" type="number" min="0" step="5" placeholder="0">分</i></label>
+    </div>
+    <div class="evp-fields">
+      <label class="wide"><span>延误原因（可选）</span><input id="evpDelayNote" type="text" placeholder="天气 / 流量 / 机械" autocomplete="off"></label>
+    </div>
+
+    <div class="evp-foot">
+      <button type="button" id="evpCancel">取消</button>
+      <button type="button" class="pri" id="evpSave">保存</button>
+    </div>
+  </div>
+
+<div class="scrim" id="lgScrim" hidden></div>
+<aside class="drawer lg-dr" id="lgDrawer" role="dialog" aria-modal="true" aria-label="记账详情" hidden>
+  <div class="dr-h">
+    <b id="lgDrTitle">记账详情</b>
+    <button class="icon" id="lgDrClose" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="dr-b">
+    <div class="lg-shot" id="lgShot">
+      <div class="ph">这张截图没裁出产品图<br>可以「换一张」放张实物图</div>
+      <div class="lg-shot-btns">
+        <button type="button" id="lgRePic">换图</button>
+        <button type="button" id="lgSeeRaw">看原截图</button>
+      </div>
+    </div>
+    <label class="md-l" for="lgName">名称</label>
+    <input class="md-in" id="lgName" type="text" autocomplete="off" maxlength="60">
+    <div class="lg-2">
+      <div>
+        <label class="md-l" for="lgCat">分类</label>
+        <select class="md-in" id="lgCat"></select>
+      </div>
+      <div>
+        <label class="md-l" for="lgPlat">平台</label>
+        <select class="md-in" id="lgPlat"></select>
+      </div>
+    </div>
+    <div class="lg-2">
+      <div>
+        <label class="md-l" for="lgDate">购买日期</label>
+        <input class="md-in" id="lgDate" type="date">
+      </div>
+      <div>
+        <label class="md-l" for="lgPrice">价格（¥）</label>
+        <input class="md-in" id="lgPrice" type="text" inputmode="decimal" autocomplete="off">
+      </div>
+    </div>
+    <label class="md-l" for="lgShop">店铺 / 卖家</label>
+    <input class="md-in" id="lgShop" type="text" autocomplete="off" maxlength="40">
+    <label class="md-l" for="lgNote">使用体验</label>
+    <textarea class="md-in lg-note" id="lgNote" maxlength="4000"
+              placeholder="手感、续航、后悔没后悔……卖的时候这段最有用"></textarea>
+    <div class="lg-sell">
+      <label class="lg-swt"><input type="checkbox" id="lgSold"> 已经卖掉了</label>
+      <div class="lg-sellf" id="lgSellFields" hidden>
+        <div>
+          <label class="md-l" for="lgSoldAt">卖出日期</label>
+          <input class="md-in" id="lgSoldAt" type="date">
+        </div>
+        <div>
+          <label class="md-l" for="lgSoldPrice">卖出价（¥）</label>
+          <input class="md-in" id="lgSoldPrice" type="text" inputmode="decimal" autocomplete="off">
+        </div>
+        <div style="grid-column:1/-1">
+          <label class="md-l" for="lgSoldTo">卖给谁</label>
+          <input class="md-in" id="lgSoldTo" type="text" autocomplete="off" maxlength="40"
+                 placeholder="闲鱼 / 朋友 / 回收站…">
+        </div>
+      </div>
+      <div class="lg-pnlbig" id="lgPnl" hidden></div>
+    </div>
+  </div>
+  <div class="lg-drf">
+    <button class="md-b2 del" id="lgDel" type="button">删除</button>
+    <span class="sp"></span>
+    <button class="md-b2" id="lgCancel" type="button">取消</button>
+    <button class="md-b2 pri" id="lgSave" type="button">保存</button>
+  </div>
+</aside>
+<input type="file" id="lgFile" accept="image/*" multiple hidden>
+<input type="file" id="lgFile1" accept="image/*" hidden>
+
+<!-- ===== 加插件弹窗 =====
+     两页：本机插件（有端口/启动脚本的，落 plugins.json）、外部应用（App / 网址，
+     落 launchers.json）。都算「插件」——顶栏那一排就是插件条。 -->
+<div class="scrim" id="appScrim" hidden></div>
+<div class="modal" id="appModal" role="dialog" aria-modal="true" aria-label="加插件" hidden>
+  <div class="md-h">
+    加插件
+    <button class="icon" id="appClose" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="md-b">
+    <div class="md-tabs" id="appTabs">
+      <button type="button" class="md-tab on" data-ptab="plugin">本机插件</button>
+      <button type="button" class="md-tab" data-ptab="repo">插件仓库</button>
+      <button type="button" class="md-tab" data-ptab="third">第三方插件</button>
+      <button type="button" class="md-tab" data-ptab="ext">外部应用</button>
+    </div>
+
+    <!-- ①-b 插件仓库（2026-11-29）：`_工作台/store.json` 是装配台仓库的本地索引
+         （仓库里的 `tools/pluginctl.py index` 生成），`repo_url` 指向 GitHub，
+         `repo` 是它在**本机的克隆目录**。装的时候走 `/api/pack/install-path`
+         从本地目录装 —— 和装配台那条 `pluginctl install <id> --lane live` 等价，
+         而且不依赖 GitHub 连得上。同一份再装一次就是更新。 -->
+    <div class="ptab" id="ptabRepo" hidden>
+      <div class="repo-hd">
+        <div class="repo-who"><b id="repoName">插件仓库</b><span class="md-n" id="repoMeta"></span></div>
+        <a id="repoUrl" href="#" target="_blank" rel="noopener" title="在浏览器里打开 GitHub 仓库" hidden>GitHub</a>
+      </div>
+      <div class="ext-list" id="repoList"></div>
+      <div class="md-res" id="repoRes">装好的插件立刻进左栏；已装的再点一次就是更新。</div>
+    </div>
+
+    <!-- ① 本机插件：自己写的小服务，或工作台里的一张卡 -->
+    <div class="ptab" id="ptabPlugin">
+      <div class="md-pick">
+        <div class="md-l">插件清单 <span class="md-n" id="appPickN">都在左栏</span></div>
+        <div class="am-pick" id="appPickList"></div>
+      </div>
+      <label class="md-l" for="plName">名字</label>
+      <input class="md-in" id="plName" type="text" autocomplete="off" spellcheck="false"
+             placeholder="例如 备份">
+      <div class="pl-2">
+        <div>
+          <label class="md-l" for="plPort">端口</label>
+          <input class="md-in" id="plPort" type="text" inputmode="numeric" autocomplete="off"
+                 placeholder="8781">
+        </div>
+        <div>
+          <label class="md-l" for="plGlyph">图标</label>
+          <select class="md-in" id="plGlyph"></select>
+        </div>
+      </div>
+      <label class="md-l" for="plUrl">地址</label>
+      <input class="md-in" id="plUrl" type="text" autocomplete="off" spellcheck="false"
+             placeholder="留空就按 http://127.0.0.1:端口/ 自动填">
+      <label class="md-l" for="plCmd">启动脚本（可不填）</label>
+      <input class="md-in" id="plCmd" type="text" autocomplete="off" spellcheck="false"
+             placeholder="14-备份/_备份.command（相对数据根）">
+      <div class="md-res" id="plRes">加完立刻进左栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。</div>
+      <div class="pl-mine" id="plList"></div>
+    </div>
+
+    <!-- ② 第三方插件：别人写的开源程序，一条配方接进来（LocalSend / IINA / Syncthing…）
+         跟「外部应用」的区别：外部应用只负责 open 一下，是一次性的快捷方式；
+         第三方插件有装法、有状态（装没装 / 跑没跑）、有退出，是中台的一等公民。 -->
+    <div class="ptab" id="ptabThird" hidden>
+      <div class="md-l" style="margin-top:2px">目录 <span class="md-n" id="extPickN">读目录…</span></div>
+      <input class="md-in ext-find" id="extFind" type="search" autocomplete="off" spellcheck="false"
+             placeholder="搜名字或用途：vlc / 剪贴板 / 直播">
+      <div class="ext-list" id="extList"></div>
+      <label class="md-l" for="extText" style="margin-top:12px">目录里没有？粘一个 .app 路径 / 应用名</label>
+      <input class="md-in" id="extText" type="text" autocomplete="off" spellcheck="false"
+             placeholder="/Applications/某某.app · 或直接写应用名">
+      <div class="md-res" id="extRes">认得出就能加：装法按 .app 本身，不依赖 brew。</div>
+      <div class="ext-log" id="extLog" hidden></div>
+
+      <!-- 目录里没有的程序：中台不存用户的 token，只给提示词。
+           用户拿自己的模型写一条配方，答案贴回来，这里负责识别 + 校验 + 落盘。
+           提示词存在 _工作台/第三方插件-Prompt.md，想改语气/加规则直接改那个文件。 -->
+      <details class="ext-ai" id="extAi">
+        <summary>目录里没有？用自己的 AI 写一条配方</summary>
+        <div class="ext-ai-b">
+          <div class="ext-ai-row">
+            <input class="md-in" id="extGoal" type="text" autocomplete="off" spellcheck="false"
+                   placeholder="要加什么？如 Ice 菜单栏图标管理（可留空）">
+            <button type="button" class="ext-btn" id="extCopyPrompt">复制提示词</button>
+            <button type="button" class="ext-btn pri" id="extGenBtn" hidden>让中台生成</button>
+          </div>
+          <textarea class="md-in ext-ai-txt" id="extAiText" rows="4" spellcheck="false"
+                    placeholder="把模型回答整段粘到这里：带解释、带代码围栏都能认"></textarea>
+          <div class="ext-ai-row">
+            <button type="button" class="ext-btn pri" id="extParseBtn">识别并加入</button>
+          </div>
+          <div class="ext-ai-hint" id="extAiRes">提示词存在 _工作台/第三方插件-Prompt.md，可自己改。</div>
+          <div class="ext-ai-hint">想让中台自己调模型（用你的 token）：在 _工作台/第三方插件-模型.json 里填 base_url / model / api_key，这里会多出「让中台生成」。</div>
+        </div>
+      </details>
+    </div>
+
+    <!-- ③ 外部应用：粘贴 App / 网址，落 launchers.json -->
+    <div class="ptab" id="ptabExt" hidden>
+      <label class="md-l" for="appText">粘贴点什么</label>
+      <input class="md-in" id="appText" type="text" autocomplete="off" spellcheck="false"
+             placeholder="Safari · /Applications/微信.app · com.apple.Safari · https://…">
+      <div class="md-res" id="appRes">应用名、.app 全路径、bundle id、网址都认；也认 open -a "xxx" 这种写法</div>
+      <label class="md-l" for="appName">显示名称</label>
+      <input class="md-in" id="appName" type="text" autocomplete="off" placeholder="留空就用应用自己的名字">
+      <label class="md-sw"><input type="checkbox" id="appCardChk" checked> 在工作台生成一张卡片</label>
+    </div>
+  </div>
+  <div class="md-f">
+    <button class="md-b2" id="appCancel">取消</button>
+    <button class="md-b2 pri" id="plSave">添加插件</button>
+    <button class="md-b2 pri" id="appSave" hidden>添加</button>
+  </div>
+</div>
+
+<!-- ===== 布局编辑 ===== -->
+<div class="editbar" id="editbar" hidden>
+  <span class="eb-t" id="ebT">拖动卡片排序</span>
+  <span class="eb-sep"></span>
+  <button class="eb-b" id="ebGap" title="插一个空格子：布局不必每行填满">＋ 空位</button>
+  <button class="eb-b" id="ebPin" title="把插件里的某张卡挂到主页上">＋ 插件卡片</button>
+  <button class="eb-b" id="ebAdd" title="把没摆在首页的卡片加回来：你自己收起的，加上 Agent 监控 / 巡检两页的详情卡">＋ 加卡片 <b id="ebHiddenN">0</b></button>
+  <button class="eb-b" id="ebReset">恢复默认</button>
+  <button class="eb-b pri" id="ebDone">完成</button>
+</div>
+<div class="hiddenpool" id="hiddenPool" hidden></div>
+
+<div class="modal" id="pinModal" role="dialog" aria-modal="true" aria-label="加插件卡片" hidden>
+  <div class="md-h">
+    插件卡片
+    <button class="icon" id="pinClose" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="md-b" style="padding-bottom:14px">
+    <div class="md-l">挑一张挂到主页上 <span class="md-n">插件里的卡都能单独挂</span></div>
+    <div class="pin-list" id="pinList"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- ===== 导入数据：把本机其它 AI 客户端的历史账折进来 ===== -->
+<div class="modal" id="impModal" role="dialog" aria-modal="true" aria-label="导入数据" hidden>
+  <div class="md-h">
+    导入数据
+    <button class="icon" id="impX" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="md-b">
+    <p class="md-l">本机找到的客户端 <span class="md-n" id="impCnt">正在识别…</span></p>
+    <div class="imp-list" id="impList"><div class="imp-empty">正在识别…</div></div>
+    <div class="imp-mrow">
+      <button type="button" class="btn-line" id="impPick">＋ 手动选择目录</button>
+      <span class="imp-hint">不在列表里的、或者数据在移动盘上，手选那个目录</span>
+    </div>
+    <div class="md-res" id="impOut"></div>
+  </div>
+  <div class="md-f">
+    <button class="md-b2" id="impCancel">取消</button>
+    <button class="md-b2 pri" id="impGo">导入数据</button>
+  </div>
+</div>
+
+<!-- 配置面：分组 / 任务 / 插件 / Skill / MCP。数据走 /api/agent/config/scan，
+     不碰会话正文，只读各家自己的清单文件和小库。 -->
+<div class="modal cfg-modal" id="cfgModal" role="dialog" aria-modal="true" aria-label="配置面" hidden>
+  <div class="md-h">
+    配置面
+    <button class="icon" id="cfgX" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="md-b">
+    <div class="cfg-agents" id="cfgAgents"></div>
+    <div class="cfg-tot" id="cfgTot"></div>
+    <div class="cfg-facets" id="cfgFacets"></div>
+    <div class="cfg-list" id="cfgList"><div class="imp-empty">正在读各家配置…</div></div>
+    <div class="cfg-note" id="cfgNote"></div>
+  </div>
+  <div class="md-f">
+    <span class="cfg-at" id="cfgAt"></span>
+    <button class="md-b2" id="cfgRefresh">重新扫一遍</button>
+    <button class="md-b2 pri" id="cfgClose">关闭</button>
+  </div>
+</div>
+
+<script>
+//@js:js/01-core.js
+//@js:js/02-sysmap.js
+//@js:js/03-mother.js
+//@js:js/04-transfer.js
+//@js:js/05-brand.js
+//@js:js/06-agentwatch.js
+//@js:js/07-table.js
+//@js:js/08-pulse.js
+//@js:js/09-plan.js
+//@js:js/10-appearance.js
+//@js:js/11-layout.js
+//@js:js/12-plugins.js
+//@js:js/13-appbar.js
+//@js:js/14-ledger.js
+//@js:js/15-entries.js
+//@js:js/16-modals.js
+//@js:js/17-pages.js
+</script>
+<!-- 时间窗菜单：挂 body，fixed 按视口定位（卡片上的 rise 动画会把它算成本地包含块） -->
+<div id="pzPop" role="dialog" aria-label="选统计窗口"></div>
+
+<!-- 连接 Agent（2026-11-22）——
+     一次性动作：装说明书、看它回报了什么、把它的工作记录导进来。不值得占卡片版面，
+     做成浮层。文案里刻意不用「规则」「提示词」这类词：用户要的是「接上」，不是理解机制。 -->
+<div id="alMask" aria-hidden="true">
+  <div class="al-box" role="dialog" aria-label="连接 Agent">
+    <div class="al-h">
+      <b>连接 Agent</b>
+      <span class="al-sub">装一份说明书进它的技能目录 → 它下次就知道中台是什么、数据在哪</span>
+      <button type="button" class="al-x" id="alX" aria-label="关闭">✕</button>
+    </div>
+    <div class="al-b" id="alBody"><div class="al-kv">正在探测这台机器…</div></div>
+    <div class="al-f"><span id="alMsg">只读本机明文数据；对话正文在加密库里，不碰</span>
+      <button type="button" id="alReload">重新探测</button></div>
+  </div>
+</div>
+<style>
+/*@css:css/90-agentlink.css*/
+</style>
+<script>
+//@js:js/90-agentlink.js
+</script>
+
+</body>
+</html>

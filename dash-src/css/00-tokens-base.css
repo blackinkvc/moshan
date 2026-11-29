@@ -1,0 +1,1135 @@
+/* ============================================================
+   设计 token
+   色阶：中性 slate（带一点蓝，避免死灰）+ 单一主色 indigo
+       语义色只用于状态，不抢主色
+   字号：11 / 11.5 / 12 / 12.5 / 13 / 14 / 15.5 / 23 / 30
+   间距：4 的倍数（4 6 8 10 12 14 16 18 20）
+   圆角：8 / 11 / 16 / 20，越大的容器圆角越大
+   ============================================================ */
+:root{
+  color-scheme:light;
+  --bg:#f3f4f8;
+  --card:#ffffff;
+  --card2:#f8f9fc;
+  --line:#e5e8ef;
+  --line2:#eef0f6;
+  --tx:#111420;
+  --tx2:#565f6e;   /* 次要正文，白底 6.4:1，过 WCAG AA */
+  --tx3:#7c8698;   /* 装饰性小字，白底 4.6:1 */
+
+  --pri:#4f46e5;
+  --pri-hi:#7c72f2;
+  --pri-solid:#4f46e5;
+  --pri-soft:#eef0fe;
+  --pri-line:#dcdcfb;
+
+  --ok:#0d9f6e;
+  --ok-soft:#e7f7f0;
+  --warn:#c07908;
+  --warn-soft:#fdf3e2;
+  --bad:#dc2626;
+  --bad-soft:#fdecea;
+
+  --chip:#f1f3f8;
+  --ring:#e8eaf2;
+
+  --sh1:0 1px 2px rgba(17,20,32,.04), 0 1px 3px rgba(17,20,32,.03);
+  --sh2:0 2px 5px rgba(17,20,32,.04), 0 10px 26px -10px rgba(17,20,32,.12);
+  --sh-pri:0 6px 18px -8px rgba(79,70,229,.55);
+
+  --r-lg:20px; --r:16px; --r-sm:11px; --r-xs:8px;
+  --ease:cubic-bezier(.22,.8,.3,1);
+  /* 主页是 6 列 × N 行的方格纸（2026-11-20 七改）。
+     --row 是一行的高度，卡片的行数用它算；列宽由 1fr 均分，JS 量出来写进 --colw。
+     间距统一 16，所以「一格」= --colw×--row，两个格之间空 16。 */
+  --row:56px;
+  --ggap:16px;
+  /* 方格纸：点阵而不是线。
+     画线的话，线紧贴卡片边框（离 7px），会和卡片描边凑成「双线」，一屏 18 张卡
+     就是一张紫线网；改成填格子又会连成一片色块。点在格子交点上，
+     离散、不粘连，空着的地方一眼看得出「6 列 × N 行」。 */
+  --gdot:color-mix(in srgb,var(--pri) 42%,transparent);
+  --gline:color-mix(in srgb,var(--pri) 38%,transparent);
+  --gline-h:color-mix(in srgb,var(--pri) 18%,transparent);
+  --cell:110px;
+}
+/* 暗色 token 只写一份：由 <html data-theme="dark"> 触发。
+   初值在 head 内联脚本里算好（auto 时看系统），设置面板可钉死 light/dark。
+   别再退回 @media —— 那样用户手动选浅色会被系统偏好顶掉。 */
+:root[data-theme="dark"]{
+    color-scheme:dark;
+    --bg:#0a0d13;
+    --card:#14181f;
+    --card2:#1a1e27;
+    --line:#252a35;
+    --line2:#1d222b;
+    --tx:#e9ecf3;
+    /* 深色里两条次级色都往上抬了一档：原来的 #a2abbd / #7b8496 在 #14181f 上
+       只有 4.7:1 左右，正文旁边的小字（时间、地点、未选中插件）读起来发灰。 */
+    --tx2:#b4bccb;
+    --tx3:#8d97a9;
+
+    --pri:#a49dfb;
+    --pri-hi:#c3befd;
+    --pri-solid:#5b52e8;
+    --pri-soft:#1c1b31;
+    --pri-line:#2d2b4c;
+
+    --ok:#3ecf99;
+    --ok-soft:#112420;
+    --warn:#e8b060;
+    --warn-soft:#241d11;
+    --bad:#f97066;
+    --bad-soft:#2b1616;
+
+    --chip:#1a1e26;
+    --ring:#232833;
+
+    --sh1:0 1px 2px rgba(0,0,0,.5);
+    --sh2:0 2px 6px rgba(0,0,0,.4), 0 14px 34px -14px rgba(0,0,0,.75);
+    --sh-pri:0 6px 20px -8px rgba(91,82,232,.6);
+}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg);color:var(--tx);
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  letter-spacing:.008em;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility;
+  padding-bottom:calc(10px + env(safe-area-inset-bottom));
+}
+/* 顶部一层极淡的光晕，让纯色背景有空气感（不参与布局、不吃点击） */
+body::before{
+  content:'';position:fixed;inset:0 0 auto 0;height:520px;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(880px 400px at 14% -14%, rgba(79,70,229,.075), transparent 70%),
+    radial-gradient(680px 360px at 94% -10%, rgba(14,165,233,.05), transparent 70%);
+}
+:root[data-theme="dark"] body::before{
+    background:
+      radial-gradient(880px 400px at 14% -14%, rgba(124,114,242,.11), transparent 70%),
+      radial-gradient(680px 360px at 94% -10%, rgba(14,165,233,.07), transparent 70%);
+}
+/* —— 键盘焦点 / 动效降级（2026-11-22）——
+   主页原来也一样：整个工作台没有一个 :focus-visible，Tab 键只能靠浏览器默认那圈
+   1px 描边摸黑走。这里补一条统一的，颜色用主色，圆角跟着元素走。 */
+:where(a,button,input,select,textarea,summary,[tabindex]):focus-visible{
+  outline:2px solid var(--pri);outline-offset:2px;
+}
+:where(button,[role="button"],.icon,.pill,.app-b):focus-visible{
+  outline:none;box-shadow:0 0 0 2px var(--bg),0 0 0 4px color-mix(in srgb,var(--pri) 55%,transparent);
+}
+:where(a,button,input,select,textarea):focus:not(:focus-visible){outline:none}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important;
+  }
+}
+button{font-family:inherit;font-size:inherit;color:inherit;cursor:pointer}
+input,textarea{font-family:inherit}
+a{color:var(--pri);text-decoration:none}
+::selection{background:var(--pri-line);color:var(--tx)}
+/* 滚动条：不用时只是一条淡芯，**外圈不描边**。原来用 `border:3px solid var(--bg)`
+   收窄滑块 —— 在卡片里（背景是 --card）那圈 --bg 就变成一道加粗轮廓，很扎眼。
+   改成透明边框 + padding-box：宽度还是那句话，肉眼只剩中间 5px。 */
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:9px;
+  border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{background:var(--tx3);
+  border:3px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:active{background:var(--tx3);
+  border:2px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-track{background:transparent}
+
+/* —— 首屏占位（2026-11-22）——
+   接口慢 / 挂掉的时候，卡片里是纯白一片，看着像坏了。首屏给一层「正在取数」的
+   流光条：数据一到、body 去掉 booting，整层一起退场，不做逐卡淡出（那样更晃眼）。 */
+body.booting [data-card]{position:relative}
+body.booting [data-card]::after{
+  content:'';position:absolute;left:15px;right:15px;top:52px;bottom:15px;border-radius:10px;
+  /* 两层：底是淡淡的一片（告诉人「这里有内容，正在来」），
+     上面再过一道更亮的流光。只用一层 8% 的渐变在白卡上几乎看不见。 */
+  background:
+    linear-gradient(100deg,transparent 18%,color-mix(in srgb,var(--tx3) 22%,transparent) 38%,transparent 58%),
+    color-mix(in srgb,var(--tx3) 8%,transparent);
+  background-size:220% 100%,100% 100%;
+  animation:skShine 1.5s linear infinite;
+}
+body.booting [data-card].fold::after{display:none}
+@keyframes skShine{0%{background-position:140% 0}100%{background-position:-40% 0}}
+@media (prefers-reduced-motion:reduce){body.booting [data-card]::after{animation:none}}
+
+/* —— 顶栏 —— */
+.top{
+  position:sticky;top:0;z-index:20;
+  background:color-mix(in srgb,var(--bg) 82%,transparent);
+  backdrop-filter:saturate(1.8) blur(20px);-webkit-backdrop-filter:saturate(1.8) blur(20px);
+  border-bottom:1px solid var(--line);
+}
+.top-in{max-width:1280px;margin:0 auto;padding:11px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{
+  width:32px;height:32px;flex:0 0 auto;border-radius:10px;display:grid;place-items:center;
+  background:linear-gradient(145deg,var(--pri-hi),var(--pri));color:#fff;
+  box-shadow:var(--sh-pri);
+}
+.logo svg{width:17px;height:17px}
+.brand-tx{min-width:0}
+.brand-tx b{display:block;font-size:15.5px;font-weight:680;line-height:1.25;letter-spacing:-.005em}
+.brand-tx i{display:block;font-style:normal;font-size:11px;color:var(--tx3);line-height:1.3;margin-top:1px;letter-spacing:.02em}
+/* 同步胶囊 + 四个圆按钮。margin-left:auto 是给「今日条换行」那一档用的：
+   那时这一组单独待在品牌后面，auto 把它推到右边，别挤在品牌屁股后头。 */
+.meta{display:flex;align-items:center;gap:8px;margin-left:auto}
+.pill{
+  display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 11px;
+  border:1px solid var(--line);background:var(--card);border-radius:10px;
+  font-size:12.5px;color:var(--tx2);box-shadow:var(--sh1);
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--tx3);flex:0 0 auto}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 16%,transparent)}
+.dot.warn{background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 16%,transparent)}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 16%,transparent)}
+.dot.idle{background:transparent;box-shadow:inset 0 0 0 1.5px var(--tx3)}
+.dot.live{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+.icon{
+  width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;
+  border:1px solid var(--line);background:var(--card);border-radius:10px;box-shadow:var(--sh1);
+  color:var(--tx2);transition:border-color .16s var(--ease),color .16s var(--ease),background .16s var(--ease);
+}
+.icon:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.icon:active{transform:scale(.96)}
+.icon svg{width:15px;height:15px}
+.icon.spin svg{animation:rot .9s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* —— 插件条（顶栏第二行）——
+   这一排统一叫「插件」：左边是卡片自报 / 口袋内置的，右边是外部应用（粘贴 App、网址）。
+   窄屏不换行、横向滚动：换行会把顶栏顶成三行，比滚动更烦。 */
+/* 这条横排 2026-11-29 起不再放胶囊入口，留一条空带等新功能（用户要求）。
+   平时空着 —— 高度照旧撑住，页面节奏不动、也不会像加载失败；编辑态才变回插件条
+   （插件拖动排序与「× 从条上收起」只有这排能做）。空态时把顶栏那道线省掉，
+   否则两条线夹一条空白，看着像丢了东西。 */
+.appbar{border-top:1px solid var(--line2)}
+body.bar-empty .appbar{border-top:0}
+.appbar-in{
+  max-width:1280px;margin:0 auto;padding:6px 20px 8px;min-height:46px;
+  display:flex;align-items:center;gap:7px;
+  overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;
+}
+.appbar-in::-webkit-scrollbar{display:none}
+.appbar-in .vsep{width:1px;height:17px;background:var(--line);flex:0 0 auto;margin:0 2px}
+.app-b{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:7px;height:32px;
+  padding:0 10px 0 6px;border-radius:9px;
+  border:1px solid var(--line);background:var(--card);box-shadow:var(--sh1);
+  font-size:12.5px;font-weight:540;color:var(--tx2);white-space:nowrap;
+  transition:border-color .16s var(--ease),background .16s var(--ease),color .16s var(--ease);
+}
+.app-b:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.app-b:active{transform:scale(.98)}
+.app-b .ai{
+  width:22px;height:22px;flex:0 0 auto;border-radius:6px;display:grid;place-items:center;
+  background:var(--pri-soft);color:var(--pri);overflow:hidden;
+  font-size:11px;font-weight:680;letter-spacing:0;line-height:1;
+}
+.app-b .ai svg{width:13px;height:13px}
+.app-b .ai img{width:22px;height:22px;display:block;object-fit:cover;border-radius:6px}
+/* 离线：图标去饱和 + 一个小灰点，不用大红块吓人 */
+.app-b[data-up="0"]{color:var(--tx3)}
+.app-b[data-up="0"] .ai{filter:grayscale(1);opacity:.5}
+.app-b .st{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:0 0 auto;opacity:.85}
+.app-b[data-up="0"] .st{background:var(--tx3);opacity:.45}
+/* 占位插件（还没做的）：虚线边框，跟「离线」区分开 —— 离线是能启动，这个是空的 */
+.app-b[data-soon="1"]{border-style:dashed;color:var(--tx3);background:transparent}
+.app-b[data-soon="1"] .ai{opacity:.7}
+.app-b[data-soon="1"] .st{display:none}
+.app-b.add{
+  border-style:dashed;box-shadow:none;background:transparent;color:var(--tx3);
+  padding:0 11px;font-weight:520;
+}
+.app-b.add:hover{border-style:solid;background:var(--pri-soft);color:var(--pri)}
+.app-b.add svg{width:13px;height:13px}
+
+/* —— 装不下的插件收进「更多」（2026-11-22）——
+   以前这条是 overflow-x:auto：1280 容器里塞 1772px 的内容，1440 屏上也只露到
+   「智能设备」前面，最后几个插件被切掉且没有任何提示 —— 用户根本不知道右边还有。
+   现在按可用宽度算：放不下的收进一个「更多 N」下拉，一条永远不横滚、不截断。
+   下拉用 position:fixed：父级 .appbar-in 是横滚容器（overflow:auto），
+   absolute 浮层会被它连垂直方向一起裁掉。 */
+.app-more-wrap{position:relative;flex:0 0 auto;display:none}
+.app-more-wrap.on{display:block}
+.app-more-b{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;
+  border:1px solid var(--line);background:var(--card);border-radius:9px;box-shadow:var(--sh1);
+  font-size:12.5px;font-weight:540;color:var(--tx2);white-space:nowrap;
+}
+.app-more-b:hover,.app-more-b[aria-expanded="true"]{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.app-more-b svg{width:12px;height:12px}
+.app-more-b .n{
+  font-size:11px;font-weight:650;color:var(--tx3);background:var(--chip);
+  border-radius:99px;padding:0 5px;min-width:16px;text-align:center;
+}
+.app-more-pop{
+  position:fixed;z-index:60;display:none;flex-direction:column;gap:5px;
+  padding:7px;min-width:186px;max-height:70vh;overflow:auto;
+  background:var(--card);border:1px solid var(--line);border-radius:13px;box-shadow:var(--sh2);
+}
+.app-more-pop.on{display:flex}
+.app-more-pop .app-b{width:100%;justify-content:flex-start;box-shadow:none;background:transparent;border-color:transparent}
+.app-more-pop .app-b:hover{background:var(--pri-soft);border-color:var(--pri-line)}
+
+/* —— 左侧功能列表（2026-11-27）——
+   用户原话：「主页一排只留下 3 个，其他全部放到页面左边，可以收起的功能列表，
+   跟上面的胶囊可以重复」。
+   **2026-11-29 变了**：顶栏那排（.appbar）整个留空，这一列成了唯一的入口出处
+   —— 全部入口按「常用 3 / 全部功能」列在这儿，点一行＝进那个功能。
+   竖列自己能收起来（记在 dash_side），收起是 64px 图标条，不是消失。
+   窄屏（≤900px）不占位，改成从左边滑出的抽屉。
+
+   为什么占 body 的 padding-left、而不把 main 塞进一个 flex 容器：
+   卡片那套网格算的是 main 自己的宽（--gpad / gstepx / 吸附），换父容器会把
+   格线、拖拽吸附、尺寸气泡一起弄歪。padding 只挪位置，不动 main 的度量。 */
+body{--side-w:0px;--railw:244px;padding-left:0;padding-right:0;transition:padding-left .2s var(--ease),padding-right .2s var(--ease)}
+.side{
+  position:fixed;left:0;top:0;bottom:0;width:var(--railw);z-index:19;
+  display:flex;flex-direction:column;
+  background:color-mix(in srgb,var(--card) 60%,var(--bg));
+  border-right:1px solid var(--line);
+  padding:10px 9px calc(8px + env(safe-area-inset-bottom));
+  transform:translateX(0);transition:transform .2s var(--ease);
+}
+.side-h{display:flex;align-items:center;gap:7px;padding:2px 7px 7px;flex:0 0 auto}
+.side-h b{font-size:12.5px;font-weight:660;letter-spacing:.03em}
+.side-h .n{font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.side-h .side-fold{
+  margin-left:auto;width:24px;height:24px;display:grid;place-items:center;padding:0;
+  border:1px solid transparent;background:transparent;border-radius:7px;color:var(--tx3);
+}
+.side-h .side-fold:hover{border-color:var(--line);background:var(--card);color:var(--pri)}
+.side-h .side-fold svg{width:16px;height:16px}
+.side-scroll{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:0 2px;margin:0 -2px}
+.side-scroll::-webkit-scrollbar{width:9px}
+.side-cap{
+  display:flex;align-items:center;gap:6px;width:100%;height:26px;padding:0 8px;margin:7px 0 1px;
+  border:0;background:transparent;border-radius:7px;
+  color:var(--tx3);font-size:11px;font-weight:640;letter-spacing:.05em;text-align:left;
+}
+.side-cap:hover{color:var(--tx2);background:color-mix(in srgb,var(--tx3) 9%,transparent)}
+.side-cap svg{width:11px;height:11px;flex:0 0 auto;transition:transform .16s var(--ease)}
+.side-cap .n{margin-left:auto;font-weight:520;letter-spacing:0;font-variant-numeric:tabular-nums}
+.side-sec[data-closed="1"] .side-cap svg{transform:rotate(-90deg)}
+.side-sec[data-closed="1"] .side-rows{display:none}
+.side-row{
+  display:flex;align-items:center;gap:9px;width:100%;height:31px;padding:0 8px;
+  border:0;background:transparent;border-radius:8px;
+  color:var(--tx2);font-size:12.5px;font-weight:520;text-align:left;
+  transition:background .14s var(--ease),color .14s var(--ease);
+}
+.side-row:hover{background:var(--pri-soft);color:var(--pri)}
+.side-row.on{background:var(--pri-soft);color:var(--pri);font-weight:640}
+.side-row.flash{animation:cardflash 1.3s var(--ease)}   /* 顶栏不再有胶囊，闪这里 */
+/* 左栏右键菜单（2026-11-29）：停服务 / 卸载 / 收起。用 fixed 定位到鼠标处，
+   不塞进 .side-row 里 —— 行有 overflow:hidden，塞进去会被裁掉。 */
+.rowmenu{
+  position:fixed;z-index:420;min-width:172px;padding:5px;border-radius:12px;
+  background:var(--card);border:1px solid var(--line);
+  box-shadow:0 14px 38px rgba(16,20,40,.18),0 2px 6px rgba(16,20,40,.06);
+  color:var(--tx);font-size:13px;line-height:1.35;
+  animation:rmIn .12s var(--ease);
+}
+@keyframes rmIn{from{opacity:0;transform:translateY(-3px) scale(.985)}to{opacity:1;transform:none}}
+.rowmenu .rm-cap{
+  display:flex;align-items:center;gap:6px;padding:6px 9px 7px;margin-bottom:3px;
+  border-bottom:1px solid var(--line2);font-size:11.5px;color:var(--tx3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.rowmenu button{
+  display:flex;width:100%;align-items:center;gap:8px;padding:7px 9px;
+  border:0;border-radius:8px;background:none;color:inherit;font:inherit;
+  text-align:left;cursor:pointer;
+}
+.rowmenu button:hover{background:var(--pri-soft);color:var(--pri)}
+.rowmenu button .rmk{margin-left:auto;font-size:11px;color:var(--tx3)}
+.rowmenu button.danger{color:var(--bad)}
+.rowmenu button.danger:hover{background:#fdecec;color:var(--bad)}
+.rowmenu button[disabled]{opacity:.45;cursor:default;background:none;color:var(--tx3)}
+.rowmenu hr{margin:4px 6px;border:0;border-top:1px solid var(--line2)}
+.side-row .ai{width:17px;height:17px;display:grid;place-items:center;flex:0 0 auto}
+.side-row .ai svg{width:13px;height:13px}
+.side-row .ai img{width:17px;height:17px;border-radius:5px;display:block;object-fit:cover}
+.side-row .sn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-row .st{width:5px;height:5px;border-radius:50%;background:var(--ok);flex:0 0 auto;opacity:.85;margin-left:6px}
+.side-row .soff{
+  flex:0 0 auto;margin-left:auto;font-style:normal;font-size:10px;color:var(--tx3);
+  border:1px solid var(--line);border-radius:5px;padding:0 4px;line-height:15px;
+}
+.side-row[data-up="0"]{color:var(--tx3)}
+.side-row[data-up="0"] .ai{filter:grayscale(1);opacity:.55}
+.side-row[data-up="0"] .st{background:var(--tx3);opacity:.45}
+.side-row[data-soon="1"]{color:var(--tx3)}
+.side-row[data-soon="1"] .st{display:none}
+/* 编辑态：这一列只改「序」，不改「大小」（2026-11-29）
+   行是定宽定高的一条，给它缩放手柄就不叫列表了。所以只让 Y 走：
+   touch-action:none 把触摸滚动让给拖动，不然手指一按先滚再拖，抓不住。 */
+body.editing .side-row{cursor:grab;touch-action:none}
+body.editing .side-row:hover{box-shadow:inset 0 0 0 1px var(--pri-line)}
+.side-row.side-dragging{
+  z-index:60;pointer-events:none;border-radius:8px;
+  background:var(--card);color:var(--pri);font-weight:620;
+  box-shadow:0 10px 26px rgba(16,20,40,.18),0 0 0 1px var(--pri-line);
+}
+.side-ph{border-radius:8px;background:var(--pri-soft);box-shadow:inset 0 0 0 1.5px var(--pri-line)}
+body.side-sorting{cursor:grabbing}
+/* ---- 工作台（多块板，2026-11-29）----
+   左栏第一组。跟插件行同一套 .side-row：图标换成方格纸，右边标这块板上几张卡。
+   选中的那块保持 .on 的高亮 —— 用户要的是「一眼看出自己在哪块板上」。 */
+.side-row.sb-row .ai{color:var(--pri)}
+.side-row.sb-row[data-on="0"] .ai{color:var(--tx3)}
+.side-row.sb-row .st{display:none}
+.side-row .sb-n{margin-left:auto;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.side-row.on .sb-n{color:var(--pri);opacity:.75}
+.side-row.sb-new{color:var(--tx3);height:29px;font-size:12px;gap:7px}
+.side-row.sb-new .ai svg{width:12px;height:12px}
+.side-row.sb-new:hover{color:var(--pri);background:var(--pri-soft)}
+/* 行内改名：就地变输入框，不弹 prompt —— WKWebView 里没有 UI 委托，prompt() 直接返回 null */
+.side-row.renaming{padding:0 6px;background:var(--card)}
+.side-row input.sb-name{
+  width:100%;height:23px;padding:0 6px;border:1px solid var(--pri-line);border-radius:6px;
+  background:var(--card);color:var(--tx);font:inherit;font-size:12.5px;outline:none;
+}
+/* 空板时主区那块引导（不占卡片位，纯说明） */
+.board-empty{
+  grid-column:1 / -1;grid-row:span 4;align-self:start;   /* main 是 6 列方格纸、行高固定：不跨列跨行就会挤成一条 */
+  margin:34px auto;max-width:470px;padding:24px 22px;border:1px dashed var(--line);
+  border-radius:16px;background:color-mix(in srgb,var(--card) 60%,transparent);
+  text-align:center;color:var(--tx3);font-size:13px;line-height:1.85;
+}
+.board-empty b{display:block;margin-bottom:6px;color:var(--tx);font-size:15px;font-weight:640}
+.board-empty kbd{
+  display:inline-block;padding:0 5px;border:1px solid var(--line);border-bottom-width:2px;
+  border-radius:5px;background:var(--card);font:inherit;font-size:12px;color:var(--tx2);
+}
+.side-f{flex:0 0 auto;padding:8px 4px 2px;margin-top:6px;border-top:1px solid var(--line);display:flex;gap:4px}
+.side-f button{
+  flex:1 1 0;min-width:0;height:30px;display:flex;align-items:center;justify-content:center;gap:5px;
+  border:1px dashed var(--line);background:transparent;border-radius:8px;
+  color:var(--tx3);font-size:12px;font-weight:520;
+}
+.side-f button:hover{border-style:solid;border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.side-f button svg{width:12px;height:12px}
+.side-mask{display:none}
+@media (min-width:901px){
+  body:not(.side-off){--side-w:var(--railw);padding-left:var(--railw)}
+  /* 收起 = 收成图标窄条，不是整条消失（2026-11-29 用户：「右图这些功能入口不要消失」）。
+     64px 里只留图标 + 状态点，名字挂在 title 上；分组标题挤不下，改成组间一条分隔线。 */
+  body.side-off{--side-w:64px;padding-left:64px}
+  body.side-off .side{
+    display:flex;width:64px;
+    padding:10px 6px calc(8px + env(safe-area-inset-bottom));
+  }
+  body.side-off .side-h{justify-content:center;padding:2px 0 9px}
+  body.side-off .side-h b,body.side-off .side-h .n{display:none}
+  body.side-off .side-h .side-fold{
+    margin:0;width:26px;height:26px;border-color:var(--line);background:var(--card);color:var(--tx2);
+  }
+  body.side-off .side-h .side-fold:hover{color:var(--pri);border-color:var(--pri-line)}
+  body.side-off .side-h .side-fold svg{transform:rotate(180deg)}   /* « 转成 » ＝「往右展开」 */
+  body.side-off .side-scroll{padding:0}
+  body.side-off .side-cap{display:none}
+  body.side-off .side-sec+.side-sec{margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}
+  body.side-off .side-row{position:relative;justify-content:center;height:34px;padding:0}
+  body.side-off .side-row .sn,body.side-off .side-row .soff{display:none}
+  body.side-off .side-row .ai{width:20px;height:20px}
+  body.side-off .side-row .ai svg{width:15px;height:15px}
+  body.side-off .side-row .ai img{width:19px;height:19px}
+  body.side-off .side-row .st{position:absolute;right:7px;top:7px;margin:0}
+  body.side-off .side-f button{font-size:0;gap:0}
+  body.side-off .side-f button svg{width:14px;height:14px}
+}
+@media (max-width:900px){
+  body{--side-w:0px;padding-left:0}
+  body.side-off .side{display:flex}          /* 窄屏不认「收起」，只看 .side-open */
+  .side{
+    z-index:48;width:min(282px,84vw);box-shadow:var(--sh2);
+    transform:translateX(-103%);
+  }
+  body.side-open .side{transform:none}
+  .side-mask{
+    display:block;position:fixed;inset:0;z-index:47;background:rgba(8,8,18,.4);
+    opacity:0;pointer-events:none;transition:opacity .18s var(--ease);
+  }
+  body.side-open .side-mask{opacity:1;pointer-events:auto}
+  .side-h .side-fold svg{transform:rotate(180deg)}   /* 这一档的箭头意思是「滑回去」 */
+}
+
+/* —— 右侧「本页卡片」直达（2026-11-29）——
+   用户原话：「整个页面的右边加个可以收起的栏目，放这个页面的卡片直达」。
+   跟左边那列同一个道理：占的是 body 的 padding，不是把 main 塞进 flex 容器 ——
+   main 的六列网格、拖拽吸附、尺寸气泡全按 main 自己的宽算，换父容器会量歪。
+   宽屏（≥1181）占一列，可收成 46px 窄条（记在 dash_rail）；1180 以下改右滑抽屉；
+   编辑态与「本页没卡」的页整列让位。占位后 sticky 顶栏的宽度跟着一起收窄
+   （都记在 body 的 padding 上），所以这列可以从 top:0 起、标题跟品牌同一行，互不遮挡。 */
+.rail{
+  position:fixed;right:0;top:0;bottom:0;width:var(--railw);z-index:19;
+  display:none;flex-direction:column;
+  background:color-mix(in srgb,var(--card) 58%,var(--bg));
+  border-left:1px solid var(--line);
+  padding:16px 8px calc(10px + env(safe-area-inset-bottom));
+  transition:width .2s var(--ease),transform .2s var(--ease);
+}
+.rail-h{display:flex;align-items:center;gap:7px;padding:0 7px 9px;flex:0 0 auto}
+.rail-h b{font-size:12.5px;font-weight:660;letter-spacing:.03em;white-space:nowrap}
+.rail-h .n{font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rail-fold{
+  margin-left:auto;width:24px;height:24px;display:grid;place-items:center;padding:0;flex:0 0 auto;
+  border:1px solid transparent;background:transparent;border-radius:7px;color:var(--tx3);
+}
+.rail-fold:hover{border-color:var(--line);background:var(--card);color:var(--pri)}
+.rail-fold svg{width:16px;height:16px}
+.rail-rows{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:0 2px;margin:0 -2px}
+.rail-rows::-webkit-scrollbar{width:9px}
+.rail-row{
+  display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;
+  border:0;background:transparent;border-radius:8px;
+  color:var(--tx2);font-size:12.3px;font-weight:520;text-align:left;
+  transition:background .14s var(--ease),color .14s var(--ease);
+}
+.rail-row:hover{background:var(--pri-soft);color:var(--pri)}
+.rail-row.on{background:var(--pri-soft);color:var(--pri);font-weight:640}
+.rail-row .rd{width:5px;height:5px;border-radius:50%;background:var(--tx3);flex:0 0 auto;opacity:.55}
+.rail-row.on .rd{background:var(--pri);opacity:1;box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent)}
+.rail-row .rn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 本页被 × 拿掉的卡（2026-11-29 晚）：右栏照样列着，空心点 + 右侧「＋」，点一下加回。
+   不用删除线 —— 那看着像「这张已经废了」，它只是暂时没摆。 */
+.rail-row.off{color:var(--tx3)}
+.rail-row.off .rd{background:transparent;box-shadow:inset 0 0 0 1.3px currentColor;opacity:.55}
+.rail-row.off .rn{opacity:.85}
+.rail-row.off .rp{margin-left:6px;font-style:normal;font-size:11px;color:var(--pri);opacity:.7;flex:0 0 auto}
+.rail-row.off:hover{background:var(--pri-soft);color:var(--pri)}
+.rail-row.off:hover .rd{opacity:.9}
+.rail-row.off:hover .rp{opacity:1}
+.rail-none{padding:10px 9px;color:var(--tx3);font-size:12px;line-height:1.6}
+.rail-mini{display:none;cursor:pointer}
+.rail-mask{display:none}
+/* 顶栏那颗左右开关（2026-11-29 改成「各管各的」）：
+   #btnRail 各档都在 —— 宽屏收/展右边那一列，≤1180 开关右滑抽屉；
+   #btnSide 只在 ≤900 出现（那一档左栏是抽屉，得有人把它叫出来），
+   901 以上左栏常驻，开关在它自己的标题栏上（#sideFold）。 */
+#btnRail{display:grid}
+@media (max-width:900px){#btnSide{display:grid}}
+@media (min-width:901px){#btnSide{display:none}}
+@media (min-width:1181px){
+  body.rail-on{padding-right:var(--railw)}
+  body.rail-off{padding-right:46px}
+  body.rail-on .rail,body.rail-off .rail{display:flex}
+  /* 收起 = 窄条（同左边那列的语言），点顶上那颗面板图标再展开 */
+  body.rail-off .rail{width:46px;padding:16px 5px calc(10px + env(safe-area-inset-bottom))}
+  body.rail-off .rail-h{justify-content:center;padding:0 0 8px}
+  body.rail-off .rail-h b,body.rail-off .rail-h .n{display:none}
+  body.rail-off .rail-h .rail-fold{margin:0;border-color:var(--line);background:var(--card)}
+  body.rail-off .rail-h .rail-fold svg{transform:rotate(180deg)}
+  body.rail-off .rail-rows{display:none}
+  body.rail-off .rail-mini{
+    display:flex;flex:1 1 auto;flex-direction:column;align-items:center;gap:7px;
+    padding-top:2px;color:var(--tx3);font-size:11px;
+  }
+  body.rail-off .rail-mini .rm-t{writing-mode:vertical-rl;letter-spacing:.2em;font-size:11.5px}
+  body.rail-off .rail-mini b{font-size:10.5px;font-variant-numeric:tabular-nums}
+  /* 编辑态让位：格子纸按 main 自己的宽量，别因为右边多一列而变窄 */
+  body.editing.rail-on,body.editing.rail-off{padding-right:0}
+  body.editing .rail{display:none}
+  /* 例外：页面视图里的 × 是把卡「收进右栏」（那行变成点一下加回），
+     编辑态要是看不见右栏，这个按钮就等于单向删除 —— 所以这一页编辑时留着它。 */
+  body.v-more.editing.rail-on{padding-right:var(--railw)}
+  body.v-more.editing.rail-off{padding-right:46px}
+  body.v-more.editing.rail-on .rail,body.v-more.editing.rail-off .rail{display:flex}
+  /* 这一页没有卡（虫巢那种整页舞台）就别留空盒子 */
+  body.rail-empty.rail-on,body.rail-empty.rail-off{padding-right:0}
+  body.rail-empty .rail{display:none}
+}
+@media (max-width:1180px){
+  .rail{
+    display:flex;width:min(250px,82vw);z-index:49;box-shadow:var(--sh2);
+    /* 抽屉要实底：宽屏那一档可以跟页面混色（旁边没有内容压着），
+       抽屉是浮在内容上的，半透明会把下面的字透出来，糊成一片。 */
+    background:var(--card);
+    transform:translateX(103%);
+  }
+  body.rail-open .rail{transform:none}
+  .rail-mask{
+    display:block;position:fixed;inset:0;z-index:48;background:rgba(8,8,18,.4);
+    opacity:0;pointer-events:none;transition:opacity .18s var(--ease);
+  }
+  body.rail-open .rail-mask{opacity:1;pointer-events:auto}
+}
+
+/* —— 布局编辑态：插件也能编辑（2026-11-18）——
+   跟卡片一套操作：拖动排序、← → 逐格挪、× 收起（收起的进底部「收起」盒）。
+   和卡片唯一的区别是**没有 ⤢ 调大小**：插件是定尺寸的小药丸，只能挪位置、增减。
+   工具条挂在药丸下面（不是浮在上面）—— .appbar-in 是 overflow-x:auto 的横滚容器，
+   浮层会被它裁掉；所以编辑态整条临时长高 20px，退出编辑就缩回去。 */
+.app-wrap{display:inline-flex;flex-direction:column;align-items:stretch;flex:0 0 auto;min-width:0}
+.app-tools{display:none;gap:2px;justify-content:center;margin-top:3px}
+body.editing .app-tools{display:flex}
+/* 编辑态每个药丸下面多出一条工具，整条给足高度，别让 × 压到下面的告警卡 */
+body.editing .appbar-in{padding-bottom:8px;align-items:flex-start}
+body.editing .appbar{border-bottom:1px dashed var(--pri-line)}
+body.editing .app-wrap{cursor:grab;padding:2px 0}
+body.editing .app-wrap.dragging{opacity:.4}
+body.editing .app-b{pointer-events:none}
+body.editing .app-b.add{pointer-events:auto}   /* 编辑态里也能继续加 */
+body.editing .app-tools button{pointer-events:auto}
+.app-tools button{
+  width:20px;height:18px;padding:0;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--card);border-radius:5px;
+  font-size:11px;line-height:1;color:var(--tx3);
+}
+.app-tools button:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.app-tools button[data-amv="h"]{font-size:13px}
+.app-tools button[data-amv="h"]:hover{
+  border-color:color-mix(in srgb,var(--bad) 42%,transparent);background:var(--bad-soft);color:var(--bad);
+}
+.hp-tag{font-size:10px;color:var(--tx3);margin-right:-2px}
+
+/* —— 外部插件卡（外部应用 / 网址）—— */
+.card[data-empty="1"]{display:none}
+.aprow{display:flex;align-items:center;gap:9px;padding:8px 0;border-top:1px solid var(--line2)}
+.aprow:first-child{border-top:0;padding-top:2px}
+.aprow .ai{
+  width:26px;height:26px;flex:0 0 auto;border-radius:7px;display:grid;place-items:center;
+  background:var(--chip);color:var(--tx2);overflow:hidden;font-size:11px;font-weight:680;line-height:1;
+}
+.aprow .ai img{width:26px;height:26px;display:block;border-radius:7px}
+.aprow .nm{flex:1;min-width:0;font-size:13px;font-weight:560;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aprow .go{
+  flex:0 0 auto;height:26px;padding:0 10px;border-radius:7px;border:1px solid var(--line);
+  background:transparent;font-size:11.5px;color:var(--tx2);
+}
+.aprow:hover .go{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.aprow.down .nm{color:var(--tx3)}
+.aprow.down .go{color:var(--tx3)}
+.apfoot{padding:4px 15px 13px}
+.apfoot button{font-size:11.5px;color:var(--pri);background:none;border:0;padding:0}
+.apfoot button:hover{text-decoration:underline}
+
+/* —— 插件内嵌舞台（2026-11-27 加）——
+   以前点插件一律 window.open 开新标签，等于把人赶出去看一个光秃秃的插件页，
+   回到中台还得再点一次。这里换成中台自己的一层：顶上一条返回条，下面 iframe 铺满。
+   iframe 走 /px/<插件>/ 同源反代 —— 插件页里的相对路径 /api/x 会自动落到
+   /px/<插件>/api/x，cookie 也是中台这颗，跨源与混合内容都不会再挡。 */
+.emb{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;
+     transform:translateY(10px);opacity:0;transition:opacity .18s var(--ease),transform .18s var(--ease)}
+.emb.on{transform:none;opacity:1}
+.emb[hidden]{display:none}
+.emb-h{flex:0 0 auto;display:flex;align-items:center;gap:10px;height:46px;padding:0 12px;
+       background:var(--card);border-bottom:1px solid var(--line)}
+.emb-h .bk{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px 0 8px;border-radius:8px;
+       border:1px solid var(--line);background:var(--card);color:var(--tx2);
+       font:inherit;font-size:12.5px;font-weight:620;cursor:pointer}
+.emb-h .bk:hover{background:var(--card2);color:var(--tx)}
+.emb-h b{font-size:13.5px;font-weight:680;color:var(--tx);white-space:nowrap}
+.emb-h .r{margin-left:auto;display:flex;gap:6px;align-items:center}
+.emb-h .r a{display:inline-flex;align-items:center;height:30px;padding:0 11px;border-radius:8px;
+       border:1px solid var(--line);background:var(--card);color:var(--tx2);
+       font-size:12px;text-decoration:none}
+.emb-h .r a:hover{background:var(--card2);color:var(--tx)}
+.emb-b{flex:1 1 auto;min-height:0;background:var(--card)}
+.emb-b iframe{display:block;width:100%;height:100%;border:0}
+
+/* —— 加插件弹窗 —— */
+.modal{
+  position:fixed;z-index:42;left:50%;top:50%;
+  transform:translate(-50%,-47%) scale(.985);
+  width:min(440px,calc(100vw - 28px));max-height:calc(100vh - 80px);overflow:auto;
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  box-shadow:var(--sh2);opacity:0;
+  transition:opacity .18s var(--ease),transform .18s var(--ease);
+}
+.modal.on{opacity:1;transform:translate(-50%,-50%)}
+.modal[hidden]{display:none}
+.md-h{display:flex;align-items:center;gap:9px;padding:14px 12px 9px 17px;font-size:15px;font-weight:680}
+.md-h .icon{margin-left:auto;width:28px;height:28px}
+.md-b{padding:0 17px}
+.md-l{display:block;font-size:11.5px;color:var(--tx3);margin:7px 0 5px;font-weight:600;letter-spacing:.02em}
+/* 弹窗顶部的两页切换：本机插件 / 外部应用。做成细条，不抢「加」这个动作。 */
+.md-tabs{display:flex;gap:4px;margin:2px 0 4px;padding:3px;border-radius:9px;background:var(--card2);border:1px solid var(--line2)}
+.md-tab{
+  flex:1;height:26px;border:0;border-radius:7px;background:transparent;
+  font-size:12px;font-weight:560;color:var(--tx3);font-family:inherit;
+  transition:background .14s var(--ease),color .14s var(--ease);
+}
+.md-tab:hover{color:var(--tx2)}
+.md-tab.on{background:var(--card);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+/* 端口的窄、图标的宽：端口固定 4 位数字，图标名长。
+   两个控件都定高 —— input 和 select 的默认行盒不一样，不定高会差 2px，
+   一行里左边高右边低，一眼就能看见。 */
+.pl-2{display:grid;grid-template-columns:96px 1fr;gap:8px}
+.pl-2 .md-l{margin-top:7px}
+.pl-2 .md-in{height:38px;padding-top:0;padding-bottom:0}
+.pl-2 select.md-in{padding-left:8px}
+/* 已经加过的第三方插件：一行一个，删除两段式（跟设置里那张表同一套手感） */
+.pl-mine{margin-top:12px;border-top:1px solid var(--line2);padding-top:6px}
+.pl-mine:empty{display:none}
+.pl-row{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12.5px}
+.pl-row .ai{width:22px;height:22px;flex:0 0 auto;border-radius:6px;display:grid;place-items:center;background:var(--chip);color:var(--tx3)}
+.pl-row .ai svg{width:14px;height:14px}
+.pl-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl-row .pt{flex:0 0 auto;color:var(--tx3);font-size:11px;font-variant-numeric:tabular-nums}
+.pl-row .del{
+  flex:0 0 auto;height:22px;padding:0 7px;border-radius:6px;border:1px solid var(--line);
+  background:transparent;font-size:11px;color:var(--tx3);
+}
+.pl-row .del[data-armed="1"]{border-color:color-mix(in srgb,var(--bad) 42%,transparent);background:var(--bad-soft);color:var(--bad)}
+.md-in{
+  width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line);
+  background:var(--card2);color:var(--tx);font-size:13px;outline:none;font-family:inherit;
+  transition:border-color .14s var(--ease),background .14s var(--ease);
+}
+.md-in:focus{border-color:var(--pri);background:var(--card)}
+.md-res{margin-top:8px;font-size:12px;color:var(--tx2);min-height:17px;line-height:1.45;word-break:break-all}
+.md-res b{color:var(--tx)}
+.md-res.bad{color:var(--bad)}
+.md-res.ok{color:var(--ok)}
+.md-sw{display:flex;align-items:center;gap:8px;margin:13px 0 2px;font-size:12.5px;color:var(--tx2);cursor:pointer;user-select:none}
+.md-sw input{width:15px;height:15px;accent-color:var(--pri-solid);margin:0}
+/* 弹窗里的「内置插件」一排：收起的用虚线圈出来，点一下放回左栏 */
+.md-pick .md-l{display:flex;align-items:baseline;gap:6px;margin-top:2px}
+.md-n{font-weight:500;letter-spacing:0;color:var(--tx2)}
+.md-n.hot{color:var(--pri)}
+.am-chips{display:flex;flex-wrap:wrap;gap:6px}
+/* 插件清单分两档（2026-11-20）：小工具 / 内置插件，外部应用垫底。
+   每档一行小标题 + 一排胶囊，档与档之间一道虚线；不做背景块，弹窗里层级已经够多了。 */
+.am-pick{display:flex;flex-direction:column;gap:8px}
+.am-sec+.am-sec{padding-top:9px;border-top:1px dashed var(--line2)}
+.am-grp{display:flex;align-items:baseline;gap:5px;font-size:11px;font-weight:600;
+  color:var(--tx2);letter-spacing:.02em;margin-bottom:5px}
+.am-grp .n{font-weight:500;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+/* 表单里的分组选择：跟清单同一套胶囊外观，选中就是主色 */
+.am-c.on{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+/* 占位插件：虚线 + 灰，点它只会说「还没做」，别让人以为是加载失败 */
+.am-c[data-soon="1"]{border-style:dashed;color:var(--tx3);background:transparent}
+.am-c[data-soon="1"]:hover{border-color:var(--line2);background:var(--card2);color:var(--tx2)}
+.am-c .am-tag{font-style:normal;font-size:9.5px;line-height:1.4;color:var(--tx3);
+  border:1px dashed var(--line);border-radius:4px;padding:0 3px;margin-left:2px}
+.am-c{
+  height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--line);
+  background:transparent;color:var(--tx2);font-size:12px;font-weight:560;font-family:inherit;
+  display:inline-flex;align-items:center;gap:3px;line-height:1;
+  transition:border-color .14s var(--ease),background .14s var(--ease),color .14s var(--ease);
+}
+.am-c i{font-style:normal;font-size:11px;font-weight:600}
+.am-c .am-n{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.am-c[data-on="1"]:hover{border-color:var(--line2);background:var(--card2);color:var(--tx)}
+.am-c[data-on="0"]{border-style:dashed;border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.am-c[data-on="0"]:hover{border-style:solid;border-color:var(--pri-solid);background:var(--pri-solid);color:#fff}
+.app-wrap.flash .app-b{animation:cardflash 1.3s var(--ease)}
+.md-f{display:flex;gap:8px;justify-content:flex-end;padding:14px 15px 15px}
+.md-b2{
+  height:32px;padding:0 14px;border-radius:9px;border:1px solid var(--line);
+  background:var(--card);font-size:12.5px;font-weight:540;color:var(--tx2);
+}
+.md-b2:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.md-b2.pri{background:var(--pri-solid);border-color:var(--pri-solid);color:#fff;box-shadow:var(--sh-pri)}
+.md-b2.pri:hover{filter:brightness(1.06);background:var(--pri-solid);color:#fff}
+.md-b2[disabled]{opacity:.6}
+
+/* —— 第三方插件（2026-11-22 加）——
+   一家一行：图标 / 名字+一句话 / 状态点 + 动作。不用表格，弹窗宽度只有 440。
+   状态点比文字先被看见：「未装」「已装」「运行中」三种，颜色只有运行中是绿的。 */
+.ext-list{display:flex;flex-direction:column;gap:7px;margin-top:6px}
+.ext-find{margin-bottom:2px;font-size:11.5px}
+.ext-item{display:flex;flex-direction:column;gap:4px}
+.ext-card{display:flex;align-items:center;gap:9px;padding:8px 9px;border:1px solid var(--line);border-radius:10px;background:var(--card2)}
+.ext-card.on{border-color:var(--pri-line);background:var(--pri-soft)}
+.ext-card .ai{width:26px;height:26px;flex:0 0 auto;border-radius:7px;display:grid;place-items:center;background:var(--card);color:var(--tx2);border:1px solid var(--line2)}
+.ext-card .ai svg{width:15px;height:15px}
+.ext-main{flex:1;min-width:0}
+.ext-t{display:flex;align-items:baseline;gap:6px;font-size:12.5px;font-weight:600}
+.ext-t .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ext-cat{font-style:normal;font-size:10px;font-weight:500;color:var(--tx3);border:1px solid var(--line2);border-radius:4px;padding:0 4px;flex:0 0 auto}
+.ext-n{font-size:11px;color:var(--tx3);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ext-act{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+.ext-badge{font-size:10.5px;color:var(--tx3);display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
+.ext-badge i{width:5px;height:5px;border-radius:50%;background:var(--tx3);display:block}
+.ext-badge.run{color:var(--ok)}.ext-badge.run i{background:var(--ok)}
+.ext-badge.bad{color:var(--bad)}.ext-badge.bad i{background:var(--bad)}
+.ext-btn{height:24px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:var(--card);font-size:11.5px;font-weight:560;color:var(--tx2);font-family:inherit}
+.ext-btn.pri{border-color:var(--pri-solid);background:var(--pri-solid);color:#fff}
+.ext-btn:hover{border-color:var(--pri-line);color:var(--pri)}
+.ext-btn.pri:hover{color:#fff;filter:brightness(1.06)}
+.ext-btn[disabled]{opacity:.55}
+.ext-log{margin-top:6px;font-size:10.5px;color:var(--tx3);font-family:ui-monospace,SFMono-Regular,monospace;background:var(--card2);border:1px solid var(--line2);border-radius:7px;padding:5px 7px;max-height:66px;overflow:auto;white-space:pre-wrap}
+.ext-empty{font-size:11.5px;color:var(--tx3);padding:8px 0}
+/* 插件仓库那一页的头：仓库名 + 个数 + 一个去 GitHub 的入口 */
+.repo-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 3px}
+.repo-who{display:flex;align-items:baseline;gap:6px;min-width:0}
+.repo-who b{font-size:12.5px;font-weight:650}
+.repo-hd a{flex:0 0 auto;font-size:11.5px;color:var(--pri);text-decoration:none;border-bottom:1px dashed var(--pri-line)}
+.repo-hd a:hover{color:var(--pri)}
+/* 分类小标题：三十多个程序平铺太长，按用途分堆 */
+.ext-cat-h{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:600;color:var(--tx3);margin:10px 0 1px;letter-spacing:.04em}
+.ext-cat-h:first-child{margin-top:2px}
+.ext-cat-h em{font-style:normal;font-weight:500;opacity:.65}
+/* 用自己的 AI 写配方：折叠起来，不占目录的位置 */
+.ext-ai{margin-top:13px;border-top:1px dashed var(--line2);padding-top:9px}
+.ext-ai summary{cursor:pointer;font-size:11.5px;font-weight:560;color:var(--tx3);list-style:none;display:flex;align-items:center;gap:5px}
+.ext-ai summary::-webkit-details-marker{display:none}
+.ext-ai summary::before{content:'＋';font-size:11px;color:var(--pri)}
+.ext-ai[open] summary::before{content:'－'}
+.ext-ai summary:hover{color:var(--tx2)}
+.ext-ai-b{display:flex;flex-direction:column;gap:6px;margin-top:9px}
+.ext-ai-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ext-ai-row .md-in{flex:1;min-width:150px}
+.ext-ai-txt{width:100%;resize:vertical;min-height:68px;font-family:ui-monospace,SFMono-Regular,monospace;font-size:11px;line-height:1.55}
+.ext-ai-hint{font-size:10.5px;color:var(--tx3);line-height:1.55;flex:1;min-width:120px}
+.ext-ai-hint.ok{color:var(--ok)}.ext-ai-hint.bad{color:var(--bad)}
+
+/* —— 设置里的外部应用清单 —— */
+.set-app{display:flex;align-items:center;gap:9px;padding:8px 0;border-top:1px solid var(--line2)}
+.set-app:first-child{border-top:0}
+.set-app .ai{
+  width:24px;height:24px;flex:0 0 auto;border-radius:6px;display:grid;place-items:center;
+  background:var(--chip);color:var(--tx2);overflow:hidden;font-size:10.5px;font-weight:680;line-height:1;
+}
+.set-app .ai img{width:24px;height:24px;display:block;border-radius:6px}
+.set-app .nm{flex:1;min-width:0;font-size:12.5px;font-weight:540;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.set-app .del{
+  flex:0 0 auto;height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--line);
+  background:transparent;font-size:11px;color:var(--tx3);
+}
+.set-app .del[data-armed="1"]{border-color:color-mix(in srgb,var(--bad) 42%,transparent);background:var(--bad-soft);color:var(--bad)}
+
+
+/* 主页是一张 6 列 × N 行的方格纸（2026-11-20 七改）。
+   用户原话：「每个卡片是几乘几的方格组成的大小，点开调整的时候整个主页的
+   方格子是 6 列，行有很多行，卡片按照这个调整，1*2、1*1、6*1 随意拖」。
+   所以宽高都换成「跨几格」：data-w 1~6 列、data-h 1~40 行，
+   grid-auto-rows 固定 --row，卡片再也不会因为内容多少而高矮不齐 ——
+   同一行的卡要么一样高，要么差整数个格子。
+   .topzone / .grid / .col 仍然 display:contents，卡片直接是网格项。 */
+main{
+  max-width:1280px;margin:0 auto;padding:18px 20px 40px;position:relative;z-index:1;
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));
+  grid-auto-rows:var(--row);gap:var(--ggap);align-items:stretch;
+}
+.topzone,.grid,.col{display:contents}
+.foot{grid-column:1/-1}
+
+/* —— 编辑态画布（2026-11-20 八改：重做视觉）——
+   以前是一屏紫线，浓、且横线被卡片切得七零八落，看着像划痕。现在：
+   · 底是一块 3% 的淡色画布（圆角 + 1px 内描边），跟「页面」区分开；
+   · 只把竖导轨画实，横导轨压到 8% —— 列是拖宽时唯一要参照的东西，
+     行高靠拖动时的尺寸气泡读，不需要满屏横线；
+   · 线落在 16px 缝的正中（JS 算好写进 --glinex/--gliney），
+     画在格子边界上会被卡片边压住，等于没画。 */
+/* 拖动时才把导轨画成线：平时是点阵（安静），一上手就要准，
+   线会跟着淡入，松手淡出。 */
+body.editing main::after{
+  content:'';position:absolute;inset:var(--gpad,0);pointer-events:none;z-index:-1;border-radius:16px;
+  background-image:
+    linear-gradient(to right,var(--gline) 0 1px,transparent 1px),
+    linear-gradient(to bottom,var(--gline-h) 0 1px,transparent 1px);
+  background-size:var(--gstepx,209px) var(--gstepy,72px);
+  background-position:var(--glinex,0px) var(--gliney,0px);
+  opacity:0;transition:opacity .18s var(--ease);
+}
+body.rszing.editing main::after{opacity:1}
+body.editing main::before{
+  content:'';position:absolute;inset:var(--gpad,0);pointer-events:none;z-index:-1;
+  border-radius:16px;
+  /* 底不染色：染了之后，卡片之间那 16px 的缝会变成一条淡紫带子，
+     一屏几十条，看着像「满页紫线」。底留白，只让空格子显形。 */
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pri) 8%,transparent);
+  /* 一个点 = 一格的一个角；点落在 16px 缝的十字正中，最不打扰卡片 */
+  background-image:radial-gradient(circle at 50% 50%,var(--gdot) 1.5px,transparent 1.9px);
+  background-size:var(--gstepx,209px) var(--gstepy,72px);
+  /* 点在格子交点上：radial 的圆心在 tile 正中，所以往回挪半个格，
+     才能和拖动时淡入的导轨线严丝合缝地重合（否则点会漂在格子中间）。 */
+  background-position:calc(var(--glinex,0px) - var(--gstepx,209px) / 2)
+                      calc(var(--gliney,0px) - var(--gstepy,72px) / 2);
+  background-repeat:repeat;
+}
+
+/* —— 首屏：今日（2026-11-18 重做）——
+   替掉原来那套「今天要处理 N 项 + 告警清单」。首屏只回答三件事：
+   时间（今天还剩多久、行程在哪一格）、数字（待办/行程/流水/入库）、
+   动作（一句话补记，回车进今天的流水）。
+   顶部那道洗色是极淡的径向渐变，跟着主题走，不做「深色渐变假装高级」那套。 */
+/* 2026-11-19 四改：它不再是卡片，搬进顶栏 brand 与右侧按钮之间的空档。
+   所以没有底、没有边、没有阴影 —— 它就是那条 32px 的顶栏的一部分，
+   只负责把「日期 / 问候 / 今天走了多少 / 四个数字 / 记一句」压成一行。 */
+.tdb{
+  /* 它是这条顶栏里唯一「吃掉剩余空间」的块：别人都是固定宽（品牌、按钮组），
+     只有它 flex-grow。这里**不能**写 min-width:0 —— 里面除了时间条，其余
+     （日期 / 问候 / 四个数字 / 系统胶囊 / 笔）全是 nowrap 的定宽件，
+     允许收缩只会让内容溢出到盒子外面，去压右边的「已同步」胶囊。
+     默认的 min-width:auto（= 内容最小宽）配合 .top-in 的 flex-wrap，
+     挤不下时宁可让右边那组换到第二行，也不重叠。 */
+  flex:1 1 340px;position:relative;
+  display:flex;align-items:center;gap:10px;
+}
+/* 顶区：今日卡默认待的地方（一整行通栏）。它也是布局里的第四个落点，
+   不写死只有今日能待 —— 别的卡拖上来一样能放，排在今日上下。 */
+.topzone{margin-bottom:16px}
+/* 空顶区不占位（用 class 不用 :empty —— 模板里那几行缩进是文本节点，
+   :empty 永远不成立，2026-11-18 踩过一次）。 */
+.topzone.is-empty{margin-bottom:0}
+/* 今日卡被拖走后顶区是空的：0 高度的盒子接不住拖放，卡就再也放不回最上面了。
+   编辑态给它一条虚线槽，明说「这里可以放」。 */
+body.editing .topzone.is-empty{
+  margin-bottom:16px;min-height:64px;border-radius:var(--r);
+  border:1.5px dashed var(--pri-line);background:var(--pri-soft);opacity:.6;
+}
+/* 两行头：① 细的一行（日期 + 系统胶囊，各占一头）② 主体一行（问候 + 倒计时）
+   —— 一行里左边一句「晚上好」、右边一句「还剩 4 小时 40 分」，
+   中间那截留白就变成呼吸，而不是「右边忘了放东西」。 */
+.tdb-hi{font-size:13.5px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.tdb-left{
+  font-size:11.5px;color:var(--tx3);white-space:nowrap;
+  font-variant-numeric:tabular-nums;flex:0 0 auto;margin-left:auto;
+}
+.tdb-left b{font-size:12.5px;font-weight:600;color:var(--tx2);margin-right:3px}
+.tdb-left i{font-style:normal;color:var(--tx3)}
+.tdb-left i::before{content:'·';margin:0 5px;color:var(--tx3)}
+
+/* 系统胶囊：只在右上角报一个数，点一下滚到巡检卡 */
+.td-sys{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;
+  height:26px;padding:0 9px;border-radius:99px;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);
+  font-size:11px;font-weight:560;white-space:nowrap;
+  transition:.16s var(--ease);
+}
+.td-sys:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.td-dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:0 0 auto}
+.td-dot.warn{background:var(--warn)}
+.td-dot.bad{background:var(--bad)}
+
+/* 页内返回（2026-11-29）：从页头 .more-hero 搬到状态栏，紧挨系统胶囊的左边。
+   刻意做成无底色无边线的「幽灵胶囊」——右边那颗已经有描边了，两颗并排看着像
+   一组开关；返回是导航不是状态，悬停才浮出来就够。26px 与 .td-sys 同高。 */
+.stbar-back{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:4px;
+  height:26px;padding:0 9px 0 6px;border-radius:99px;
+  border:1px solid transparent;background:transparent;color:var(--tx2);
+  font-size:11px;font-weight:560;white-space:nowrap;text-decoration:none;
+  transition:color .16s var(--ease),background .16s var(--ease),border-color .16s var(--ease);
+}
+.stbar-back:hover,.stbar-back:focus-visible{
+  color:var(--pri);background:var(--pri-soft);border-color:var(--pri-line);outline:none;
+}
+.stbar-back svg{flex:0 0 auto}
+/* 极窄：只留箭头。四个数字是这一行的主角，不能被四个汉字的按钮挤走；
+   但光剩个箭头会像装饰，所以这时候补上描边和底色，跟右边的笔同一套壳。 */
+@media(max-width:560px){
+  .stbar-back span{display:none}
+  .stbar-back{padding:0 7px;border-color:var(--line);background:var(--card)}
+}
+
+/* 一天的时间条：走了多少、行程钉在哪一格。顶栏里只留这条线，
+   刻度文字（00:00 / 24:00）删掉 —— 32px 的高度里放不下图例，
+   而「现在几点」右边那句已经写了。 */
+/* 第一行腾出四个数字之后，中间空出近 500px。让时间条把这截吃掉一部分
+   （260 → 440，宽屏下像个真正的「今天走了多少」标尺），剩下那句
+   「9 小时 36 分 · 已过 60%」推到这一块的右头，紧邻日期胶囊 ——
+   两个都是时间，挨着读才成句，中间的空当留给进度条。 */
+.td-day{position:relative;flex:1 1 auto;min-width:86px;max-width:440px;margin:0 3px}
+.td-day-track{
+  position:relative;height:6px;border-radius:99px;
+  /* 轨道原来用 --line：深色下和顶栏底几乎同色，看不出「今天走完了多少」——
+     90% 和 100% 长得一样。改用 tx3 混一点透明，深浅两套都留得住底。 */
+  background:color-mix(in srgb,var(--tx3) 24%,transparent);
+}
+.td-day-fill{
+  position:absolute;left:0;top:0;bottom:0;border-radius:99px;
+  /* 左边那端原来用 --pri-line（深色 #2d2b4c），起头一截直接掉进底里；
+     改成 --pri → --pri-hi 两档主色，浅深都亮。 */
+  background:linear-gradient(90deg,var(--pri),var(--pri-hi));
+  transition:width .6s var(--ease);
+}
+.td-day-now{
+  position:absolute;top:-3px;width:2px;height:11px;margin-left:-1px;
+  background:var(--pri-solid);border-radius:2px;
+}
+.td-tick{
+  position:absolute;top:-3px;width:2px;height:11px;margin-left:-1px;
+  background:var(--tx3);border-radius:2px;opacity:.85;
+}
+.td-tick.past{background:var(--pri-solid);opacity:.5}
+.td-day-legend{display:none}
+.td-day-lab{display:none}
+
+/* 四个数字：顶栏里是「数字 + 小标签」的紧凑胶囊，不是四张方块。
+   悬停给底色，点一下还是滚到对应的卡（data-go 那套没变）。 */
+.tdb-kpis{display:flex;align-items:center;gap:1px;flex:0 0 auto}
+.tdb-k{
+  display:inline-flex;align-items:baseline;gap:4px;height:26px;padding:0 7px;
+  border:0;background:transparent;border-radius:7px;
+  transition:background .16s var(--ease);
+}
+.tdb-k:hover{background:var(--pri-soft)}
+.tdb-k b{
+  font-size:13px;font-weight:700;letter-spacing:-.02em;
+  font-variant-numeric:tabular-nums;color:var(--tx);
+}
+.tdb-k span{font-size:10.5px;font-weight:600;color:var(--tx3)}
+.tdb-k[data-zero="1"] b{color:var(--tx3)}
+
+/* 速记：顶栏里只留一支笔，点开才浮出一行输入（贴顶栏下沿）。
+   原来它占一整行，现在没地方了 —— 但「随手记一句」是这块唯一要动手的事，
+   不能因为搬家就删掉，所以收成按需展开。 */
+.tdb-pen{
+  flex:0 0 auto;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--card);color:var(--tx2);
+  transition:.16s var(--ease);
+}
+.tdb-pen:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
+.tdb-pen svg{width:13px;height:13px}
+.tdb-pen[aria-expanded="true"]{border-color:var(--pri-solid);background:var(--pri-soft);color:var(--pri)}
+.tdb-cap{
+  position:absolute;right:0;top:calc(100% + 9px);z-index:40;
+  width:min(340px,calc(100vw - 40px));
+  display:flex;align-items:center;gap:8px;padding:5px 5px 5px 11px;
+  /* 底色不能只写 var(--card)：g3 皮肤的 --card 是 rgba(255,255,255,.42) 的
+     一层玻璃膜，以前浮在卡片上还看不出来，现在浮在插件条上会直接透出底下的
+     「关注 / ＋插件」几个字。这里混一个不透明近似色，深浅主题各跟各的 --bg。 */
+  background:color-mix(in srgb, var(--bg) 30%, #fff);
+  border-radius:12px;border:1px solid var(--line);
+  box-shadow:0 10px 28px color-mix(in srgb,var(--tx) 16%,transparent);
+}
+:root[data-theme="dark"] .tdb-cap{background:color-mix(in srgb, var(--bg) 55%, #2a3242)}
+.tdb-cap[hidden]{display:none}
+.tdb-cap:focus-within{
+  border-color:var(--pri-line);
+  box-shadow:0 0 0 3px var(--pri-soft),0 10px 28px color-mix(in srgb,var(--tx) 16%,transparent);
+}
+.tdb-cap-ic{display:grid;place-items:center;color:var(--tx3);flex:0 0 auto}
+.tdb-cap-ic svg{width:14px;height:14px}
+.tdb-cap input{
+  flex:1;min-width:0;height:30px;border:0;background:transparent;
+  font:inherit;font-size:12.5px;color:var(--tx);
+}
+.tdb-cap input::placeholder{color:var(--tx3)}
+/* 输入框打开即自动聚焦：外面那层 .tdb-cap 已经有 :focus-within 的描边 + 光晕，
+   里面再套一圈蓝色 outline 就成了双重焦点框（以前浮在卡片上看不出，现在浮在
+   插件条上很显眼）。这里把内层让掉，焦点态只由容器表达。 */
+.tdb-cap input:focus,.tdb-cap input:focus-visible{outline:none}
+.tdb-cap button{
+  flex:0 0 auto;height:28px;padding:0 12px;border-radius:8px;border:0;
+  background:var(--pri-solid);color:#fff;font-size:12px;font-weight:620;
+  transition:filter .16s var(--ease),transform .12s var(--ease);
+}
+.tdb-cap button:hover{filter:brightness(1.06)}
+.tdb-cap button:active{transform:scale(.97)}
+.tdb-cap button[disabled]{opacity:.55;pointer-events:none}
+
+/* —— 状态条：插件条上面那一行（2026-11-22 用户点名重排）——
+   截图里框住的「1 待办 0 行程 0 流水 2 入库 ● 4 项待看 ✏」这块，
+   用户叫它「状态显示小工具」，要放到「看图 / 阅读」那排插件上面，并且钉住。
+   钉住不用额外做什么：它跟插件条一样待在 position:sticky 的 .top 里。
+   这里只负责排版 —— 数字靠左（和品牌左边缘对齐），胶囊和笔靠右
+   （和右上角那组圆按钮的右边缘对齐），中间空出来当呼吸。 */
+.statusbar{border-top:1px solid var(--line2)}
+.stbar-in{
+  max-width:1280px;margin:0 auto;padding:5px 20px 4px;
+  display:flex;align-items:center;gap:8px;
+}
+.stbar-in .tdb-kpis{margin-right:auto;min-width:0}
+/* 笔 + 速记框：框挂在笔身上（原来是挂整块 .tdb 的右边缘，一搬家就飘） */
+.stbar-pen{position:relative;display:inline-flex;flex:0 0 auto}
+
+/* 顶栏第一行现在只剩「问候 + 时间条 + 今天还剩」，四个数字与系统胶囊已经
+   搬到下面的 .statusbar 里去了（2026-11-22），所以让位阶梯整体往下挪：
+   原来 1180 就要砍问候、1120 就要整块换行，现在能撑到 1000 左右。
+   仍按重要性让：问候 → 整块换行 → 自己折三行，绝不让内容顶出盒子去压右边胶囊。 */
+@media(max-width:1010px){ .tdb-hi{display:none} }
+@media(max-width:960px){
+  /* 再挤下去时间条就只剩 86px（一条短横线）。与其硬塞，不如整块换到第二行、
+     独占一行 —— 时间条反而更长，问候也回来。 */
+  .tdb{flex:1 1 100%;order:9;gap:10px}
+  .tdb-hi{display:inline}
+  .td-day{max-width:none}
+}
+/* 680 以下连「整块独占一行」也不够：问候 + 时间条 + 剩余约 620px（数字那组
+   已经在状态条里，不在这一行了）。让它自己折两行，别硬挤。 */
+@media(max-width:680px){
+  .tdb{flex-wrap:wrap;row-gap:7px}
+  .td-day{flex:1 1 100%;max-width:none;order:5}
+  .tdb-left{order:6}
+}
+@media(max-width:560px){
+  .tdb{gap:8px 10px}
+  /* 手机那一行放不下「日期胶囊 + 已同步 + 四个按钮」：日期让位（锁屏上就有），
+     留「已同步」—— 它还顺带说明数据是什么时候的。 */
+  #clock{display:none}
+  .tdb-left b{font-size:12px}
+  /* 状态条在手机上：数字压一压、胶囊收一收，仍在同一行（实测 375px 够用）。
+     以前「系统」胶囊会被隐藏，是因为它跟时间条抢宽度；现在它自己一行，留着。 */
+  .stbar-in{gap:6px;padding:5px 14px 4px}
+  .tdb-k{padding:0 5px}
+  .td-sys{padding:0 8px;font-size:10.5px}
+}
+
+/* —— 工作记录（通栏，位于首屏与栅格之间） ——
+   按「项目管理」的排法：一行一条任务，表头写清 状态 / 任务 / 执行者 / 开始 / 耗时，
+   记录按天分组（今天 / 昨天 / 11-17），同一任务重复多次合成一条、明细缩进挂在下面。
+   每条只有两行（标题 + 详情），再长就截断 —— 记录只会越攒越多，
+   真按自然高度铺开，一屏就只剩这张卡了。 */
+.wlog{overflow:hidden}
+
+/* 三张「大卡」（口袋工作 / 本机工作 / 工作流水）现在是普通卡片 ——
+   2026-11-18 三改：以前它们裹在 .wlog-wrap 里，布局编辑态够不着，
+   于是「别的卡能拖，这两张不能」。默认待在顶区：两张工作卡各占半列，自然并排。 */
+.topzone > [data-card]{margin-bottom:0}
+.topzone.split{grid-template-columns:1.06fr 1fr}
+/* 顶区里只要有一张卡设了高度，同行的卡就各按自己内容高，不再被 grid 拉成一样高 ——
+   否则把「口袋工作」拖高，隔壁「本机工作」底下会凭空多出一大块空白 */
+.topzone.split:has(> [data-card][data-h]) > [data-card]:not([data-h]){align-self:start}
+@media(max-width:1080px){.topzone.split{grid-template-columns:1fr}}
+/* 半列也好整列也好，这两张卡内部都按 flex 排：列表吃余量、底栏贴底，
+   两卡等高时才不会一个底栏在中间、一个在底部 */
+.card.wlog,.card.whost{display:flex;flex-direction:column}
+.card.wlog > .wl-list,.card.whost > .wl-list{flex:1 1 auto}
+.card.wlog > .wl-foot,.card.whost > .wl-foot{margin-top:auto}
+/* 半宽下五列得收：154px 的执行者列放不下「脚本 + 模型」两个胶囊，任务列会被挤没了 */
+.wlog.split .wl-head,.wlog.split .wl-row{grid-template-columns:62px minmax(0,1fr) 160px 78px 48px;gap:10px}
+/* 这两张卡现在能被拖到任何地方（包括只有 190px 的半列），宽度得自己认。
+   用容器查询而不是媒体查询：同一屏上它可能在 1240 的通栏里，也可能在 190 的半格里。 */
+.card.wlog,.card.whost{container-type:inline-size}
+@container (max-width:560px){
+  /* 窄到放不下五列：只留「任务」这一列，状态/执行者/起止/耗时都让位。
+     想看细节把卡拖宽就回来了，不是永久砍掉。 */
+  .wlog.split .wl-head{display:none}
+  .wlog.split .wl-row{grid-template-columns:minmax(0,1fr);gap:0;padding:9px 13px}
+  .wlog.split .wl-row > .wl-cst,
+  .wlog.split .wl-row > .wl-cwho,
+  .wlog.split .wl-row > .wl-ctime,
+  .wlog.split .wl-row > .wl-cdur{display:none}
+  .wh-head{grid-template-columns:52px minmax(0,1fr)}
+  .wh-head .wht-h[data-col="who"],.wh-head .wht-h[data-col="proj"]{display:none}
+  /* 窄到两列时自定义列序一律让位：行里那几块是内联 order，得用 !important 压 */
+  .whost .wh-row > *{order:0!important}
+  /* 窄屏不是「执行者不重要」，是同一行放不下。折到任务底下单独一行，
+     短模型名 + 客户端并排 —— 信息还在，任务标题也不用再让位。 */
+  /* 这里必须写成 .whost .wh-row：基础规则 .wh-row（四列）在文件后面，
+     同优先级后者赢，光写 .wh-row 的话这两列模板从来没生效过 ——
+     窄卡里任务名只分到 120px，长标题全被截成「还是…」。 */
+  .whost .wh-row{grid-template-columns:52px minmax(0,1fr);gap:2px 8px;padding:7px 11px}
+  .whost .wh-row .wh-c3{grid-column:2;flex-direction:row;align-items:center;gap:7px;
+    text-align:left;padding-top:1px}
+  .whost .wh-row .wh-c3 .wh-s{font-size:10px}
+  .whost .wh-row .wh-c3 .wh-s.ai{padding-left:7px;border-left:1px solid var(--line)}
+  /* 窄到执行者要折行时，模型那枚徽标就不画了：两枚方块 + 两个名字会互相挤，
+     颜色还留着，认得出来是谁 */
+  .whost .wh-row .wh-c3 .wh-s.ai .idb{display:none}
+  .whost .wh-row .wh-c4{display:none}   /* 手机端不再占一列，token 并进副标 */
+  /* 工具栏也收：搜索框吃满一行，视图切换靠右 */
+  .wl-bar{gap:7px;padding:8px 11px}
+  .wl-find{order:9;flex:1 1 100%}
+}

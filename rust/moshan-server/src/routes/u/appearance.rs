@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 
 pub const SKINS: [&str; 4] = ["classic", "g1", "g2", "g3"];
 pub const DEFAULT_ACCENT: &str = "#0a84ff";
-pub const BG_KEYS: [&str; 7] = ["dawn", "mist", "glass", "dusk", "moss", "graphite", "custom"];
+pub const BG_KEYS: [&str; 12] = [
+    "dawn", "mist", "glass", "dusk", "moss", "graphite", // 原有六张
+    "clay", "sakura", "olive", "ember", "linen", // 暖色五张（无蓝）
+    "custom",
+];
 pub const SKIN_DEFAULT_BG: [(&str, &str); 4] = [
     ("classic", ""),
     ("g1", "dawn"),
@@ -248,13 +252,18 @@ pub fn state(cfg: &Value) -> Value {
         ("玫红", "#cc2e76"),
         ("石墨", "#3b4252"),
     ];
-    let preset_bgs: [(&str, &str, &str); 6] = [
+    let preset_bgs: [(&str, &str, &str); 11] = [
         ("dawn", "晨光", "暖米金主光，拟物默认"),
         ("mist", "冷雾", "冷蓝紫雾，毛玻璃默认"),
         ("glass", "玻璃", "冷色折射，液态玻璃默认"),
         ("dusk", "暮色", "深靛紫，暗色模式最好看"),
         ("moss", "苔原", "灰绿米白，低饱和"),
         ("graphite", "石墨", "中性灰，最不抢戏"),
+        ("clay", "陶土", "赤陶暖橙，晒过的墙"),
+        ("sakura", "樱雾", "淡粉起雾，柔和不腻"),
+        ("olive", "橄榄", "黄绿低饱和，比苔原更暖"),
+        ("ember", "余烬", "深橙褐，暗色模式压得住"),
+        ("linen", "亚麻", "暖米灰，比石墨暖一档"),
     ];
 
     let mut bgs: Vec<Value> = preset_bgs

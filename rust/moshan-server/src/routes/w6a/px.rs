@@ -13,13 +13,14 @@
 use crate::paths::Ctx;
 use crate::routes::common::peek;
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::Router;
 use std::sync::Arc;
 use std::sync::OnceLock;
+
 
 /// 反代用的 HTTP 客户端。
 ///
@@ -52,9 +53,20 @@ async fn px_root(
     method: Method,
     headers: HeaderMap,
     uri: Uri,
+    conn: ConnectInfo<std::net::SocketAddr>,
     body: Bytes,
 ) -> Response {
-    forward(state.0, path.0, String::new(), method, headers, uri, body).await
+    forward(
+        state.0,
+        path.0,
+        String::new(),
+        method,
+        headers,
+        uri,
+        body,
+        peer_ip(conn),
+    )
+    .await
 }
 
 async fn px_tail(
@@ -63,10 +75,20 @@ async fn px_tail(
     method: Method,
     headers: HeaderMap,
     uri: Uri,
+    conn: ConnectInfo<std::net::SocketAddr>,
     body: Bytes,
 ) -> Response {
     let (pid, tail) = path.0;
-    forward(state.0, pid, tail, method, headers, uri, body).await
+    forward(state.0, pid, tail, method, headers, uri, body, peer_ip(conn)).await
+}
+
+/// 这次请求的对端地址。
+///
+/// 反代是插件看得到的**唯一**来源，不给这个头，插件眼里所有请求都来自 127.0.0.1
+/// —— 虫巢的身份判定就会把「手机」认成「本机 Mac mini（主端）」，既看不到
+/// 「认领」入口，也把主端权限白送给了任何一台能打开口袋的设备（2026-11-29）。
+fn peer_ip(conn: ConnectInfo<std::net::SocketAddr>) -> String {
+    conn.0.ip().to_string()
 }
 
 async fn forward(
@@ -77,6 +99,7 @@ async fn forward(
     headers: HeaderMap,
     uri: Uri,
     body: Bytes,
+    peer: String,
 ) -> Response {
     if let Some(r) = peek(&ctx, &headers, &uri) {
         return r;
@@ -123,6 +146,17 @@ async fn forward(
     }
     if !body.is_empty() || matches!(method, Method::POST | Method::PUT | Method::PATCH) {
         req = req.body(body.to_vec());
+    }
+    // 来源地址由**我们**写，不是从浏览器抄的：客户端自带的同名头一律不认，
+    // 否则「谁是主端」在浏览器控制台里一行 fetch 就能改。插件那边只在
+    // peer 是回环（即本反代）时才信这个头，直连的远端伪造了也用不上。
+    //
+    // 只写 `X-Real-IP`，**不写 `X-Forwarded-For`**：uvicorn 默认开着
+    // ProxyHeadersMiddleware，看到 XFF 就会拿它改写 `scope["client"]`；
+    // 而 XFF 里全是 127.0.0.1（在它的 trusted_hosts 里），解析结果直接是 None
+    // —— 插件的「本机免令牌」当场失效，整页 API 全 401（2026-11-29 踩过）。
+    if !peer.is_empty() {
+        req = req.header("x-real-ip", &peer);
     }
 
     let resp = match req.send().await {

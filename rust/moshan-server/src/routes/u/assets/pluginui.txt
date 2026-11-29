@@ -97,6 +97,9 @@
 .mpk-li .b{height:26px;padding:0 9px;border-radius:7px;border:1px solid var(--line,#e5e8ef);
   background:var(--card,#fff);color:var(--tx2,#565f6e);font:11.5px/1 inherit;cursor:pointer;flex:none}
 .mpk-li .b:hover{border-color:var(--pri-line,#dcdcfb);color:var(--tx,#111420)}
+.mpk-li .b.pri{background:var(--pri,#4f46e5);border-color:var(--pri,#4f46e5);color:#fff;font-weight:600}
+.mpk-li .b.pri:hover{filter:brightness(1.06);color:#fff}
+.mpk-li .b[disabled]{opacity:.5;cursor:default}
 .mpk-li .b.danger:hover{border-color:#f6c9c4;color:#a51d12;background:var(--bad-soft,#fdecea)}
 .mpk-empty{padding:22px 8px;text-align:center;color:var(--tx3,#7c8698);font-size:12px;line-height:1.8}
 .mpk-sec{margin:6px 0 2px;font-size:10.5px;letter-spacing:.06em;color:var(--tx3,#7c8698);text-transform:uppercase}
@@ -124,6 +127,7 @@
   </div>
   <div id="mpk-tabs">
     <button type="button" data-t="install" class="on">装插件</button>
+    <button type="button" data-t="store">仓库 <b id="mpk-n-store">0</b></button>
     <button type="button" data-t="have">已装 <b id="mpk-n-have">0</b></button>
     <button type="button" data-t="upd">更新 <b id="mpk-n-upd">0</b></button>
   </div>
@@ -166,12 +170,22 @@
       <input type="file" id="mpk-f-dir" webkitdirectory directory multiple hidden>
     </div>
 
-    <!-- ② 已装 -->
+    <!-- ② 仓库：装配台那个仓库里有什么，一键装 -->
+    <div data-p="store" hidden>
+      <div class="mpk-hint" id="mpk-store-src">正在读仓库索引…</div>
+      <div class="mpk-list" id="mpk-store"></div>
+      <div class="mpk-log" id="mpk-store-log"></div>
+      <div class="mpk-row" style="margin-top:10px">
+        <button class="mpk-b" id="mpk-store-reload">重新读一次</button>
+      </div>
+    </div>
+
+    <!-- ③ 已装 -->
     <div data-p="have" hidden>
       <div class="mpk-list" id="mpk-have"></div>
     </div>
 
-    <!-- ③ 更新 -->
+    <!-- ④ 更新 -->
     <div data-p="upd" hidden>
       <div id="mpk-self"></div>
       <div class="mpk-sec" style="margin-top:14px">插件</div>
@@ -244,6 +258,8 @@
     [].forEach.call(document.querySelectorAll('#mpk-body > div[data-p]'), function (p) {
       p.hidden = p.dataset.p !== t;
     });
+    // 「仓库」那一页要有索引才画得出来；第一次进来先取一次
+    if (t === 'store') { if (STORE) renderStore(); else loadHave(); }
   }
   document.querySelectorAll('#mpk-tabs button').forEach(function (b) {
     b.addEventListener('click', function () { setTab(b.dataset.t); });
@@ -479,10 +495,14 @@
     });
   }
   var HAVE = [];
+  var STORE = null;          // _工作台/store.json：装配台那个插件仓库在本机的索引
   function loadHave() {
     api('/api/pack/list').then(function (d) {
       HAVE = d.plugins || [];
+      STORE = d.store || null;
       $('mpk-n-have').textContent = HAVE.length;
+      $('mpk-n-store').textContent = (STORE && STORE.plugins) ? STORE.plugins.length : 0;
+      if (TAB === 'store') renderStore();
       var box = $('mpk-have');
       if (!HAVE.length) {
         box.innerHTML = '<div class="mpk-empty">还没有用包装过插件。<br>拖一个 .moshanplug 进来试试。</div>';
@@ -520,6 +540,97 @@
       })
       .catch(function (err) { say('卸载失败：' + err.message); b.disabled = false; });
   });
+
+  /* ---------- 仓库（装配台那个 git 仓库） ----------
+     索引是装配台 `tools/pluginctl.py index` 抄到 _工作台/store.json 的那份，
+     服务端在 /api/pack/list 里顺带返回。装的来源是仓库 main 分支上的包，
+     装的动作交给 pluginctl（跟装配台装到本机同一条命令，只是 --lane live）——
+     所以「中台装的」和「装配台装的」是同一个包、同一套解包规则，只是落在各自的根。 */
+
+  function instOf(id) {
+    for (var i = 0; i < HAVE.length; i++) if (HAVE[i].id === id) return HAVE[i];
+    return null;
+  }
+
+  function renderStore() {
+    var box = $('mpk-store'), src = $('mpk-store-src');
+    if (!STORE || !STORE.plugins) {
+      src.innerHTML = '还没读到仓库索引。到装配台的「插件」页点一次「重生成索引」，'
+        + '它会顺手抄一份到中台的数据根（<code>_工作台/store.json</code>）。';
+      box.innerHTML = '<div class="mpk-empty">仓库是空的。</div>';
+      return;
+    }
+    src.innerHTML = '仓库：<code>' + esc(STORE.repo || '?') + '</code>'
+      + (STORE.updated_at ? ' · 索引于 ' + esc(String(STORE.updated_at).slice(0, 16).replace('T', ' ')) : '')
+      + (STORE.repo_url ? ' · <a href="' + esc(STORE.repo_url) + '" target="_blank" rel="noopener">GitHub</a>' : '')
+      + '<br>装的时候从仓库 main 分支取包，落进 <code>_插件/&lt;id&gt;</code>；装配台那份落在它自己的目录，两份互不覆盖。';
+
+    var cats = STORE.categories || [];
+    var seen = {};
+    var html = '';
+    function row(p) {
+      seen[p.id] = 1;
+      var have = instOf(p.id);
+      var same = have && String(have.version) === String(p.version);
+      var act = !have ? '安装' : (same ? '已装' : '更新');
+      var sub = 'v' + esc(p.version || '?') + (p.port ? ' · ' + p.port : '')
+        + (have ? ' · 已装 v' + esc(have.version || '?') : ' · 没装')
+        + (p.summary ? ' · ' + esc(p.summary) : '');
+      return '<div class="mpk-li" data-id="' + esc(p.id) + '">'
+        + '<span class="ic">' + esc((p.name || p.id).slice(0, 1)) + '</span>'
+        + '<span class="mn"><span class="nm">' + esc(p.name || p.id) + '</span>'
+        + '<span class="sub" title="' + esc(p.summary || '') + '">' + sub + '</span></span>'
+        + '<button class="b' + (same ? '' : ' pri') + '" data-act="inst"'
+        + (same ? ' disabled' : '') + '>' + act + '</button></div>';
+    }
+    cats.forEach(function (c) {
+      var rows = STORE.plugins.filter(function (p) { return p.category === c.id; });
+      if (!rows.length) return;
+      html += '<div class="mpk-sec">' + esc(c.name) + '</div>' + rows.map(row).join('');
+    });
+    var rest = STORE.plugins.filter(function (p) { return !seen[p.id]; });
+    if (rest.length) html += '<div class="mpk-sec">其他</div>' + rest.map(row).join('');
+    box.innerHTML = html;
+  }
+
+  $('mpk-store').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-act="inst"]');
+    if (!b || b.disabled) return;
+    var li = b.closest('.mpk-li');
+    var id = li && li.dataset.id;
+    if (!id) return;
+    var p = (STORE.plugins || []).filter(function (x) { return x.id === id; })[0];
+    if (!p) return;
+    var logEl = $('mpk-store-log');
+    b.disabled = true; b.textContent = '装着…';
+    logEl.className = 'mpk-log on';
+    logEl.textContent = '正在从仓库 main 分支取 ' + (p.name || id) + ' v' + (p.version || '?') + ' 的包…';
+    // 装的动作交给 pluginctl（跟装配台装到本机同一条命令，只是 --lane live）：
+    // 拉包、解包、写 installed_at、挪旧版进 .history，全都只有那一份实现。
+    api('/api/pack/install-github', { method: 'POST', body: JSON.stringify({ id: id }) })
+      .then(function (r) {
+        if (!r.ok) {
+          b.disabled = false; b.textContent = '安装';
+          logEl.className = 'mpk-log on bad';
+          logEl.textContent = '装不上：' + (r.error || '不知道什么原因');
+          return;
+        }
+        var nm = (r.plugin && (r.plugin.name || r.plugin.id)) || id;
+        logEl.className = 'mpk-log on ok';
+        logEl.textContent = '已装 ' + nm + ' v' + ((r.plugin && r.plugin.version) || '')
+          + '\n落点：' + (r.dir || '')
+          + '\n它现在开着的话，重启一次才用上新代码。装配台那份没动。';
+        say('已装 ' + nm);
+        loadHave();
+        try { if (typeof loadAll === 'function') loadAll(); } catch (e2) { }
+      })
+      .catch(function (err) {
+        b.disabled = false; b.textContent = '安装';
+        logEl.className = 'mpk-log on bad';
+        logEl.textContent = '装不上：' + err.message;
+      });
+  });
+  $('mpk-store-reload').addEventListener('click', function () { loadHave(); });
 
   /* ---------- 更新 ---------- */
   var UPD = { self: null, plugins: [], updates: 0 };

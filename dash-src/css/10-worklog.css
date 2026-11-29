@@ -1,0 +1,889 @@
+
+/* 工具栏：状态筛选 + 搜索 */
+.wl-bar{display:flex;align-items:center;gap:10px;padding:8px 15px;flex-wrap:wrap}
+.wl-tabs{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.wl-tab{
+  height:26px;padding:0 10px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card);font-size:11.5px;font-weight:560;color:var(--tx2);
+  display:inline-flex;align-items:center;gap:5px;
+  transition:background .14s var(--ease),border-color .14s var(--ease),color .14s var(--ease);
+}
+.wl-tab:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.wl-tab.on{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
+.wl-tab .d{width:5px;height:5px;border-radius:50%;background:var(--tx3);flex:0 0 auto}
+.wl-tab[data-wl="run"] .d{background:var(--pri)}
+.wl-tab[data-wl="fail"] .d{background:var(--bad)}
+.wl-tab[data-wl="all"] .d,.wl-tab[data-wl="ai"] .d{display:none}
+.wl-tab .n{font-size:10.5px;font-variant-numeric:tabular-nums;opacity:.72}
+.wl-tab .n:empty{display:none}
+/* 中台卡的第二行筛子：按插件分（全部 / 口袋 / 虫巢 / 设备 / 游戏 …）。
+   它跟下面那行「全部/进行中/失败/AI」是两把独立的筛子，叠加生效，所以单独
+   占一行 —— 挤在一行里六颗插件 chip 会把搜索框顶到看不见。
+   窄卡放不下就横向滚，不换行（换行会把下面那张列表推下去一整行）。 */
+.wl-plugbar{display:flex;gap:6px;padding:0 15px 7px;overflow-x:auto;min-width:0}
+.wl-plugbar::-webkit-scrollbar{display:none}
+.wl-plugbar .wl-tab{flex:0 0 auto}
+.wlog .wl-plugbar .wl-tab .d{background:var(--tx3)}
+.wlog .wl-plugbar .wl-tab[data-pkpg="all"] .d{display:none}
+.wlog .wl-plugbar .wl-tab[data-pkpg="pocket"] .d{background:var(--pri)}
+.wl-right{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:0}
+/* 视图切换：表格（按列对比） ↔ 流水（按时间一条条读）。
+   两个视图吃同一份数据、同一套筛选与搜索，只是排法不同 —— 表格看「谁、多久」，
+   流水看「刚刚发生了什么」，各有用处，所以留着让人自己挑。 */
+.wl-view{display:flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--card2);flex:0 0 auto}
+.wl-view button{
+  display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 7px;
+  border:0;border-radius:7px;background:none;color:var(--tx3);
+  font-size:11px;font-weight:560;font-family:inherit;line-height:1;
+  transition:background .14s var(--ease),color .14s var(--ease);
+}
+.wl-view button:hover{color:var(--tx2)}
+.wl-view button.on{background:var(--card);color:var(--pri);box-shadow:0 1px 2px rgba(0,0,0,.07)}
+.wl-view svg{width:12px;height:12px;flex:0 0 auto}
+/* 这段要放在 .wl-view 基础样式之后：同优先级时后者会赢。
+   窄屏把三个文字按钮收成图标，否则「表格/流水/资源」会竖着折成九个方块。 */
+@container (max-width:560px){
+  .whost .wl-view button{width:24px;padding:0;justify-content:center;font-size:0}
+  .whost .wl-view button svg{width:13px;height:13px}
+}
+.wl-find{position:relative;display:flex;align-items:center;min-width:0}
+.wl-find svg{position:absolute;left:8px;width:12px;height:12px;color:var(--tx3);pointer-events:none}
+.wl-find input{
+  width:172px;height:26px;padding:0 9px 0 25px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card2);color:var(--tx);
+  font-size:11.5px;font-family:inherit;outline:none;
+  transition:width .18s var(--ease),border-color .16s var(--ease),background .16s var(--ease);
+}
+.wl-find input:focus{width:200px;border-color:var(--pri-line);background:var(--card)}
+
+/* 表头 —— 这一行是「像项目管理」的关键：列对齐，一眼扫得出谁干的、花了多久 */
+.wl-head{
+  display:grid;grid-template-columns:74px minmax(0,1fr) 154px 88px 54px;gap:12px;
+  padding:5px 15px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);
+  background:var(--card2);font-size:10.5px;font-weight:600;color:var(--tx3);letter-spacing:.05em;
+}
+.wl-head span:nth-child(n+4){text-align:right}
+
+/* 按天分组 */
+.wl-day{display:flex;align-items:center;gap:9px;padding:9px 15px 2px;font-size:11px;font-weight:620;color:var(--tx2)}
+.wl-day .ln{flex:1;height:1px;background:var(--line2)}
+.wl-day .ct{font-size:10.5px;font-weight:500;color:var(--tx3);font-variant-numeric:tabular-nums}
+
+/* 一条记录 = 一行表格 */
+.wl-row{
+  display:grid;grid-template-columns:74px minmax(0,1fr) 154px 88px 54px;gap:12px;
+  padding:7px 15px;align-items:start;border-bottom:1px solid var(--line2);
+  transition:background .13s var(--ease);
+}
+.wl-row:hover{background:var(--card2)}
+/* 能展开的行：点整行＝展开这条的明细（子任务 + 整段详情）。
+   跳转不再搭整行的车 —— 只有行尾那个 ↗ 按钮会跳，两种动作各有各的靶子。 */
+.wl-row.xp,.wl-fr.xp,.wh-row.xp{cursor:pointer}
+/* 没有可展开内容、只能跳的行：光标也给手型，但不再给下划线（会误以为点行就跳） */
+.wl-row.go,.wl-fr.go{cursor:pointer}
+.wl-row.xp:hover,.wh-row.xp:hover{background:var(--card2)}
+.wl-row.exp{background:var(--card2)}
+/* 「打开成果」：一个 18px 的小方按钮，常驻但压低存在感，悬停才变主色。
+   带边框是为了跟右边圆角的 ×N 计数分开 —— 一个管「走」，一个管「看」。 */
+.wl-go{
+  flex:0 0 auto;width:18px;height:18px;margin-left:1px;padding:0;border:1px solid var(--line);
+  border-radius:6px;background:var(--card);color:var(--tx3);font-size:10.5px;line-height:1;
+  display:inline-flex;align-items:center;justify-content:center;opacity:.62;
+  transition:opacity .13s var(--ease),color .13s var(--ease),
+             border-color .13s var(--ease),background .13s var(--ease);
+}
+.wl-row:hover .wl-go,.wl-fr:hover .wl-go{opacity:1}
+.wl-go:hover{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
+/* 展开/收起详情的小三角：只管这一条的明细，展开后变成 ▴。
+   不抢眼但要看得见 —— 它是「这行还能点开」的唯一提示，太淡就成隐形了。 */
+.wl-xp{
+  flex:0 0 auto;width:16px;height:16px;padding:0;border:0;border-radius:5px;background:transparent;
+  color:var(--tx2);font-size:10px;line-height:1;cursor:pointer;opacity:.6;
+  display:inline-flex;align-items:center;justify-content:center;
+  transition:color .13s var(--ease),background .13s var(--ease),opacity .13s var(--ease);
+}
+.wl-row:hover .wl-xp,.wl-fr:hover .wl-xp,.wh-row:hover .wl-xp{opacity:1}
+.wl-xp:hover{color:var(--pri);background:var(--pri-soft);opacity:1}
+/* 展开后标题会换行：按钮贴着第一行待着，别在几行文字中间漂 */
+.wl-row.exp .wl-line1,.wl-fr.exp .wl-line1,.wh-row.exp .wl-line1{align-items:flex-start}
+/* 展开后详情整段换行（收起时是一行省略号，完整内容在 title 里） */
+.wl-t2.full{white-space:normal;overflow:visible;text-overflow:clip}
+/* 标题本身也会被截（本机记录那一栏就是整段提问），展开时一起放开 */
+.wl-row.exp .wl-task,.wl-fr.exp .wl-task,.wh-row.exp .wl-task{
+  white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5;
+}
+.wl-kid.go{cursor:pointer}
+.wl-kid.go:hover .kd{color:var(--tx);text-decoration:underline;text-underline-offset:2px}
+@media (hover:none){.wl-go{opacity:.85;width:22px;height:22px}.wl-xp{width:22px;height:22px}}
+/* 进行中：左边一道主色竖线，一眼看出「现在在跑的是哪条」 */
+/* 「进行中」这一行的强调色跟下面的进度条同源。
+   以前行是主题紫（--pri）、条是 agent+模型色，同一行里两套颜色，
+   看着像两件不相干的东西。行内会带上 --al/--ad（同 wlRunBar 那套），
+   这里按主题挑一份，再传给状态胶囊。 */
+.wl-row.run{--run-a:var(--al,var(--pri));box-shadow:inset 2px 0 0 var(--run-a)}
+html[data-theme="dark"] .wl-row.run{--run-a:var(--ad,var(--pri))}
+.wl-st{
+  display:inline-flex;align-items:center;gap:5px;height:19px;padding:0 7px;
+  border-radius:6px;font-size:10.5px;font-weight:650;letter-spacing:.02em;
+  background:var(--chip);color:var(--tx2);white-space:nowrap;
+}
+.wl-st i{width:5px;height:5px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.wl-st.ok{background:var(--ok-soft);color:var(--ok)}
+.wl-st.fail{background:var(--bad-soft);color:var(--bad)}
+.wl-st.run{background:color-mix(in srgb,var(--run-a,var(--pri)) 14%,transparent);
+  color:var(--run-a,var(--pri))}
+.wl-st.run i{background:var(--run-a,var(--pri));animation:wlPulse 1.7s var(--ease) infinite}
+.wl-st.skip{background:var(--chip);color:var(--tx3)}
+/* 「注意」：发生了但不算失败（例如影音室启动慢了、扫描还没走完）——
+   用琥珀而不是红色，免得把「已经在干活」看成「干活失败」。 */
+.wl-st.warn{background:var(--warn-soft);color:var(--warn)}
+@keyframes wlPulse{
+  0%{box-shadow:0 0 0 0 rgba(79,70,229,.45)}
+  70%{box-shadow:0 0 0 4px rgba(79,70,229,0)}
+  100%{box-shadow:0 0 0 0 rgba(79,70,229,0)}
+}
+.wl-ctask{min-width:0}
+.wl-t1{display:flex;align-items:center;gap:6px;min-width:0}
+/* 任务前面那颗插件名（中台卡用）：四个插件都是自己做的小工具，没有「官方
+   logo 色」可抄，所以统一淡底 + 次要色字，靠名字区分 —— 按名字哈希发色
+   那套 2026-11-21 已经删掉了，别再回来。 */
+.wl-pg{
+  flex:0 0 auto;height:16px;padding:0 5px;border-radius:5px;
+  border:1px solid var(--line2);background:var(--chip);color:var(--tx3);
+  font-size:10px;font-weight:600;line-height:14px;letter-spacing:.02em;
+  display:inline-flex;align-items:center;
+}
+.wl-pg.self{color:var(--pri);border-color:var(--pri-line);background:var(--pri-soft)}
+/* 宽卡有「执行者」这一列，插件名已经写在那儿了，标题前再挂一颗就是同一句话说两遍；
+   流水视图每行末尾也有一枚执行者。所以只在「窄卡的表格视图」画 —— 那个宽度下
+   执行者整列被收起来，插件名只有这里能看到。 */
+@container (min-width:561px){
+  .wlog .wl-pg{display:none}
+}
+.wlog[data-view="flow"] .wl-pg{display:none}
+.wl-task{
+  font-size:13px;font-weight:600;line-height:1.45;letter-spacing:.004em;
+  min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.wl-cnt{
+  flex:0 0 auto;height:16px;padding:0 4px;border-radius:5px;border:1px solid var(--line);
+  background:var(--card);color:var(--tx2);font-size:10px;font-weight:650;
+  font-variant-numeric:tabular-nums;line-height:14px;display:inline-flex;align-items:center;gap:2px;
+}
+.wl-cnt:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.wl-t2{
+  font-size:11.5px;color:var(--tx2);line-height:1.5;margin-top:1px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+/* 进行中那行底下这一小条，两件事：
+   1) 颜色取「谁在干」——左端 client（WorkBuddy 绿 / TRAE 蓝）渐到右端模型的品牌色，
+      跟同一行右侧那两枚徽标是同一对颜色。以前它走主题色，四条并排全是同一个紫，
+      除了「还在动」什么都没说；现在扫一眼就知道哪家 agent 的哪个模型在跑。
+   2) 长度按实际进程走：后端给了这一轮的起点 t0（毫秒）和已走步数，页面拿
+      「同客户端 + 同模型」近几十轮的中位时长当尺子，每秒自己往前推一格。
+      超过那把尺子还没收尾就停在 97% 上慢慢流光 —— 那表示「比平时拖长了」，
+      而不是卡死。样本太少（新模型头几轮）才退回不定长来回滑，颜色照样是这两家的。 */
+.wl-runbar{position:relative;height:3px;width:118px;margin-top:7px;border-radius:3px;
+  overflow:hidden;
+  background:linear-gradient(90deg,
+    color-mix(in srgb,var(--a,#8b93a7) 18%,var(--card2)),
+    color-mix(in srgb,var(--b,#8b93a7) 18%,var(--card2)))}
+/* 品牌色按主题分两档：行内只能塞 --al/--ad 这种「原始值」，再由这两条规则
+   按当前主题挑一份赋给 --a/--b。行内直接写 --a 就没法被深色主题改写了 ——
+   行内声明永远压过样式表，这个坑记一下。 */
+.wl-runbar{--a:var(--al,#8b93a7);--b:var(--bl,#8b93a7)}
+html[data-theme="dark"] .wl-runbar{--a:var(--ad,#8b93a7);--b:var(--bd,#8b93a7)}
+.wl-runbar i{
+  position:absolute;top:0;bottom:0;left:0;width:var(--p,30%);border-radius:3px;
+  background:linear-gradient(90deg,var(--a,#8b93a7),var(--b,#8b93a7));
+  transition:width .9s var(--ease);
+}
+/* 前端那颗亮一点的「笔尖」：告诉人这一格还在往前走，不是画死的图 */
+.wl-runbar i::after{content:'';position:absolute;top:0;bottom:0;right:0;width:6px;
+  border-radius:3px;background:inherit;filter:brightness(1.35) saturate(1.1);opacity:.85}
+/* 不定长：一小段实心在两种品牌色的底色里来回滑 */
+.wl-runbar.u i{width:34%;animation:wlSweep 1.6s var(--ease) infinite}
+@keyframes wlSweep{0%{transform:translateX(-115%)}100%{transform:translateX(320%)}}
+/* 跑得比同类的中位时长还久：两种品牌色在条里慢慢对流一遍，别让人以为卡住了 */
+.wl-runbar.late i{background-image:linear-gradient(90deg,var(--a,#8b93a7),var(--b,#8b93a7),var(--a,#8b93a7));
+  background-size:210% 100%;animation:wlBreath 2.6s linear infinite}
+@keyframes wlBreath{0%{background-position:0 0}100%{background-position:-210% 0}}
+
+/* 执行者：一个小方块当头像（代码 &lt;/&gt; / AI ✦），名字跟在后面，长名字截断 */
+.wl-cwho{display:flex;flex-direction:column;gap:3px;align-items:flex-start;min-width:0}
+.wl-who{display:inline-flex;align-items:center;gap:5px;max-width:100%;font-size:11.5px;color:var(--tx2)}
+/* 执行者徽标走统一的 .idb（13px），这里不再单独给方块画皮 */
+/* min-width:0 是让名字能被压缩的关键 —— 不加的话 flex 子项有内容最小宽度，
+   前面那枚 13px 方块 + 几个字就能把整行顶出去，反而被迫折行 */
+.wl-who b{font-weight:560;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.wl-nil{font-size:11.5px;color:var(--tx3)}
+.wl-ctime{font-size:11px;color:var(--tx3);text-align:right;font-variant-numeric:tabular-nums;line-height:1.5}
+.wl-ctime b{display:block;font-weight:600;color:var(--tx2);font-size:11.5px}
+.wl-dur-m{display:none;font-style:normal;color:var(--tx3)}
+.wl-cdur{font-size:11px;color:var(--tx3);text-align:right;font-variant-numeric:tabular-nums;padding-top:1px}
+
+/* ×N 的明细：挂在父行下面，从「任务」列起缩进，像子任务（状态列留空=继承父任务） */
+/* 明细不自己滚：卡片里再套一个滚动区，滚轮会先滚它、滚到底才轮到页面，很难受。
+   步数已经由服务端截到 18 条，展开就把这 18 条全摊开，高度自己长。 */
+.wl-kids{
+  grid-column:2 / -1;margin:3px 0 1px;padding:3px 0 1px 12px;
+  border-left:2px solid var(--line2);display:flex;flex-direction:column;gap:2px;
+}
+.wl-kid{display:flex;gap:8px;font-size:11px;color:var(--tx3);line-height:1.7;font-variant-numeric:tabular-nums}
+.wl-kid .kd{flex:1;min-width:0;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 「…还有 N 步」不是一步，是这句话：压到最弱，别混在明细里让人以为又干了件活 */
+.wl-kid.more .kd{color:var(--tx3);font-style:italic}
+@media(max-width:560px){
+  /* 手机上一条明细只有巴掌宽：只留一行就成「Bash $ cd ~/Doc…」，等于没说。
+     折两行，够看清在干什么，又不至于把卡片撑成一面墙。 */
+  .wl-kid .kd{
+    white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
+    -webkit-box-orient:vertical;line-height:1.55;
+  }
+}
+.wl-empty{padding:16px 15px;font-size:12px;color:var(--tx3)}
+
+/* —— 流水视图 ——
+   把同一份记录按时间一条条读：左时间 / 竖轨圆点 / 右任务。没有表头、不按天分组，
+   取代的是「扫一眼就知道刚才发生了什么」。圆点颜色＝状态，正在跑的那条有呼吸点。 */
+.wlog[data-view="flow"] .wl-head{display:none}
+.wl-flow{padding:3px 15px 9px}
+.wl-fr{display:grid;grid-template-columns:76px 14px minmax(0,1fr);gap:0 9px}
+.wl-ft{
+  font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums;
+  text-align:right;line-height:1.5;padding-top:5px;white-space:nowrap;
+}
+.wl-fr.run{--run-a:var(--al,var(--pri))}
+html[data-theme="dark"] .wl-fr.run{--run-a:var(--ad,var(--pri))}
+.wl-fr.run .wl-ft{color:var(--run-a);font-weight:620}
+.wl-frail{position:relative}
+/* 竖轨：首条从圆点起、末条到圆点止，不然一条悬空的线会从卡片边缘长出来 */
+.wl-frail::before{
+  content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;
+  background:var(--line2);transform:translateX(-50%);
+}
+.wl-fr:first-child .wl-frail::before{top:9px}
+.wl-fr:last-child .wl-frail::before{bottom:auto;height:9px}
+.wl-frail i{
+  position:absolute;left:50%;top:8px;width:7px;height:7px;border-radius:50%;
+  background:var(--tx3);transform:translate(-50%,0);box-shadow:0 0 0 2.5px var(--card);
+}
+.wl-frail i.ok{background:var(--ok)}
+.wl-frail i.fail{background:var(--bad)}
+.wl-frail i.run{background:var(--pri);animation:wlPulse 1.7s var(--ease) infinite}
+.wl-frail i.skip{background:var(--tx3)}
+.wl-fbody{min-width:0;padding:2px 0 9px}
+.wl-line1{display:flex;align-items:center;gap:7px;min-width:0}
+/* 执行者与耗时靠右，和表格视图的「执行者 / 耗时」两列同一个语义 ——
+   塞进标题行后每条只剩两行，5 条不再把卡片撑到 490px 高 */
+.wl-fmeta{
+  margin-left:auto;padding-left:10px;flex:0 1 auto;min-width:0;max-width:42%;
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;
+}
+/* 执行者这一行**绝不换行**。
+   它原来是 flex-wrap:wrap —— 卡片宽度不够时「脚本 + 模型」两枚就折到第二行，
+   把这一条从 48px 撑成 69px，于是同屏里有的行高有的行矮，左边时间戳也跟着错位。
+   现在改成 nowrap + 最小宽度 0：挤不下时按比例缩名字、末尾省略，高度恒定。 */
+.wl-fwho{display:flex;flex-wrap:nowrap;justify-content:flex-end;gap:3px 8px;min-width:0;max-width:100%}
+.wl-fwho > .wl-who{flex:0 1 auto;min-width:0}
+.wl-fdur{flex:0 0 auto;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+/* 窄卡（≤680px）再收一档：任务名 + 状态胶囊 + 两枚执行者要挤在六百来像素里，
+   字号不动就会「字显得大、什么都很满」。这里只降半档，时间列也收窄 10px，
+   行高仍是 48 —— 密度变了，节奏不变。 */
+@container (max-width:680px){
+  .wlog[data-view="flow"] .wl-fr{grid-template-columns:66px 14px minmax(0,1fr);gap:0 8px}
+  .wlog[data-view="flow"] .wl-task{font-size:12.5px}
+  .wlog[data-view="flow"] .wl-t2{font-size:11px}
+  .wlog[data-view="flow"] .wl-st{height:18px;font-size:10px;padding:0 6px}
+  .wlog[data-view="flow"] .wl-ft{font-size:10px;padding-top:6px}
+  .wlog[data-view="flow"] .wl-who{font-size:11px}
+  .wlog[data-view="flow"] .wl-fdur{font-size:10px}
+}
+.wl-fkids{
+  margin:4px 0 0;padding:2px 0 2px 10px;border-left:2px solid var(--line2);
+  display:flex;flex-direction:column;gap:2px;
+}
+
+/* 明细顶上的「这轮是在什么上下文里跑的」：模式 / 专家 / 技能 / 连接器。
+   执行者那格只有两行高（客户端 / 模型），四样塞进去会把表格顶开，所以一律
+   走这一行小标签：chip 只写「模式 Agent」「连接器 sheetagent×2」，完整值挂 title。 */
+.wl-ctx{
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;
+  margin:0 0 4px;padding:0 0 5px;border-bottom:1px dashed var(--line2);
+}
+.wl-facet{
+  display:inline-flex;align-items:center;gap:4px;max-width:100%;
+  font-size:10.5px;line-height:16px;padding:0 6px;border-radius:5px;
+  background:var(--card2);border:1px solid var(--line2);color:var(--tx2);
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+.wl-facet i{font-style:normal;font-size:9.5px;color:var(--tx3);letter-spacing:.02em}
+/* 「怎么干的」维度（模式/代理）比技能/连接器更该先被看到，给个更实的底。
+   TRAE 用的是 agent 这个 key，跟 mode 一样高亮。 */
+.wl-facet.k-mode,.wl-facet.k-agent{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
+.wl-facet.k-mode i,.wl-facet.k-agent i{color:var(--pri-hi)}
+@media(max-width:560px){
+  .wl-ctx{gap:3px 5px}
+  .wl-facet{font-size:10px;padding:0 5px}
+}
+
+/* 卡片底栏：左边补记、右边展开全部。补记表单展开后不收起（偶发动作，关掉页面也无所谓） */
+.wl-foot{display:flex;align-items:center;gap:12px;padding:8px 15px;border-top:1px solid var(--line2);background:var(--card2)}
+.wl-addbtn{background:none;border:0;padding:0;font-size:11.5px;color:var(--pri);font-weight:540}
+.wl-addbtn:hover{text-decoration:underline}
+.wl-more{margin-left:auto;background:none;border:0;padding:0;font-size:11.5px;color:var(--tx2);font-weight:540}
+.wl-more:hover{color:var(--pri);text-decoration:underline}
+
+/* —— 工作流水：档案式长列表 ——
+   2026-04 ~ 2026-11 的手写流水，166 天近千条。按月切、按板块筛、能搜。
+   默认只铺最近 5 天：首屏不该被 900 条淹掉，要看全就点「展开整月」。
+   勾选只回写那一条（POST /api/flow），所以两个标签页开着也不会互相冲掉。 */
+.fw{overflow:hidden}
+.fw-bar{display:flex;align-items:center;gap:10px;padding:8px 15px;flex-wrap:wrap}
+.fw-bar2{padding-top:0}
+.fw-months{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.fw-find{margin-left:auto}
+.fw-find input{width:210px}
+.fw-find input:focus{width:252px}
+.fw-cats .wl-tab .d,.fw-bar2 .wl-tab .d{background:var(--tx3)}
+.fw-bar2 .wl-tab[data-fwc="open"] .d{background:var(--warn)}
+.fw-body{border-top:1px solid var(--line2)}
+.fw-day{display:flex;align-items:center;gap:9px;padding:10px 15px 3px;font-size:11px;font-weight:620;color:var(--tx2)}
+.fw-day .ln{flex:1;height:1px;background:var(--line2)}
+.fw-day .ct{font-size:10.5px;font-weight:500;color:var(--tx3);font-variant-numeric:tabular-nums}
+.fw-day .ct b{color:var(--warn);font-weight:620}
+/* 没日期的小节（AI项目 / 重要待办）：跟日历分开，别看着像某一天 */
+.fw-day.fw-und{margin-top:16px;padding-top:13px;border-top:1px dashed var(--line2)}
+.fw-day.fw-und>span:first-child{color:var(--warn);letter-spacing:.3px}
+.fw-it{
+  display:grid;grid-template-columns:15px minmax(0,1fr);gap:8px;align-items:start;
+  padding:3px 15px;transition:background .13s var(--ease);
+}
+.fw-it:hover{background:var(--card2)}
+.fw-bx{
+  width:15px;height:15px;margin-top:3px;padding:0;border-radius:5px;
+  border:1.5px solid #ccd2de;background:var(--card);color:transparent;
+  display:flex;align-items:center;justify-content:center;cursor:pointer;
+  transition:background .13s var(--ease),border-color .13s var(--ease),color .13s var(--ease);
+}
+.fw-bx svg{width:9px;height:9px}
+.fw-bx:hover{border-color:var(--pri-line);background:var(--pri-soft)}
+.fw-grp .fw-tx{color:var(--tx2);font-weight:600}
+.fw-it.done .fw-bx{background:var(--pri-solid);border-color:var(--pri-solid);color:#fff}
+/* 热区：视觉 15px，手机要 44px 才点得准（跟待办勾选框同一套做法） */
+.fw-bx{position:relative}
+.fw-bx::after{content:'';position:absolute;inset:-11px;border-radius:50%}
+:root[data-theme="dark"] .fw-bx{border-color:#3a4152}
+.fw-bx[data-fwdone=""]{border-style:dashed;border-color:#bcc4d3;opacity:.8}
+.fw-bx[data-fwdone="0"]{border-color:#a9b2c4}
+/* 板块名是标题不是一条事：画一道横杠，别给勾选框；行程是日程：画个小钟 */
+.fw-gdot,.fw-tdot{width:15px;height:15px;margin-top:3px;position:relative;flex:0 0 auto}
+.fw-gdot::before{content:'';position:absolute;left:1px;top:6px;width:13px;height:2px;
+  border-radius:2px;background:var(--tx3);opacity:.7}
+.fw-tdot::before{content:'';position:absolute;inset:1.5px;border:1.5px solid var(--pri);
+  border-radius:50%;opacity:.7}
+.fw-tdot::after{content:'';position:absolute;left:7px;top:4px;width:1.5px;height:4px;
+  background:var(--pri);opacity:.85;border-radius:1px}
+.fw-it.trip .fw-tx{color:var(--tx2)}
+.fw-it.trip .fw-cat{color:var(--pri)}
+.fw-it.done .fw-tx{color:var(--tx3)}
+.fw-tx{font-size:12.5px;line-height:1.6;color:var(--tx);word-break:break-word}
+.fw-tx mark{background:var(--warn-soft);color:var(--warn);padding:0 2px;border-radius:3px}
+.fw-tx .fw-cat{
+  margin-left:6px;font-size:10px;font-weight:600;color:var(--tx3);
+  border:1px solid var(--line);border-radius:5px;padding:0 4px;white-space:nowrap;
+}
+.fw-hint{font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums}
+@media(max-width:760px){
+  .fw-it{padding:5px 12px;grid-template-columns:16px minmax(0,1fr);gap:8px}
+  .fw-bx{width:16px;height:16px}
+  .fw-bx::after{inset:-13px}
+  .fw-tx{font-size:12px}
+  .fw-find{flex:1 1 auto}
+  .fw-find input,.fw-find input:focus{width:100%}
+}
+
+/* —— 右卡：本机工作 ——
+   默认表格视图（三列，见下方）；流水视图仍是「时间 / 竖轨 / 一条事」，
+   两张视图共用同一份数据与筛选。 */
+.whost .wl-bar{padding:8px 13px 6px}
+.whost .wl-flow{padding:2px 13px 7px}
+.whost .wl-fr{grid-template-columns:var(--whf-time,50px) 12px minmax(0,1fr);gap:0 8px}
+.whost .wl-ft{font-size:10.5px;padding-top:4px;letter-spacing:-.2px}
+.whost .wl-fbody{padding:3px 0 10px}
+.whost .wl-t2{font-size:11px;margin-top:2px}
+/* 副标里的执行者：客户端 / 模型各带一枚 13px 徽标，色相跟 idMeta 走 ——
+   以前这里「模型 = 主色、pocket = 绿」，跟进程卡对不上。 */
+.whost .wh-s{font-weight:540;display:inline-flex;align-items:center;gap:4px;min-width:0;
+  vertical-align:-3px;max-width:100%}
+.whost .wh-s em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.whost .wh-s.ai{color:var(--mc,var(--pri));text-decoration-color:var(--mc,var(--pri))}
+html[data-theme="dark"] .whost .wh-s.ai{color:var(--mcd,var(--pri))}
+.whost .wh-s.tool{color:var(--mc,var(--tx2))}
+.whost .wl-st{font-size:10px;padding:1px 6px}
+.whost .wl-task{font-size:12px}
+/* 流水视图不再插日期条（跟左卡一致：流水本来就是一条时间线，加日期条会切碎），
+   竖轨的首尾就直接交给 :first-child / :last-child 管 */
+/* 右卡的筛选 chips：客户端用绿点（工具色）、pocket 用主色、手记（人自己记的）用灰点 */
+.whost .wl-tab .d{background:var(--ok)}
+.whost .wl-tab[data-wh="all"] .d{display:none}
+.whost .wl-tab[data-wh="pocket"] .d{background:var(--pri)}
+.whost .wl-tab[data-wh="手记"] .d{background:var(--tx3)}
+/* 「进行中」这颗是状态而不是客户端：主色点 + 呼吸，一眼跟下面几颗绿点分开 */
+.whost .wl-tab.run .d{background:var(--pri);animation:wlPulse 1.7s var(--ease) infinite}
+/* 卡头那句「N 个在跑」：只有真有人在跑时才出现，不占常驻位置 */
+.wh-live{display:inline-flex;align-items:center;gap:4px;margin-left:9px;
+  color:var(--pri);font-weight:620;font-size:11px;font-variant-numeric:tabular-nums}
+.wh-live i{width:5px;height:5px;border-radius:50%;background:var(--pri);flex:0 0 auto;
+  animation:wlPulse 1.7s var(--ease) infinite}
+/* 窄卡（≤560）：一行塞了「进行中」徽标之后，任务名只剩三个字的宽度，
+   截成「还是…」等于没说 —— 让它折两行，把话说全。 */
+@container (max-width:560px){
+  .whost .wl-line1{align-items:flex-start}
+  .whost .wl-task{
+    white-space:normal;display:-webkit-box;-webkit-line-clamp:2;
+    -webkit-box-orient:vertical;overflow:hidden;line-height:1.35;
+  }
+}
+/* 流水视图里执行者靠右、单行：客户端名短，模型名长，挤不下就省略 */
+.wh-fmeta{margin-left:auto;padding-left:10px;flex:0 0 auto;display:flex;align-items:center;gap:6px;max-width:46%}
+.wh-fmeta .wh-c{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;
+  color:var(--mc,var(--tx2));white-space:nowrap;min-width:0}
+.wh-fmeta .wh-c em{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wh-fmeta .wh-d{font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wh-fmeta .wh-pj{font-size:10.5px;color:var(--tx3);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:90px}
+
+/* —— 右卡：表格视图（2026-11-18 加）——
+   半宽放不下左卡那五列，压成三列：时间（耗时挂在下面）／任务／执行者
+   （客户端 + 模型上下两行）。两种视图吃同一份数据，切换只换排法。 */
+.whost[data-view="table"] .wh-head{display:grid}
+.wh-head{
+  display:none;grid-template-columns:var(--wht,52px minmax(0,1fr) 108px 74px);gap:8px;
+  padding:5px 13px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);
+  background:var(--card2);font-size:10.5px;font-weight:600;color:var(--tx3);letter-spacing:.05em;
+}
+/* 数字列右对齐按 data-num 走，不再用 nth-child —— 列序一换，位置就错 */
+.wh-head .wht-h{position:relative;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  user-select:none;transition:opacity .12s var(--ease)}
+.wh-head .wht-h[data-num]{text-align:right}
+.wh-head .wht-h.moving{opacity:.38}
+/* 拖列换位置时那根落点线：贴在被插入列的左 / 右边缘 */
+.wh-head .wht-h.ins-l::before,
+.wh-head .wht-h.ins-r::after{content:'';position:absolute;top:-3px;bottom:-3px;width:2px;
+  background:var(--pri);border-radius:2px}
+.wh-head .wht-h.ins-l::before{left:-4px}
+.wh-head .wht-h.ins-r::after{right:-4px}
+/* 拖右缘改宽：9px 热区压在列缝上，平时只露一条 1px 竖线 */
+.wh-head .wht-rz,.atk-head .wht-rz,.wh-flowhead .wht-rz{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:2}
+.wh-head .wht-rz::after,.atk-head .wht-rz::after,.wh-flowhead .wht-rz::after{content:'';position:absolute;top:2px;bottom:2px;right:3px;width:1px;
+  background:var(--line);opacity:0;transition:opacity .12s var(--ease)}
+.wh-head:hover .wht-rz::after,.atk-head:hover .wht-rz::after,.wh-flowhead:hover .wht-rz::after{opacity:1}
+.wh-head .wht-h:hover .wht-rz::after,.atk-head .wht-h:hover .wht-rz::after,.wh-flowhead .wht-h:hover .wht-rz::after{opacity:1;background:var(--pri-line)}
+/* —— 流水档的极简表头 ——
+   时间轴本来没有列头，但没有列头就没有可拖的地方：加一条 20px 高的
+   「时间 / 内容」，只为给时间列一个拖宽抓手，不改变时间轴的长相。 */
+.wh-flowhead{display:none;grid-template-columns:var(--whf-time,50px) 12px minmax(0,1fr);gap:0 8px;
+  padding:4px 13px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);
+  background:var(--card2);font-size:9.5px;font-weight:600;color:var(--tx3);letter-spacing:.04em}
+.whost[data-view="flow"] .wh-flowhead:not([hidden]){display:grid}
+.wh-flowhead .wht-h{position:relative;text-align:right;user-select:none}
+
+/* 拖的时候整页别选中文字、光标别乱跳 */
+body.wht-drag{cursor:col-resize}
+body.wht-drag *{user-select:none}
+body.wht-move{cursor:grabbing}
+body.wht-move *{user-select:none}
+.wh-row{
+  display:grid;grid-template-columns:var(--wht,52px minmax(0,1fr) 108px 74px);gap:8px;
+  padding:7px 13px;align-items:start;border-bottom:1px solid var(--line2);
+  transition:background .13s var(--ease);
+}
+.wh-row:hover{background:var(--card2)}
+.wh-row.run{--run-a:var(--al,var(--pri));box-shadow:inset 2px 0 0 var(--run-a)}
+html[data-theme="dark"] .wh-row.run{--run-a:var(--ad,var(--pri))}
+.wh-c1{
+  display:flex;flex-direction:column;gap:1px;font-size:10.5px;color:var(--tx2);
+  font-variant-numeric:tabular-nums;letter-spacing:-.2px;
+}
+.wh-c1 b{font-weight:600;color:var(--tx)}
+.wh-c1 em{font-style:normal;font-size:10px;color:var(--tx3)}
+.wh-c2{min-width:0}
+.wh-c3{
+  min-width:0;display:flex;flex-direction:column;gap:1px;
+  text-align:right;font-size:10.5px;line-height:1.42;
+}
+.wh-c3 .wh-s{display:flex;justify-content:flex-end;align-items:center;gap:4px;min-width:0}
+/* 项目 token：上行项目名（哪份活），下行这轮烧了多少 token */
+.wh-c4{min-width:0;display:flex;flex-direction:column;gap:1px;text-align:right;
+  font-size:10.5px;line-height:1.42;color:var(--tx3);font-variant-numeric:tabular-nums}
+.wh-c4 b{font-weight:560;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wh-c4 span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wh-c4 span small{font-size:8.5px;color:var(--tx3);margin-left:2px;font-weight:500}
+.wh-c4 .zero{color:var(--tx3);opacity:.65}
+.wh-tokm{display:none}
+@media(max-width:880px){.wh-tokm{display:inline;margin-left:6px;color:var(--tx3)}}
+
+/* —— 右卡：资源视图（2026-11-19 加，第三个视图）——
+   表格/流水回答「干了什么」，这一档回答「这台机器此刻怎么样」：
+   三格指标 + 最吃资源的三项 + 这段时间烧了多少钱。
+   数据同源读口袋自己的 /api/overview（原先是另一个服务 8775；2026-11-20 并进来了，
+   页面这边只是从「跨端口问别人」改成「问自己」），读不到就只给一个重试按钮。 */
+/* 卡片会被左边的兄弟卡撑高，资源视图得自己吃掉这段高度，
+   否则底下留一大块白，看着像没渲染完 */
+/* 谁在干活（2026-11-21 第三视图，替掉已砍的「资源」）：
+   就是原来那张 hwwho 卡 —— 客户端 → 类别（模型/工具/专家/技能/脚本）→ 明细，
+   吃 /api/overview。它不需要表头，也不需要补记表单，列表自己带 padding 和间距
+   （原来在 .hwb 里那套 11/13/9）。筛选条是两排 chip，各占一整行。 */
+.whost[data-view="who"] .wl-list{display:flex;flex-direction:column;gap:9px;padding:11px 13px 12px}
+/* 补记表单与「＋ 记一笔」都属于逐轮流水那一档，谁在干活不该出现；
+   底栏一起收掉，列表就自然铺到底。 */
+.whost[data-view="who"] .wl-add,
+.whost[data-view="who"] .wl-foot{display:none}
+/* 筛选条两排 chip 各占一整行，视图按钮另起一行靠右 —— 免得「谁在干活」
+   这颗按钮跟在类别 chip 后面，看着像第八个类别。 */
+.whost[data-view="who"] .wl-tabs{flex:1 1 100%}
+.whost[data-view="who"] .wl-tabs > .hw-chips{width:100%}
+/* 全宽（插件页）里空间够，视图按钮回到类别 chip 那一行的右端；
+   窄卡（首页半列，约 612px）还是让它另起一行，别贴着类别 chip。 */
+@container (min-width:760px){
+  .whost[data-view="who"] .wl-tabs{flex:1 1 auto}
+}
+/* 任务清单（2026-11-21 第四视图，原 agenttasks 独立卡并进来）：
+   卡体自己撑满卡片，列表 / 甘特在里面滚；逐轮那一套（表头、列表、补记、底栏、
+   客户端 chip）整组收掉，只留右上那排视图按钮。 */
+.whost > [hidden]{display:none!important}
+.atk-body{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
+.atk-body .atk-list{max-height:none;flex:1 1 auto;min-height:0}
+.atk-body .gt-scroll{max-height:none;flex:1 1 auto}
+.atk-body .atk-seg{margin-left:auto}
+.atk-body .atk-bar{padding:6px 13px 5px}
+.whost[data-view="tasks"] .wh-head,
+.whost[data-view="tasks"] .wl-list,
+.whost[data-view="tasks"] .wl-add,
+.whost[data-view="tasks"] .wl-foot{display:none}
+/* —— 右卡：第五档「合表」（2026-11-21，原型 _test/合表原型.html 实装）——
+   前四档各回答一个问题，合表把它们的字段并到一张表里：列可勾选、顺序可拖、
+   宽度可拖、点列头排序、点行展开。样式照原型搬，类名统一 st- 前缀 ——
+   页面里 .row / .chip / .head / .foot 这些通用名早就各有各的主，
+   不前缀就是两头打架（而且 [hidden] 打不过 display:flex，收放还得靠 data-view）。 */
+.whost[data-view="smart"] .wh-head,
+.whost[data-view="smart"] .wl-list,
+.whost[data-view="smart"] .wl-add,
+.whost[data-view="smart"] .wl-foot{display:none}
+.wh-smart{display:none;flex:1 1 auto;min-height:0;flex-direction:column;background:var(--card);position:relative}
+.whost[data-view="smart"] .wh-smart{display:flex}
+
+/* 工具条：搜索 / 列 / 重置 / 提示 */
+.st-bar{display:flex;align-items:center;gap:7px;padding:7px 13px 7px;flex-wrap:wrap;flex:0 0 auto}
+.st-find{position:relative;display:flex;align-items:center;min-width:0}
+.st-find svg{position:absolute;left:8px;width:12px;height:12px;color:var(--tx3);pointer-events:none}
+.st-find input{
+  width:170px;height:26px;padding:0 9px 0 25px;border-radius:8px;border:1px solid var(--line);
+  background:var(--card2);color:var(--tx);font:inherit;font-size:11.5px;outline:none;
+  transition:width .18s var(--ease),border-color .16s var(--ease),background .16s var(--ease);
+}
+.st-find input:focus{width:215px;border-color:var(--pri-line);background:var(--card)}
+.st-btn{
+  height:26px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:var(--card);
+  font:inherit;font-size:11.5px;font-weight:560;color:var(--tx2);display:inline-flex;align-items:center;gap:5px;
+  transition:border-color .14s var(--ease),color .14s var(--ease),background .14s var(--ease);
+}
+.st-btn:hover,.st-btn.on{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.st-btn b{font-size:10px;font-weight:700;color:var(--tx3);font-variant-numeric:tabular-nums}
+.st-btn.on b{color:var(--pri)}
+.st-btn svg{width:12px;height:12px}
+.st-hint{margin-left:auto;font-size:10px;color:var(--tx3);white-space:nowrap}
+
+/* 表格本体 */
+.st-scroll{
+  position:relative;overflow:auto;flex:1 1 auto;min-height:0;
+  border-top:1px solid var(--line2);
+  overscroll-behavior:contain;
+}
+.st-head,.st-row{display:grid;grid-template-columns:var(--cols);align-items:stretch}
+.st-head{position:sticky;top:0;z-index:4;background:var(--card2);box-shadow:0 1px 0 var(--line2)}
+.st-th{
+  position:relative;display:flex;align-items:center;gap:4px;height:29px;padding:0 8px;
+  font-size:10.5px;font-weight:640;color:var(--tx3);letter-spacing:.04em;
+  border-right:1px solid var(--line2);cursor:pointer;user-select:none;overflow:hidden;white-space:nowrap;
+  transition:background .12s var(--ease),color .12s var(--ease);
+}
+.st-th:last-child{border-right:0}
+.st-th:hover{background:color-mix(in srgb,var(--pri) 4%,transparent);color:var(--tx2)}
+.st-th.num{justify-content:flex-end}
+.st-th .ar{font-size:8px;opacity:0;transition:opacity .12s var(--ease);color:var(--pri)}
+.st-th.sorted{color:var(--pri)}
+.st-th.sorted .ar{opacity:.9}
+/* 拖宽热区骑在两列分界线上，所以左右都能抓 */
+.st-rz{position:absolute;right:-3.5px;top:0;width:8px;height:100%;cursor:col-resize;z-index:3}
+.st-rz::after{content:'';position:absolute;left:3.5px;top:22%;height:56%;width:1px;
+  background:transparent;transition:background .12s var(--ease)}
+.st-th:hover .st-rz::after{background:var(--line)}
+.st-rz:hover::after,.st-th.drag .st-rz::after{background:var(--pri);width:2px;left:3px}
+body.st-rzing{user-select:none}
+body.st-rzing *{cursor:col-resize!important}
+
+.st-td{
+  padding:6px 8px;min-width:0;display:flex;align-items:center;gap:5px;
+  border-right:1px solid color-mix(in srgb,var(--line2) 70%,transparent);
+  font-size:12px;overflow:hidden;
+}
+.st-td:last-child{border-right:0}
+.st-td.num{justify-content:flex-end;font-variant-numeric:tabular-nums}
+.st-td .st-ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 表体要跟列宽同宽：不然窄卡里展开的明细只有「可见宽度」，右边那截被裁掉 */
+.st-body{min-width:max-content}
+.st-rowx{transition:background .13s var(--ease);cursor:default}
+.st-rowx:hover{background:var(--card2)}
+.st-rowx.on{background:color-mix(in srgb,var(--pri) 5%,transparent)}
+.st-rowx.run .st-td.t-time b{color:var(--pri)}
+
+/* 单元格内容 */
+.st-tm{display:flex;flex-direction:column;gap:1px;min-width:0;line-height:1.25;white-space:nowrap}
+.st-tm b{font-weight:600;font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--tx2)}
+.st-tm em{font-style:normal;font-size:9.5px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.st-who{display:flex;align-items:center;gap:5px;min-width:0}
+.st-who em,.st-mod em{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-mod{display:flex;align-items:center;gap:5px;min-width:0;color:var(--tx2)}
+.st-mod .st-dot{width:6px;height:6px;border-radius:2px;flex:0 0 auto;background:var(--mc,var(--pri))}
+.st-task{display:flex;flex-direction:column;gap:1px;min-width:0;line-height:1.35}
+.st-task .st-t1{display:flex;align-items:center;gap:6px;min-width:0}
+.st-task .st-t1 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-task .st-t2{font-size:10.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-pulse{width:6px;height:6px;border-radius:50%;background:var(--pri);flex:0 0 auto;animation:wlPulse 1.7s var(--ease) infinite}
+.stb{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;white-space:nowrap}
+.stb i{width:5px;height:5px;border-radius:50%;background:currentColor}
+.stb.run{color:var(--pri);background:var(--pri-soft);border:1px solid var(--pri-line)}
+.stb.ok{color:var(--ok);background:var(--ok-soft);border:1px solid color-mix(in srgb,var(--ok) 24%,transparent)}
+.stb.fail{color:var(--bad);background:var(--bad-soft);border:1px solid color-mix(in srgb,var(--bad) 22%,transparent)}
+.st-tag{font-size:9.5px;padding:1px 5px;border-radius:6px;white-space:nowrap;display:inline-block;
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;
+  color:var(--tx2);background:var(--chip);border:1px solid var(--line)}
+.st-tag.k{color:var(--tx3)}
+.st-tag.mode{color:var(--pri);background:var(--pri-soft);border-color:var(--pri-line)}
+.st-tag.expert{color:var(--warn);background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 26%,transparent)}
+.st-mut{color:var(--tx3)}
+.st-mono{font-variant-numeric:tabular-nums}
+.st-hot{color:var(--tx)}
+.st-barmini{position:relative;height:4px;border-radius:3px;background:color-mix(in srgb,var(--pri) 14%,transparent);
+  overflow:hidden;width:44px;flex:0 0 auto}
+.st-barmini i{position:absolute;left:0;top:0;bottom:0;background:var(--pri);border-radius:3px}
+
+/* 展开区：按「卡片宽度」折行，不跟表格总宽走（窄卡里表格本来就要横滚） */
+.st-x{border-bottom:1px solid var(--line2);background:color-mix(in srgb,var(--pri) 3.5%,var(--card));
+  padding:9px 14px 11px 14px;display:grid;gap:7px;max-width:100cqw;animation:stxin .18s var(--ease)}
+@keyframes stxin{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+.st-x .st-xc{display:flex;flex-wrap:wrap;gap:5px}
+.st-x .st-xt{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--tx);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-x .st-xt i{font-style:normal;font-size:9px;color:var(--pri);flex:none;
+  padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--pri) 9%,transparent)}
+.st-gone{font-style:normal;font-size:9px;line-height:1.5;padding:0 5px;margin-right:5px;
+  border-radius:5px;flex:none;vertical-align:1px;color:var(--tx3);
+  background:color-mix(in srgb,var(--tx3) 16%,transparent);
+  border:1px solid color-mix(in srgb,var(--tx3) 30%,transparent)}
+.st-x .st-xc.agg{padding-top:6px;border-top:1px dashed var(--line2)}
+.st-x .st-xl{font-style:normal;font-size:9.5px;color:var(--tx3);align-self:center;margin-right:1px}
+.st-x .st-steps{display:grid;gap:2px;border-left:2px solid var(--pri-line);padding-left:10px}
+.st-x .st-step{display:grid;grid-template-columns:52px minmax(0,1fr);gap:9px;font-size:11.5px;color:var(--tx2)}
+.st-x .st-step .t{color:var(--tx3);font-size:10px;font-variant-numeric:tabular-nums;padding-top:1px}
+.st-x .st-step .d{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-x .st-tk{display:flex;gap:12px;flex-wrap:wrap;font-size:10.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.st-x .st-tk b{color:var(--tx2);font-weight:600}
+.st-x .st-more{font-size:10.5px;color:var(--tx3)}
+
+/* 合计行：跟着筛选走，像 Excel 的合计 */
+.st-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto;
+  padding:7px 15px;font-size:10.5px;color:var(--tx3);
+  background:color-mix(in srgb,var(--card2) 70%,var(--card))}
+.st-foot b{color:var(--tx2);font-weight:600;font-variant-numeric:tabular-nums}
+.st-foot .r{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+
+/* 列面板：fixed 定位跟着「列」按钮走 —— 卡是 overflow:hidden，
+   absolute 面板一长就被卡底裁掉半截。 */
+.st-pop{
+  position:fixed;z-index:80;width:318px;max-width:calc(100vw - 24px);
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r-sm);
+  box-shadow:var(--sh2);padding:11px;transform-origin:top right;
+  animation:stpin .16s var(--ease);
+}
+@keyframes stpin{from{opacity:0;transform:translateY(-5px) scale(.985)}to{opacity:1;transform:none}}
+.st-pop .st-ph{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:650;color:var(--tx2);padding:0 2px 8px}
+.st-pop .st-ph span{margin-left:auto;font-size:10px;font-weight:500;color:var(--tx3)}
+.st-pop .st-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 8px;max-height:min(52vh,340px);overflow:auto}
+.st-pop label{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:7px;
+  font-size:11.5px;color:var(--tx2);cursor:pointer;user-select:none;transition:background .12s var(--ease)}
+.st-pop label:hover{background:var(--card2)}
+.st-pop label.on{color:var(--tx)}
+.st-pop label input{appearance:none;width:13px;height:13px;border-radius:4px;border:1.5px solid var(--line);
+  margin:0;position:relative;transition:border-color .12s,background .12s}
+.st-pop label input:checked{border-color:var(--pri);background:var(--pri)}
+.st-pop label input:checked::after{content:'';position:absolute;left:3.4px;top:.6px;width:3.5px;height:6.5px;
+  border:1.5px solid #fff;border-top:0;border-left:0;transform:rotate(42deg)}
+.st-pop .st-pf{display:flex;gap:6px;margin-top:9px;padding-top:9px;border-top:1px solid var(--line2)}
+.st-pop .st-pf .st-btn{flex:1;justify-content:center;height:25px;font-size:11px}
+/* 第二排只有一颗「恢复出厂列序」：它撤销的是「拖一次=记成默认」，不是切列 */
+.st-pop .st-pf2{margin-top:6px;padding-top:6px;border-top:0;justify-content:flex-end}
+.st-pop .st-pf2 .st-btn{flex:0 0 auto;height:22px;padding:0 8px;font-size:10px;color:var(--tx3);border-style:dashed}
+.st-pop .st-note{margin-top:7px;font-size:10px;color:var(--tx3);line-height:1.45}
+
+/* 拖列头挪顺序：拖宽热区优先，这里只看列头本身；位移超 4px 才算拖，否则交给 click 排序 */
+body.st-colmoving{user-select:none;cursor:grabbing}
+body.st-colmoving *{cursor:grabbing!important}
+.st-th.moving{opacity:.4;background:var(--card2)}
+.st-th.ins-l::before,.st-th.ins-r::before{content:'';position:absolute;top:3px;bottom:3px;width:2px;
+  border-radius:2px;background:var(--pri)}
+.st-th.ins-l::before{left:-1px}
+.st-th.ins-r::before{right:-1px}
+
+/* 窄卡：把宽度让给「指令」那一列，提示字先撤 */
+@container (max-width:760px){
+  .st-hint{display:none}
+}
+@container (max-width:620px){
+  .st-find{flex:1 1 100%;order:-1}
+  .st-find input,.st-find input:focus{width:100%}
+  .st-foot{flex-wrap:wrap;gap:4px 10px}
+  #stSum span:nth-child(2),#stSum span:nth-child(3),#stSum span:nth-child(4){display:none}
+  .st-pop{width:calc(100vw - 24px)}
+}
+/* .wl-tabs 这一行要留着：agent 标签（WorkBuddy / TRAE）就画在这里 */
+.hr-tabtip{font-size:11px;color:var(--tx3);display:inline-flex;align-items:center;gap:6px;padding:0 2px}
+.hr-tabtip i{width:6px;height:6px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px var(--ok-soft)}
+.hr-tabtip i.off{background:var(--tx3);box-shadow:0 0 0 3px var(--line)}
+/* 资源卡右上角「指标列」按钮 + 浮层：勾选要显示哪些格子，选择存本地。
+   浮层挂在 wl-bar 上，absolute 定位，别把 tab 行撑高。 */
+.hr-cols{position:relative;margin-left:auto;flex:0 0 auto}
+.hr-cols-btn{font-size:10.5px;color:var(--tx2);background:var(--card2);border:1px solid var(--line);
+  border-radius:7px;padding:3px 8px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
+  font-variant-numeric:tabular-nums}
+.hr-cols-btn:hover{border-color:var(--pri-line);color:var(--pri)}
+.hr-cols-pop{position:absolute;right:0;top:calc(100% + 5px);z-index:12;min-width:186px;
+  background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px;
+  box-shadow:0 8px 26px rgba(0,0,0,.16)}
+.hr-cols-pop[hidden]{display:none}
+.hr-cols-pop .ttl{font-size:10px;color:var(--tx3);padding:2px 6px 5px;letter-spacing:.04em}
+.hr-cols-pop label{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--tx2);
+  padding:5px 6px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.hr-cols-pop label:hover{background:var(--card2)}
+.hr-cols-pop input{accent-color:var(--pri);cursor:pointer;margin:0}
+.hr-cols-pop .hint{font-size:9.5px;color:var(--tx3);padding:5px 6px 1px;border-top:1px solid var(--line);
+  margin-top:4px;line-height:1.5}
+.whres{padding:10px 13px 9px;display:flex;flex-direction:column;gap:9px;flex:1 1 auto;height:100%}
+.hr3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+/* 外置盘不挤第一行（四格把百分比压窄），第二行自成一整条。
+   拔掉时整条不渲染、不留空壳，插头回来下个刷新周期就长回来。 */
+.hr-ext{display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:9px;
+  padding:7px 10px;background:var(--card2);min-width:0}
+.hr-ext .t{font-size:11px;color:var(--tx2);font-weight:560;flex:0 1 auto;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hr-ext .n{font-size:16px;font-weight:680;line-height:1;flex:0 0 auto;font-variant-numeric:tabular-nums}
+.hr-ext .n small{font-size:10px;font-weight:500;color:var(--tx3);margin-left:1px}
+.hr-ext .mb{flex:1 1 auto;min-width:24px;height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.hr-ext .mb u{display:block;height:100%;border-radius:2px;background:var(--pri)}
+.hr-ext .free{font-size:10px;color:var(--tx3);flex:0 0 auto;font-variant-numeric:tabular-nums}
+.hr-ext.warn .n,.hr-ext.warn .free{color:var(--warn)}
+.hr-ext.warn .mb u{background:var(--warn)}
+.hr-ext.bad .n,.hr-ext.bad .free{color:var(--bad)}
+.hr-ext.bad .mb u{background:var(--bad)}
+.hr3 .it{border:1px solid var(--line);border-radius:9px;padding:6px 8px 7px;background:var(--card2);min-width:0}
+.hr3 .it .t{font-size:10px;color:var(--tx3);letter-spacing:.04em}
+.hr3 .it .n{font-size:17px;font-weight:680;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.hr3 .it .n small{font-size:10px;font-weight:500;color:var(--tx3);margin-left:1px}
+.hr3 .it .mb{display:block;height:3px;border-radius:2px;background:var(--line);margin-top:6px;overflow:hidden}
+.hr3 .it .mb u{display:block;height:100%;border-radius:2px;background:var(--pri)}
+.hr3 .it .sub{font-size:9.5px;color:var(--tx3);margin-top:3px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.hr3 .it.warn .n{color:var(--warn)}
+.hr3 .it.warn .mb u{background:var(--warn)}
+.hr3 .it.bad .n{color:var(--bad)}
+.hr3 .it.bad .mb u{background:var(--bad)}
+.hr-sum{font-size:11px;color:var(--tx3);display:flex;gap:5px 12px;flex-wrap:wrap}
+.hr-sum b{color:var(--tx2);font-weight:620;font-variant-numeric:tabular-nums}
+.hr-p{display:flex;flex-direction:column;gap:2px;flex:0 0 auto}
+.hr-p .row{display:grid;grid-template-columns:minmax(0,1fr) 52px 42px 40px;gap:8px;align-items:center;
+  font-size:11px;padding:2px 0}
+.hr-p .row em{font-style:normal;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-weight:540}
+.hr-p .row .bar{height:5px;border-radius:3px;background:var(--line2);overflow:hidden}
+.hr-p .row .bar u{display:block;height:100%;border-radius:3px;background:var(--pri);opacity:.55}
+.hr-p .row span{text-align:right;color:var(--tx3);font-variant-numeric:tabular-nums}
+/* 底部那条 CPU 走势把卡片剩下的高度吃掉，比留白好看，也真的有用 */
+.hr-spark{margin-top:auto;padding-top:8px;display:flex;flex-direction:column;gap:4px}
+.hr-spark .cap{font-size:10px;color:var(--tx3);display:flex;justify-content:space-between;gap:8px}
+.hr-spark svg{width:100%;height:44px;display:block}
+.hr-foot{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--tx3);
+  border-top:1px solid var(--line2);padding-top:8px;margin-top:1px}
+.hr-foot .g2{flex:1}
+.hr-btn{border:1px solid var(--line);border-radius:7px;padding:3px 9px;font-size:11px;color:var(--tx2);
+  background:var(--card);transition:.13s var(--ease)}
+.hr-btn:hover{border-color:var(--pri-line);color:var(--pri);background:var(--pri-soft)}
+.hr-empty{padding:22px 8px;text-align:center;font-size:12px;color:var(--tx3);
+  display:flex;flex-direction:column;gap:7px;align-items:center;justify-content:center;flex:1 1 auto}
+.hr-empty b{color:var(--tx2);font-size:12.5px}
+.hr-empty span{max-width:88%;line-height:1.5}
+/* ============ 本机工作页：机器 / 谁在干活 / token / 进程 / 走势 ============
+   2026-11-20：这几块原来住在独立服务里（8775，另起一个进程、另有一套页面）。
+   现在采集线程并进口袋，数据走同源 /api/overview，8775 不再需要。
+   卡片只在 ?v=host 出现 —— 首页已经二十多张，别再往里挤。 */
+/* data-hostonly 带值：host = 属于 Agent 监控页，ops = 属于巡检页。
+   2026-11-21 改：以前这里是一条 CSS 硬藏（display:none!important），好处是首页干净，
+   坏处是「首页自己挑卡片」永远做不到 —— 用户根本点不到它们。
+   现在一律交给 JS（homeGate()）：默认照旧不摆出来，但它们会出现在编辑态的
+   「隐藏卡片」抽屉里，点一下 ＋ 就加到首页，跟随首页布局一起存档、能拖能改大小。
+   页面视图那边不用管：body.v-more 把整张 .grid 收掉了，没搬进 .more-wrap 的卡看不见。 */
+/* 本机工作卡头的机器胶囊（磁盘 / 内存）：两个数常驻，点一下进巡检那张「这台机器」。
+   不再单开一张机器卡 —— 机器状态已经有四处在画了，第五处只会更难对齐。 */
+.hwcap{display:inline-flex;gap:5px;margin-right:3px}
+.hcp{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);
+  border-radius:999px;padding:0 7px 0 6px;font-size:10.5px;color:var(--tx2);
+  text-decoration:none;line-height:1.7;white-space:nowrap;font-variant-numeric:tabular-nums}
+.hcp:hover{border-color:var(--pri);color:var(--pri)}
+.hcp i{font-style:normal;color:var(--tx3);font-size:9.5px}
+.hcp b{font-weight:660;color:var(--tx)}
+.hcp.warn{border-color:var(--warn)}
+.hcp.warn b,.hcp.warn i{color:var(--warn)}
+.hcp.bad{border-color:var(--bad)}
+.hcp.bad b,.hcp.bad i{color:var(--bad)}
+.hcp.off{opacity:.45}
+/* 卡头那颗「导入数据」：跟磁盘/内存胶囊同高，宁可窄也别把卡头撑高一行 */
+.wh-imp{display:inline-flex;align-items:center;gap:3px;margin-left:6px;
+  border:1px solid var(--line);background:transparent;color:var(--tx2);
+  border-radius:999px;padding:0 8px 0 6px;font:inherit;font-size:10.5px;
+  line-height:1.7;cursor:pointer;white-space:nowrap;vertical-align:middle}
+.wh-imp svg{width:11px;height:11px;flex:0 0 auto}
+.wh-imp:hover{border-color:var(--pri);color:var(--pri)}
+
+/* ---- 导入数据弹窗：一行一个客户端，勾哪几个导哪几个 ---- */
+.imp-list{max-height:268px;overflow:auto;border:1px solid var(--line2);
+  border-radius:10px;background:var(--card2)}
+.imp-empty{padding:22px 12px;text-align:center;color:var(--tx3);font-size:12px}
+.imp-row{display:flex;align-items:flex-start;gap:9px;padding:9px 11px;
+  border-bottom:1px solid var(--line2)}
+.imp-row:last-child{border-bottom:0}
+.imp-row.off{opacity:.5}
+.imp-row input{width:15px;height:15px;accent-color:var(--pri-solid);margin:2px 0 0;flex:0 0 auto}
+.imp-meta{flex:1;min-width:0}
+.imp-name{font-weight:640;font-size:12.5px;color:var(--tx);display:flex;
+  align-items:center;gap:6px;flex-wrap:wrap}
+.imp-tag{font-size:9.5px;font-weight:500;padding:0 5px;border-radius:4px;
+  border:1px solid var(--line);color:var(--tx3);white-space:nowrap}
+.imp-tag.ok{color:var(--ok);border-color:var(--ok)}
+.imp-sub{color:var(--tx3);font-size:11px;line-height:1.55;margin-top:2px}
+.imp-path{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;
+  word-break:break-all;opacity:.9}
+.imp-mrow{display:flex;align-items:center;gap:9px;margin-top:10px;flex-wrap:wrap}
+.imp-hint{font-size:10.5px;color:var(--tx3)}
+
+/* ---- 配置面弹窗：五面在一处看（分组 / 任务 / 插件 / Skill / MCP） ----
+   比导入弹窗宽一档，因为它要放「名字 + 副标题 + 右侧计数」三列。 */
+.cfg-modal{width:min(560px,calc(100vw - 24px))}
+.cfg-agents{display:flex;gap:5px;flex-wrap:wrap;margin:0 0 10px}
+.cfg-ag{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:999px;
+  background:transparent;color:var(--tx2);font:inherit;font-size:11.5px;font-weight:560;
+  cursor:pointer;white-space:nowrap;transition:border-color .14s var(--ease),background .14s var(--ease),color .14s var(--ease)}
+.cfg-ag:hover{border-color:var(--pri);color:var(--pri)}
+.cfg-ag.on{background:var(--pri-soft);border-color:transparent;color:var(--pri)}
+.cfg-ag i{font-style:normal;opacity:.6;margin-left:4px;font-size:10px}
+/* 全机汇总一行：五面加起来是多少，比逐家点进去看更先回答「一共多少」 */

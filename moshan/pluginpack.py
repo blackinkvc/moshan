@@ -596,6 +596,23 @@ def _install_tree(cfg: dict, pack_root: Path, m: dict, *, source: str,
     if launcher:
         _chmod_x(dest / launcher)
 
+    # 包里那份原始清单：norm_manifest 是白名单，app / category / dev 都不在里面，
+    # 要读它们只能看刚落盘的原件。下面两处都用它。
+    try:
+        app_root, raw_m, raw_path = _manifest_of(dest)
+    except PackError:
+        app_root, raw_m, raw_path = dest, {}, dest / MANIFEST
+
+    # app 直接指向真程序时（编译出来的二进制、.sh），zip 解出来是 644：
+    # unpack_zip 只写文件内容，不管权限位。不补这一下，装完点开就是 Permission denied。
+    app0 = str((raw_m.get("app") or [""])[0])
+    if app0 and not app0.endswith(".py"):
+        target = Path(app0)
+        if not target.is_absolute():
+            target = app_root / target
+        if target.is_file():
+            _chmod_x(target)
+
     # 把 .git 找回来（见上面 keep_git）。新包里自带 .git 就不动它。
     if keep_git and not (dest / ".git").exists():
         hist = dest_root / HISTORY_DIR
@@ -629,12 +646,16 @@ def _install_tree(cfg: dict, pack_root: Path, m: dict, *, source: str,
                 except OSError:
                     pass
 
-    # manifest 里的 version 回写到插件目录，升级检查读这里（plugins.json 可能被手改）
+    # manifest 里的 version 回写到插件目录，升级检查读这里（plugins.json 可能被手改）。
+    # 合并而不是覆盖：包里那份可能带新协议的字段（app / category / dev），
+    # 而 m 是 norm_manifest 的白名单产出 —— 直接写 m 会把这些抹掉，
+    # 装完 run.py 读不到 app，插件一起就报「没有 app」。
     try:
-        (dest / MANIFEST).write_text(
-            json.dumps({**m, "installed_at": datetime.now().isoformat(timespec="seconds"),
-                        "source": source}, ensure_ascii=False, indent=1) + "\n",
-            encoding="utf-8")
+        merged = {**raw_m, **m,
+                  "installed_at": datetime.now().isoformat(timespec="seconds"),
+                  "source": source}
+        raw_path.write_text(json.dumps(merged, ensure_ascii=False, indent=1) + "\n",
+                            encoding="utf-8")
     except OSError:
         pass
 
