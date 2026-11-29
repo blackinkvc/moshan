@@ -311,25 +311,30 @@ final class BoardArea: NSView {
 
     private func makeBox(id: String, hub: Hub, store: BoardStore, minH: CGFloat) -> CardBox {
         let box = CardBox(card: makeCard(id: id, hub: hub), minHeight: minH)
-        box.onResizeEnd = { [weak self] h, dx in
-            // notify: false —— 手柄已经把卡片拉到这个高度了，不用再让整片重建一次
+        var dragDir: RZDir = .se
+        let baseW = store.geom(id, in: store.active).w
+
+        box.onResizeBegan = { [weak self] dir in
+            dragDir = dir
+            self?.showTip(0, minH > 0 ? minH : CardH.floor, from: dir, baseW: baseW)
+        }
+        box.onResizeMove = { [weak self] dw, h in
+            self?.showTip(dw, h, from: dragDir, baseW: baseW)
+        }
+        box.onResizeEnd = { [weak self] h, dw in
+            self?.hideTip()
+            // notify: false —— 把手已经把卡片拉到这个高度了，不用再让整片重建一次
             store.setHeight(id, to: h, in: store.active)
 
-            // 宽度：跟网页版编辑态同一套反解 —— 拖到哪就跨几列，
-            // 不设阈值、不挑档位。dx 太小算出来还是原列数，等于没动。
-            guard let self, abs(dx) > 2 else { return }
+            // 宽度：跟网页版编辑态同一套反解 —— 拖过半列就换宽度，不设阈值、
+            // 不挑档位。dw 已经带好方向（左边缘往左拖是「变宽」）。
+            guard let self, abs(dw) > 2 else { return }
             let board = store.active
             let g = store.geom(id, in: board)
-            let cols = max(1, self.lastCols)
-            let rowW = max(160, self.content.bounds.width - 36)
-            let colW = (rowW - T.gap * CGFloat(cols - 1)) / CGFloat(cols)
-            let step = colW + T.gap
-            let curW = CGFloat(g.w) * colW + CGFloat(g.w - 1) * T.gap
-            let target = Int(((curW + dx + T.gap) / step).rounded())
-            let w = max(1, min(cols, target))
+            let w = self.targetCols(dw: dw, from: g.w)
             if w != g.w { store.setWidth(id, to: w, in: board) }   // 会触发重建
         }
-        box.pinGrip(adjusting)
+        box.setAdjusting(adjusting)
         attachCardMenu(box, id: id, store: store)
         return box
     }
@@ -359,26 +364,83 @@ final class BoardArea: NSView {
 
     // MARK: - 顶栏「卡片大小」
 
-    /// 进/出调整模式。开着的就是网页版编辑态那套：每张卡右下角的手柄常显，
-    /// 拖它自由改大小 —— 上下改高、左右跨过半列就换宽度，松手落档。
-    /// 不做「给你几个预设挑一个」，那是另一回事。
+    /// 进/出调整模式 —— 就是网页版编辑态那一套：**八向把手**（四边四角）浮在卡片四周，
+    /// 边只改一个方向、角同时改宽高，指针压上去才亮，拖的时候旁边那只眼睛不散。
+    /// 不做「给你几个预设挑一个」，也不是「只有一个右下角角标」，那两版都试过、都不对。
     func toggleAdjust() {
         adjusting.toggle()
-        for box in boxes.values { box.pinGrip(adjusting) }
+        for box in boxes.values { box.setAdjusting(adjusting) }
         sizeTile?.on = adjusting
         sizeTile?.toolTip = adjusting
-            ? "退出调整（拖动卡片右下角改大小）"
-            : "调整卡片大小（进入后可拖动卡片右下角）"
-        // 进模式时说一句，不然只看按钮颜色不一定明白现在能拖了
-        if adjusting { toast("拖动卡片右下角改大小：上下改高、左右跨过半列换宽度") }
+            ? "退出调整（拖卡片四边四角改大小）"
+            : "调整卡片大小（四边改高宽、四角同时改）"
+        guard adjusting else { hideTip(); return }
+        // 进模式时闪一下八个把手：平时它们是隐身的（照网页版，鼠标进卡片才浮出来），
+        // 不闪这一下，只看按钮变色不一定明白现在能拖哪。
+        for box in boxes.values { box.flashHandles() }
+        toast("拖卡片四边四角改大小：边只改一个方向，角同时改宽高")
     }
 
     /// 自测用：每张卡的手柄可见度与位置
     func debugGripReport() -> String {
         boxes.map { id, box in
             let r = box.convert(box.bounds, to: nil)
-            return "\(id) alpha=\(String(format: "%.2f", box.debugGripAlpha)) box=\(Int(r.width))x\(Int(r.height))"
+            return "\(id) alpha=\(String(format: "%.2f", box.debugHandleAlpha)) box=\(Int(r.width))x\(Int(r.height)) winY=\(Int(r.minY))\n  \(box.debugRects)"
         }.joined(separator: "\n")
+    }
+
+    /// 自测用：把每张卡的八向把手都点亮（等于「鼠标正停在这张卡上」），
+    /// 好让截图里能看见四边四角到底长什么样 —— 平时它们是隐身等悬停的
+    func selfTestShowHandles() {
+        for box in boxes.values { box.debugForceShow(true) }
+    }
+
+    /// 自测用：在板子中央弹一颗尺寸气泡，检查排版与避让
+    func selfTestTip() {
+        showTip(24, 340, from: .se, baseW: 1, at: NSPoint(x: bounds.midX - 60, y: bounds.midY))
+    }
+
+    // MARK: - 拖动中的尺寸气泡
+
+    /// 跟指尖走的小气泡：`2 列 · 高 340`。网页版那个 `.rztip` 的原生版
+    /// （深底、白字、tab 数字、贴边翻到左上）。
+    private var tip: SizeTip?
+
+    private func showTip(_ dw: CGFloat, _ h: CGFloat, from dir: RZDir, baseW: Int,
+                         at point: NSPoint? = nil) {
+        var text = ""
+        if dir.changesWidth {
+            text = "\(targetCols(dw: dw, from: baseW)) 列"
+        }
+        if dir.changesHeight {
+            text += (text.isEmpty ? "" : " · ") + "高 \(Int(h.rounded()))"
+        }
+        guard !text.isEmpty else { return }
+
+        let t: SizeTip
+        if let old = tip { t = old } else {
+            t = SizeTip()
+            addSubview(t)
+            tip = t
+        }
+        t.text = text
+        // 指尖位置（窗口坐标）→ 本视图坐标；自测时直接给一个点
+        let p = point ?? convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        t.place(near: p, in: bounds)
+    }
+
+    private func hideTip() { tip?.isHidden = true }
+
+    /// 水平位移 → 目标列数。跟网页版 `onResize` 同一个反解：
+    /// `round((当前宽 + dx + gap) / (列宽 + gap))`，夹在 1…cols 之间。
+    private func targetCols(dw: CGFloat, from w: Int) -> Int {
+        let cols = max(1, lastCols)
+        let rowW = max(160, content.bounds.width - 36)
+        let colW = (rowW - T.gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let step = colW + T.gap
+        let curW = CGFloat(w) * colW + CGFloat(w - 1) * T.gap
+        let target = Int(((curW + dw + T.gap) / step).rounded())
+        return max(1, min(cols, target))
     }
 
     private func toast(_ text: String) {        let t = tx(text, size: 11.5, color: T.cardBg)

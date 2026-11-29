@@ -162,6 +162,10 @@ final class MainViewController: NSViewController {
     /// 自测用：每张卡的手柄可见度
     func selfTestReport() -> String { board.debugGripReport() }
 
+    /// 自测用：把手全点亮 / 弹尺寸气泡
+    func selfTestShowHandles() { board.selfTestShowHandles() }
+    func selfTestTip() { board.selfTestTip() }
+
     private func render() {
         sidebar.render(boards: store.boards,
                        active: store.active,

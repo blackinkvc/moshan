@@ -42,14 +42,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // 自测口子：MOSHAN_SELFTEST=1 时进调整模式 + 弹设置面板，各抓一张图后退出。
         // 只在这个环境变量下跑，正常启动什么都不做。
+        // 调手感用的口子：MOSHAN_ADJUST=1 直接进调整模式、不退出，
+        // 好让外面的合成鼠标去真实地拖一把（自测那套会自己退，拖不动）
+        if ProcessInfo.processInfo.environment["MOSHAN_ADJUST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.main.selfTestAdjust()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                try? self?.main.selfTestReport().write(toFile: "/tmp/handles-rects.txt", atomically: true, encoding: .utf8)
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
                 self.main.selfTestAdjust()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                // 把手平时是隐身的（照网页版，悬停才浮出来），自测时手动点亮，
+                // 否则截出来一片干净，看不出四边四角长什么样。
+                // 时序上必须等 toggleAdjust 里那一下「闪一下」收完（0.6 + 0.35），
+                // 否则点到一半又被它淡回 0 —— 上一版就是这样，图里一个把手都没有。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+                    self.main.selfTestShowHandles()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     self.snap(self.window, "/tmp/self-board.png")
                     try? self.main.selfTestReport().write(toFile: "/tmp/self-grips.txt", atomically: true, encoding: .utf8)
-                    SettingsWindow.shared.show()
+                    self.main.selfTestTip()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        self.snap(self.window, "/tmp/self-tip.png")
+                        SettingsWindow.shared.show()
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                         self.snap(SettingsWindow.shared.debugWindow, "/tmp/self-settings.png")
                         if let sw = SettingsWindow.shared.debugWindow, let cv = sw.contentView {
