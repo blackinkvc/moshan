@@ -6,23 +6,27 @@ import AppKit
 /// 这里没有 SwiftUI —— 本机只有 CommandLineTools，SwiftUIMacros 不在包里，@State 编不过。
 enum T {
     // MARK: - 颜色（浅色 / 深色两套，跟 dash.html 的 :root 与 prefers-color-scheme 一致）
+    //
+    // 这些全是 `var`：设置里换皮肤/强调色时整表换一遍（见 `applySkin`），
+    // 然后主界面重建 —— 各处 layer 存的是 CGColor 快照，不重建只会有半截变色。
+    // 数值抄服务端生成的 `appearance.css`（`_工作台/appearance.css`），不自己配色。
 
-    static let page = hex(0xf3f4f8, 0x0a0d13)
-    static let side = hex(0xfafbfd, 0x10141a)
-    static let cardBg = hex(0xffffff, 0x14181f)
-    static let card2 = hex(0xf8f9fc, 0x1a1e27)
-    static let line = hex(0xe5e8ef, 0x252a35)
-    static let lineSoft = hex(0xeef0f6, 0x1d222b)
-    static let chip = hex(0xf1f3f8, 0x1a1e27)
+    static var page = hex(0xf3f4f8, 0x0a0d13)
+    static var side = hex(0xfafbfd, 0x10141a)
+    static var cardBg = hex(0xffffff, 0x14181f)
+    static var card2 = hex(0xf8f9fc, 0x1a1e27)
+    static var line = hex(0xe5e8ef, 0x252a35)
+    static var lineSoft = hex(0xeef0f6, 0x1d222b)
+    static var chip = hex(0xf1f3f8, 0x1a1e27)
 
-    static let text = hex(0x111420, 0xe9ecf3)
-    static let text2 = hex(0x565f6e, 0xb4bccb)
-    static let text3 = hex(0x7c8698, 0x8d97a9)
+    static var text = hex(0x111420, 0xe9ecf3)
+    static var text2 = hex(0x565f6e, 0xb4bccb)
+    static var text3 = hex(0x7c8698, 0x8d97a9)
 
-    static let pri = hex(0x4f46e5, 0xa49dfb)
-    static let priHi = hex(0x7c72f2, 0xc3befd)
-    static let priSoft = hex(0xeef0fe, 0x1c1b31)
-    static let priLine = hex(0xdcdcfb, 0x2d2b4c)
+    static var pri = hex(0x4f46e5, 0xa49dfb)
+    static var priHi = hex(0x7c72f2, 0xc3befd)
+    static var priSoft = hex(0xeef0fe, 0x1c1b31)
+    static var priLine = hex(0xdcdcfb, 0x2d2b4c)
 
     static let ok = hex(0x0d9f6e, 0x35c48f)
     static let warn = hex(0xc07908, 0xe0a33a)
@@ -39,8 +43,8 @@ enum T {
 
     static let gap: CGFloat = 14
     static let pad: CGFloat = 15          // 卡片内边距（CSS .card-b 13px 15px）
-    static let radius: CGFloat = 16       // CSS --r
-    static let radiusSm: CGFloat = 10     // 胶囊 / 按钮 / 图标底
+    static var radius: CGFloat = 16       // CSS --r（皮肤会改：拟物 12 / 玻璃 24）
+    static var radiusSm: CGFloat = 10     // 胶囊 / 按钮 / 图标底
     static let sidebarWidth: CGFloat = 244
     /// 左栏收起后的图标条宽度（照网页版 `body.side-off{--side-w:64px}`）
     static let sideCompactWidth: CGFloat = 64
@@ -70,11 +74,116 @@ enum T {
         }
     }
 
-    private static func rgb(_ v: UInt32) -> NSColor {
+    /// 带透明度的版本（液态玻璃的卡片、白边都靠它）
+    static func hex(_ light: UInt32, _ lightAlpha: CGFloat,
+                    _ dark: UInt32, _ darkAlpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return rgb(isDark ? dark : light, isDark ? darkAlpha : lightAlpha)
+        }
+    }
+
+    private static func rgb(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255,
                 green: CGFloat((v >> 8) & 0xff) / 255,
                 blue: CGFloat(v & 0xff) / 255,
-                alpha: 1)
+                alpha: a)
+    }
+
+    // MARK: - 皮肤
+
+    /// 四套皮肤 → 原生 token。数值来自服务端生成的 `appearance.css`：
+    ///   classic 就是原来的白卡靛紫；
+    ///   g1 拟物 = 亚麻底 + 深线 + 小圆角（卡片在网页那边是渐变，这里取中间调）；
+    ///   g2 毛玻璃 = 冷蓝底 + 18 圆角（网页靠 backdrop-filter，原生不做实时模糊，卡片给不透明色）；
+    ///   g3 液态玻璃 = 大圆角 + 半透明卡片 + 白边。
+    /// 强调色只在非经典皮肤下生效 —— 这一条跟 `appearance.py` 的口径一致。
+    static func applySkin(_ skin: String, accentHex: String) {
+        switch skin {
+        case "g1":
+            page = hex(0xded9c9, 0x1a1713)
+            side = hex(0xe8e3d4, 0x211d19)
+            cardBg = hex(0xf7f3e7, 0x2b2620)      // 渐变 #fdfcf8→#e4dfcd 的中间调
+            card2 = hex(0xf2eddd, 0x2e2822)
+            line = hex(0x8f8773, 0x5a5245)
+            lineSoft = hex(0xc9c2ad, 0x3d372e)
+            chip = hex(0xe9e4d3, 0x2e2922)
+            text = hex(0x2b2721, 0xece5d5)
+            text2 = hex(0x5b5546, 0xb5ab97)
+            text3 = hex(0x8a8272, 0x8b8271)
+            radius = 12
+            radiusSm = 9
+
+        case "g2":
+            page = hex(0xd9e2ef, 0x0b0e14)
+            side = hex(0xf4f8fd, 0x161b23)
+            cardBg = hex(0xffffff, 0x1c212a)
+            card2 = hex(0xf5f8fd, 0x242a34)
+            line = hex(0xeceef3, 0x262b34)        // rgba(16,24,40,.055) 压在底色上
+            lineSoft = hex(0xf2f4f9, 0x1f242c)
+            chip = hex(0xeceef3, 0x252a33)
+            text = hex(0x0e1116, 0xe9edf4)
+            text2 = hex(0x4b5262, 0xa6aebd)
+            text3 = hex(0x7b8291, 0x7c8496)
+            radius = 18
+            radiusSm = 12
+
+        case "g3":
+            page = hex(0xdde5f2, 0x080d15)
+            side = hex(0xeef3fb, 0x111823)
+            cardBg = hex(0xffffff, 0.62, 0x1a212e, 0.80)
+            card2 = hex(0xffffff, 0.38, 0x202837, 0.62)
+            line = hex(0xffffff, 0.72, 0xffffff, 0.17)
+            lineSoft = hex(0xffffff, 0.40, 0xffffff, 0.09)
+            chip = hex(0xffffff, 0.46, 0xffffff, 0.08)
+            text = hex(0x0a0e16, 0xeef3fb)
+            text2 = hex(0x2f3646, 0xaeb7c7)
+            text3 = hex(0x565e6d, 0x848fa1)
+            radius = 24
+            radiusSm = 16
+
+        default:
+            page = hex(0xf3f4f8, 0x0a0d13)
+            side = hex(0xfafbfd, 0x10141a)
+            cardBg = hex(0xffffff, 0x14181f)
+            card2 = hex(0xf8f9fc, 0x1a1e27)
+            line = hex(0xe5e8ef, 0x252a35)
+            lineSoft = hex(0xeef0f6, 0x1d222b)
+            chip = hex(0xf1f3f8, 0x1a1e27)
+            text = hex(0x111420, 0xe9ecf3)
+            text2 = hex(0x565f6e, 0xb4bccb)
+            text3 = hex(0x7c8698, 0x8d97a9)
+            radius = 16
+            radiusSm = 10
+        }
+        applyAccent(skin == "classic" ? "#4f46e5" : accentHex)
+    }
+
+    /// 强调色 → 主色四件套。服务端那边是 python 算明度，这里只做线性混色：
+    /// 深色模式整族提亮（否则深底上根本看不清），浅色模式往白里掺一点做底与边。
+    static func applyAccent(_ hexStr: String) {
+        guard let v = rgbValue(hexStr) else { return }
+        pri = hex(v, mix(v, 0xffffff, 0.42))
+        priHi = hex(mix(v, 0xffffff, 0.18), mix(v, 0xffffff, 0.60))
+        priSoft = hex(mix(v, 0xffffff, 0.92), mix(v, 0x000000, 0.80))
+        priLine = hex(mix(v, 0xffffff, 0.80), mix(v, 0x000000, 0.64))
+    }
+
+    static func rgbValue(_ s: String) -> UInt32? {
+        let t = s.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "#", with: "")
+        guard t.count == 6 else { return nil }
+        return UInt32(t, radix: 16)
+    }
+
+    /// 从 a 往 b 线性掺（t = 0 是 a，1 是 b）
+    static func mix(_ a: UInt32, _ b: UInt32, _ t: CGFloat) -> UInt32 {
+        func ch(_ shift: UInt32) -> UInt32 {
+            let x = CGFloat((a >> shift) & 0xff)
+            let y = CGFloat((b >> shift) & 0xff)
+            return UInt32(max(0, min(255, (x + (y - x) * t).rounded())))
+        }
+        return (ch(16) << 16) | (ch(8) << 8) | ch(0)
     }
 }
 

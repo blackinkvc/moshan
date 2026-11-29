@@ -57,7 +57,8 @@ final class BoardArea: NSView {
 
     private func setup() {
         wantsLayer = true
-        layer?.backgroundColor = T.page.cgColor
+        // 卡片区透明：壁纸层铺在主窗口最底下，这里再压一层 T.page 就把它全挡死了
+        layer?.backgroundColor = NSColor.clear.cgColor
 
         let add = IconTile("plus.rectangle.on.rectangle", tip: "往这块板加卡片") { [weak self] in
             self?.onAddCards?()

@@ -10,9 +10,11 @@ final class MainViewController: NSViewController {
     private let sidebar = SidebarView()
     private let board = BoardArea()
     private let rail = CardRail()
-    private let railDivider = NSView()
+    private var railDivider = NSView()
     private var railWidth: NSLayoutConstraint!
     private var railOpen = true
+    /// 最底下的壁纸层（外观设置里的「背景」）
+    private var wallpaper: WallpaperView?
 
     /// 左栏：整列 244 ↔ 图标条 64（网页版 `body.side-off` 那条路数）。
     /// 收起不是消失 —— 品牌位、功能图标、齿轮都还在，点左上那颗折叠按钮就展开。
@@ -29,7 +31,9 @@ final class MainViewController: NSViewController {
         // 给个 zero 的话窗口会被 Auto Layout 的 fittingSize 缩成 720 宽（三栏挤成一团）。
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 1360, height: 880))
         root.wantsLayer = true
-        root.layer?.backgroundColor = T.page.cgColor
+        // 底色交给最底下的壁纸层（WallpaperView）：它没图时自己填 T.page。
+        // 这里再铺一层不透明色，壁纸就永远看不见了。
+        root.layer?.backgroundColor = NSColor.clear.cgColor
         view = root
     }
 
@@ -55,6 +59,19 @@ final class MainViewController: NSViewController {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
+
+        // 壁纸层最后加、再沉到最底：卡片区是透明的，图从缝里透出来（网页版就是这个层次）
+        let wall = WallpaperView()
+        wall.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(wall, positioned: .below, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            wall.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            wall.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            wall.topAnchor.constraint(equalTo: view.topAnchor),
+            wall.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        wall.show(Appearance.shared.effectiveBg)
+        self.wallpaper = wall
 
         railWidth = rail.widthAnchor.constraint(equalToConstant: T.railWidth)
         sidebarWidth = sidebar.widthAnchor.constraint(
@@ -309,5 +326,73 @@ final class MainViewController: NSViewController {
         if alert.runModal() == .alertFirstButtonReturn {
             store.rename(b.id, to: field.stringValue)
         }
+    }
+}
+
+// MARK: - 背景壁纸
+
+/// 主窗口最底下一层：壁纸 + 罩子。
+///
+/// 外观设置里那七张「背景」就落在这儿。图从服务端 `/__wall/<key>.jpg` 拉，
+/// 铺满裁切（cover），上面压一层薄膜 —— 浅色给白纱、暗色给暗罩，
+/// 跟 `appearance.py` 里 VEIL_LIGHT / VEIL_DARK 是一个意思：
+/// 壁纸太抢会把卡片的字压下去，压一层就服帖了。
+///
+/// 没有壁纸时（经典皮肤 + 跟随皮肤）自己填 `T.page`，
+/// 所以主窗口的底色其实是这一层在管，root 和 BoardArea 都得是透明的。
+final class WallpaperView: NSView {
+
+    private var key: String?
+    private var image: NSImage?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.needsDisplayOnBoundsChange = true
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true       // 换窗口大小时重新算 cover 裁切
+    }
+
+    override var isFlipped: Bool { true }
+
+    func show(_ key: String?) {
+        guard key != self.key else { return }
+        self.key = key
+        guard let key else {
+            image = nil
+            needsDisplay = true
+            return
+        }
+        image = WallCache.shared.cached(key)
+        needsDisplay = true
+        if image == nil {
+            WallCache.shared.image(key) { [weak self] img in
+                guard let self, self.key == key else { return }
+                self.image = img
+                self.needsDisplay = true
+            }
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let img = image, img.size.width > 0, img.size.height > 0 else {
+            T.page.setFill()
+            bounds.fill()
+            return
+        }
+        // cover：按比例放大到铺满，多出来的裁掉
+        let s = img.size
+        let scale = max(bounds.width / s.width, bounds.height / s.height)
+        let w = s.width * scale, h = s.height * scale
+        img.draw(in: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h))
+
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        (dark ? NSColor(srgbRed: 0.024, green: 0.039, blue: 0.071, alpha: 0.46)
+              : NSColor(white: 1, alpha: 0.20)).setFill()
+        bounds.fill()
     }
 }

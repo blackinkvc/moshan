@@ -18,9 +18,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.applyStoredAppearance()      // 先把外观定下来，第一帧就是对的
         buildMenu()
+        // 皮肤/强调色先按上次缓存的画一遍，再开窗 —— 否则第一眼是白卡靛紫，
+        // 等接口回来才换成你的皮肤，那一下很跳。
+        Appearance.shared.applyCached()
         buildWindow()
         buildTray()
         SettingsWindow.shared.onAppearanceChange = { [weak self] in self?.rebuildMain() }
+        Appearance.shared.onChange = { [weak self] in
+            self?.rebuildMain()
+            SettingsWindow.shared.refreshLook()
+        }
 
         host = ServiceHost()
         host.onChange = { [weak self] state in
@@ -39,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         host.bootUp()
         Hub.log("启动本体：AppKit 界面 + 服务托管（\(host.state.short)）")
+
+        // 中台可能已经起来了；读一次服务端那一份（换机器 / 网页版改过也能同步过来）
+        Appearance.shared.refresh()
 
         // 自测口子：MOSHAN_SELFTEST=1 时进调整模式 + 弹设置面板，各抓一张图后退出。
         // 只在这个环境变量下跑，正常启动什么都不做。
@@ -85,6 +95,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 外观自测：MOSHAN_APTEST=g1 / g3 / classic —— 启动后切到那套皮肤，截图，退出。
+        // 注意它会真的 POST 到服务端（改 appearance.json），跑完记得改回去。
+        if let ap = ProcessInfo.processInfo.environment["MOSHAN_APTEST"], !ap.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                Appearance.shared.save(skin: ap)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.6) { [weak self] in
+                self?.snap(self?.window, "/tmp/ap-\(ap).png")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.4) { NSApp.terminate(nil) }
+        }
+
         // 设置窗口探针：开窗后连采几次状态，判断「闪一下就没」到底是关了、还是被主窗口盖了
         if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] != nil {
             var log = ""
@@ -108,6 +130,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.25) { [weak self] in
                     self?.window?.makeKeyAndOrderFront(nil)
                     note("steal  ")
+                }
+            }
+            // MOSHAN_SETTINGS_PROBE=skin：面板开着的时候切一套皮肤，
+            // 验证「换肤 → 面板整页重搭」不会把窗口弄没
+            if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] == "skin" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.4) {
+                    Appearance.shared.save(skin: "g3")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.2) { [weak self] in
+                    note("skinned")
+                    self?.snap(SettingsWindow.shared.debugWindow, "/tmp/probe-skin.png")
                 }
             }
             for t in [3.4, 4.0, 5.0, 7.0] {
