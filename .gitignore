@@ -54,3 +54,7 @@ src-tauri/binaries/moshan-*
 # Rust 服务（rust/）：迁移期产物
 rust/target/
 rust/Cargo.lock.bak
+
+# 就地备份（*.bak-<日期>-<原因>）与插件写的运行态快照，不入库
+*.bak-*
+moshan/_守卫状态.json
