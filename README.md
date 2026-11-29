@@ -90,8 +90,8 @@
 
 安装包自带服务端本体（Rust 编译的单文件），**不需要另外装 Python、也不需要装 Node**。
 
-**网页版与桌面壳是同一个服务。** 桌面壳（Tauri）只负责开窗口、拉起本机服务端、
-退出时收掉进程；业务与接口全在服务里。所以两者可以并存：壳开着的时候，浏览器打开同一端口
+**网页版与桌面应用是同一个服务。** 桌面应用（macOS 是 `native/`，其它平台是 `src-tauri/`）
+只负责开窗口、拉起本机服务端、退出时把进程收掉；业务与接口全在服务里。所以两者可以并存：壳开着的时候，浏览器打开同一端口
 看到的是同一份数据，不存在「网页版和桌面版数据不同步」。想只用浏览器，装安装包后直接访问
 `http://127.0.0.1:8323` 即可（端口以 `state/config.json` 里的 `local_port` 为准）。
 
@@ -310,7 +310,14 @@ MOSHAN_HOME=/tmp/moshan-test cargo run --release --manifest-path rust/Cargo.toml
 MOSHAN_NO_SCHED=1 cargo run --release --manifest-path rust/Cargo.toml  # 关掉后台循环
 ```
 
-桌面壳：`bash scripts/stage-sidecar.sh && cd src-tauri && cargo tauri build`。
+macOS 应用本体（Swift + AppKit，自己托管中台进程、自带界面，不嵌网页）：
+
+```bash
+bash native/Tools/build-app.sh          # 编译 + 组装 + 打 sidecar + 签名 + 装到 ~/Applications
+open ~/Applications/MoshanNative.app
+```
+
+其它平台的桌面壳仍是 Tauri：`bash scripts/stage-sidecar.sh && cd src-tauri && cargo tauri build`。
 
 旧 Python 实现仍在 `moshan/` 里，用途只有一个：当逐字节对拍的对照组
 （`python3 scripts/rust-parity.py --all-get --seed`）。它不再是运行路径。
@@ -345,7 +352,10 @@ moshan/                 原 Python 实现，现在是「对照卷」，只在逐
   ui.html               主界面（单文件，无构建步骤）
   dash.html             工作台页面的源（数据根里那份由它同步）
   version.py            版本号，与 VERSION 同值
-src-tauri/              桌面壳（mac / win / linux），只负责开窗与托管 sidecar
+native/                 macOS 应用本体（Swift + AppKit，15 个 .swift + 打包脚本）
+  Sources/MoshanNative/ 界面 + 服务托管（ServiceHost / Tray / 卡片 / 左栏）
+  Tools/build-app.sh    一条命令出 .app 并装到 ~/Applications
+src-tauri/              旧桌面壳（Tauri + Rust）：macOS 已退役，Windows / Linux / Android 仍在用
 packages/
   macos/build.sh        旧的 PyInstaller 打包（Python 兜底线）
   windows/build.ps1     同上，Windows
