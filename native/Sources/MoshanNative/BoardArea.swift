@@ -11,7 +11,6 @@ final class BoardArea: NSView {
     var onAddCards: (() -> Void)?
     var onRefresh: (() -> Void)?
     var onToggleRail: (() -> Void)?
-    var onOpenWeb: (() -> Void)?
     var onSettings: (() -> Void)?
     var needsRender: (() -> Void)?
 
@@ -66,9 +65,8 @@ final class BoardArea: NSView {
         let rail = IconTile("sidebar.right", tip: "显示 / 收起右侧卡片栏") { [weak self] in
             self?.onToggleRail?()
         }
-        let web = IconTile("safari", tip: "在浏览器打开网页版") { [weak self] in
-            self?.onOpenWeb?()
-        }
+        // 顶栏不再放「网页版」：那是过渡期的备胎，日常用不到却天天占一格。
+        // 入口收到设置里（设置 → 中台 → 在浏览器打开网页版），菜单栏和托盘也还留着。
         // 「卡片大小」：进/出调整模式 —— 手柄常显，拖右下角自由改高，
         // 左右拖够就换「整行 / 一栏」。跟网页版编辑态是同一套手感，
         // 不是给你几个预设档挑一个。
@@ -99,7 +97,7 @@ final class BoardArea: NSView {
                            day,
                            date,
                            status,
-                           add, rail, web, size, gear, refresh], spacing: 9)
+                           add, rail, size, gear, refresh], spacing: 9)
         row1.translatesAutoresizingMaskIntoConstraints = false
 
         let row2 = hstack([kpiPill(), spacer(), svcPill()], spacing: 9)

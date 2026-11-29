@@ -121,12 +121,10 @@ final class MainViewController: NSViewController {
                 Task { await self?.hub.refresh() }
             }
         }
-        sidebar.onWebMode = { [weak self] in self?.openWeb() }
 
         board.onAddCards = { [weak self] in self?.presentAddCards() }
         board.onRefresh = { [weak self] in Task { await self?.hub.refresh() } }
         board.onToggleRail = { [weak self] in self?.toggleRail() }
-        board.onOpenWeb = { [weak self] in self?.openWeb() }
         board.onSettings = { SettingsWindow.shared.show() }
         board.needsRender = { [weak self] in self?.render() }
 
@@ -156,12 +154,6 @@ final class MainViewController: NSViewController {
             railDivider.animator().alphaValue = open ? 1 : 0
             view.layoutSubtreeIfNeeded()
         }
-    }
-
-    private func openWeb() {
-        // 过渡口：网页版本身还是网页，暂时只能交给浏览器。
-        // 等插件逐个原生化完，这颗按钮就该整个删掉（那时候没有「网页版」这回事了）。
-        if let url = MoshanConfig.load().dashURL { NSWorkspace.shared.open(url) }
     }
 
     func refreshFromMenu() {

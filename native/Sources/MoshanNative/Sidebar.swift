@@ -16,7 +16,6 @@ final class SidebarView: NSView {
     var onStopApp: ((AppEntry) -> Void)?
     /// 右键「卸载插件」
     var onUninstallApp: ((AppEntry) -> Void)?
-    var onWebMode: (() -> Void)?
 
     private let brandName = tx("工作台", size: 15.5, weight: .semibold)
     private let brandDot = DotView(on: false)
@@ -74,8 +73,9 @@ final class SidebarView: NSView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         addSubview(scroll)
 
-        let web = BlockButton("网页模式", size: 11.5) { [weak self] in self?.onWebMode?() }
-        let foot = hstack([iconView("safari", size: 11), web, spacer(), timeLabel], spacing: 6)
+        // 底栏只留「上次刷新时间」。原来那颗「网页模式」跟顶栏那颗是重复入口，
+        // 两个都撤了，统一收进设置（设置 → 中台 → 在浏览器打开网页版）。
+        let foot = hstack([spacer(), timeLabel], spacing: 6)
         foot.translatesAutoresizingMaskIntoConstraints = false
         let footLine = hairline(T.lineSoft)
         addSubview(footLine)

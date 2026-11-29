@@ -200,13 +200,17 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         root.lineBreakMode = .byTruncatingMiddle
         root.toolTip = dataRootPath()
 
-        let btns = hstack([small("网页版", #selector(openWeb)),
+        let btns = hstack([small("在浏览器打开网页版", #selector(openWeb)),
+                           spacer(),
                            small("数据根", #selector(openRoot)),
                            small("隐私权限", #selector(openPrivacy)),
-                           small("服务日志", #selector(openLog)),
-                           spacer()], spacing: 8)
+                           small("服务日志", #selector(openLog))], spacing: 8)
         btns.translatesAutoresizingMaskIntoConstraints = false
-        return section("中台", nil, [row("服务地址", addr), root, btns])
+        // 主页上原来有两颗「网页模式」（顶栏一颗、左栏底部一颗），都撤了，
+        // 只在这里留一个 —— 它是过渡口，插件没原生化的部分才用得上。
+        return section("中台",
+                       "网页版是同一份数据的浏览器界面，插件还没原生化的部分在那里才完整。",
+                       [row("服务地址", addr), root, btns])
     }
 
     private func aboutSection() -> NSView {
