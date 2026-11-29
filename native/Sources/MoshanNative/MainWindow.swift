@@ -109,6 +109,18 @@ final class MainViewController: NSViewController {
                 Task { await self?.hub.refresh() }
             }
         }
+        sidebar.onStopApp = { [weak self] app in
+            guard let self else { return }
+            AppLauncher.stop(app, in: self.view.window) { [weak self] in
+                Task { await self?.hub.refresh() }
+            }
+        }
+        sidebar.onUninstallApp = { [weak self] app in
+            guard let self else { return }
+            AppLauncher.uninstall(app, in: self.view.window) { [weak self] in
+                Task { await self?.hub.refresh() }
+            }
+        }
         sidebar.onWebMode = { [weak self] in self?.openWeb() }
 
         board.onAddCards = { [weak self] in self?.presentAddCards() }
@@ -161,6 +173,10 @@ final class MainViewController: NSViewController {
 
     /// 自测用：每张卡的手柄可见度
     func selfTestReport() -> String { board.debugGripReport() }
+
+    /// 自测用：左栏拖动排序 / 右栏 ✕ 命中
+    func selfTestSideDrag() -> String { sidebar.selfTestDrag() }
+    func selfTestRailHit() -> String { rail.selfTestHit() }
 
     /// 自测用：把手全点亮 / 弹尺寸气泡
     func selfTestShowHandles() { board.selfTestShowHandles() }

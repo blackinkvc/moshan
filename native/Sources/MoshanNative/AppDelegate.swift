@@ -60,6 +60,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 测试窗口要置顶：主窗口平时被「墨山装配台」和编辑器窗口压着，
+        // 合成鼠标的点击会落到别人身上（这台机器的老毛病）
+        if ProcessInfo.processInfo.environment["MOSHAN_TOPMOST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.window?.level = .floating
+            }
+        }
+
+        // 左栏拖动排序 / 右栏 ✕ 命中的逻辑自测（合成鼠标在这台机器上发不出 HID 事件，
+        // 只能走「直接调 hitTest / 直接走拖动回调」这条纯逻辑的路）
+        if ProcessInfo.processInfo.environment["MOSHAN_SIDETEST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                guard let self else { return }
+                var out = "--- rail hit ---\n" + self.main.selfTestRailHit() + "\n"
+                out += "--- side drag ---\n" + self.main.selfTestSideDrag() + "\n"
+                try? out.write(toFile: "/tmp/sidetest.txt", atomically: true, encoding: .utf8)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if let w = self.window {
+                        self.snap(w, "/tmp/side-after.png")
+                    }
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
