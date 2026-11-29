@@ -39,6 +39,7 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/plugins/remove", post(plugins_remove_route))
         .route("/api/rescan", post(rescan_route))
         .route("/api/reveal", post(reveal_route))
+        .route("/api/webmode/open", post(webmode_route))
         .route("/api/sort", post(sort_route))
 }
 
@@ -241,6 +242,28 @@ fn sort_inbox(ctx: &Ctx) -> Value {
         json!({"event": "sort", "moved": Value::Object(moved.clone()), "failed": failed}),
     );
     json!({"reply": reply, "moved": Value::Object(moved), "failed": failed})
+}
+
+// ---------------------------------------------------------------- /api/webmode/open
+
+/// 把工作台切到「网页模式」：用系统默认浏览器打开本机明文口上的 `/dash`。
+///
+/// 为什么要这个端点：WebView 里 `window.open` 只会再开一个 WebView 窗口，拿不到系统浏览器；
+/// 而关窗后服务是常驻的（壳只销毁窗口），此时浏览器里这一页能一直用下去。
+/// 打开的是 **本机明文口**，不是 https 主口 —— 自签证书会被本机浏览器直接拦死。
+async fn webmode_route(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let lp = ctx
+        .cfg
+        .get("local_port")
+        .and_then(|v| v.as_u64())
+        .filter(|n| *n > 0)
+        .unwrap_or(8325) as u16;
+    let url = format!("http://127.0.0.1:{}/dash?k={}", lp, ctx.token);
+    crate::sysopen::open_url(&url);
+    Json(json!({"ok": true, "url": url})).into_response()
 }
 
 // ---------------------------------------------------------------- /api/reveal

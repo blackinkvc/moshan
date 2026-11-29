@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-29c">
+<meta name="moshan-page" content="2026-11-29r">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -241,9 +241,14 @@ body.booting [data-card].fold::after{display:none}
 /* —— 插件条（顶栏第二行）——
    这一排统一叫「插件」：左边是卡片自报 / 口袋内置的，右边是外部应用（粘贴 App、网址）。
    窄屏不换行、横向滚动：换行会把顶栏顶成三行，比滚动更烦。 */
+/* 这条横排 2026-11-29 起不再放胶囊入口，留一条空带等新功能（用户要求）。
+   平时空着 —— 高度照旧撑住，页面节奏不动、也不会像加载失败；编辑态才变回插件条
+   （插件拖动排序与「× 从条上收起」只有这排能做）。空态时把顶栏那道线省掉，
+   否则两条线夹一条空白，看着像丢了东西。 */
 .appbar{border-top:1px solid var(--line2)}
+body.bar-empty .appbar{border-top:0}
 .appbar-in{
-  max-width:1280px;margin:0 auto;padding:6px 20px 8px;
+  max-width:1280px;margin:0 auto;padding:6px 20px 8px;min-height:46px;
   display:flex;align-items:center;gap:7px;
   overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;
 }
@@ -312,15 +317,15 @@ body.booting [data-card].fold::after{display:none}
 /* —— 左侧功能列表（2026-11-27）——
    用户原话：「主页一排只留下 3 个，其他全部放到页面左边，可以收起的功能列表，
    跟上面的胶囊可以重复」。
-   于是：顶上那排（.appbar）只留前三颗，其余全部搬进这条竖列 —— 前三颗也照列，
-   重复没关系（用户就是这么要的）。竖列自己能收起来（记在 dash_side）；
-   收起之后顶上那排自动恢复成「全排 + 更多」，功能不会因为收起来就没地方点。
+   **2026-11-29 变了**：顶栏那排（.appbar）整个留空，这一列成了唯一的入口出处
+   —— 全部入口按「常用 3 / 全部功能」列在这儿，点一行＝进那个功能。
+   竖列自己能收起来（记在 dash_side），收起是 64px 图标条，不是消失。
    窄屏（≤900px）不占位，改成从左边滑出的抽屉。
 
    为什么占 body 的 padding-left、而不把 main 塞进一个 flex 容器：
    卡片那套网格算的是 main 自己的宽（--gpad / gstepx / 吸附），换父容器会把
    格线、拖拽吸附、尺寸气泡一起弄歪。padding 只挪位置，不动 main 的度量。 */
-body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
+body{--side-w:0px;padding-left:0;padding-right:0;transition:padding-left .2s var(--ease),padding-right .2s var(--ease)}
 .side{
   position:fixed;left:0;top:0;bottom:0;width:244px;z-index:19;
   display:flex;flex-direction:column;
@@ -337,7 +342,7 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
   border:1px solid transparent;background:transparent;border-radius:7px;color:var(--tx3);
 }
 .side-h .side-fold:hover{border-color:var(--line);background:var(--card);color:var(--pri)}
-.side-h .side-fold svg{width:14px;height:14px}
+.side-h .side-fold svg{width:16px;height:16px}
 .side-scroll{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:0 2px;margin:0 -2px}
 .side-scroll::-webkit-scrollbar{width:9px}
 .side-cap{
@@ -358,6 +363,7 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
 }
 .side-row:hover{background:var(--pri-soft);color:var(--pri)}
 .side-row.on{background:var(--pri-soft);color:var(--pri);font-weight:640}
+.side-row.flash{animation:cardflash 1.3s var(--ease)}   /* 顶栏不再有胶囊，闪这里 */
 .side-row .ai{width:17px;height:17px;display:grid;place-items:center;flex:0 0 auto}
 .side-row .ai svg{width:13px;height:13px}
 .side-row .ai img{width:17px;height:17px;border-radius:5px;display:block;object-fit:cover}
@@ -372,9 +378,9 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
 .side-row[data-up="0"] .st{background:var(--tx3);opacity:.45}
 .side-row[data-soon="1"]{color:var(--tx3)}
 .side-row[data-soon="1"] .st{display:none}
-.side-f{flex:0 0 auto;padding:8px 4px 2px;margin-top:6px;border-top:1px solid var(--line)}
+.side-f{flex:0 0 auto;padding:8px 4px 2px;margin-top:6px;border-top:1px solid var(--line);display:flex;gap:4px}
 .side-f button{
-  width:100%;height:30px;display:flex;align-items:center;justify-content:center;gap:5px;
+  flex:1 1 0;min-width:0;height:30px;display:flex;align-items:center;justify-content:center;gap:5px;
   border:1px dashed var(--line);background:transparent;border-radius:8px;
   color:var(--tx3);font-size:12px;font-weight:520;
 }
@@ -383,8 +389,31 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
 .side-mask{display:none}
 @media (min-width:901px){
   body:not(.side-off){--side-w:244px;padding-left:244px}
-  /* 收起＝整条消失、顶上那排复得全量（renderSide/renderAppBar 会跟着重排） */
-  body.side-off .side{display:none}
+  /* 收起 = 收成图标窄条，不是整条消失（2026-11-29 用户：「右图这些功能入口不要消失」）。
+     64px 里只留图标 + 状态点，名字挂在 title 上；分组标题挤不下，改成组间一条分隔线。 */
+  body.side-off{--side-w:64px;padding-left:64px}
+  body.side-off .side{
+    display:flex;width:64px;
+    padding:10px 6px calc(8px + env(safe-area-inset-bottom));
+  }
+  body.side-off .side-h{justify-content:center;padding:2px 0 9px}
+  body.side-off .side-h b,body.side-off .side-h .n{display:none}
+  body.side-off .side-h .side-fold{
+    margin:0;width:26px;height:26px;border-color:var(--line);background:var(--card);color:var(--tx2);
+  }
+  body.side-off .side-h .side-fold:hover{color:var(--pri);border-color:var(--pri-line)}
+  body.side-off .side-h .side-fold svg{transform:rotate(180deg)}   /* « 转成 » ＝「往右展开」 */
+  body.side-off .side-scroll{padding:0}
+  body.side-off .side-cap{display:none}
+  body.side-off .side-sec+.side-sec{margin-top:5px;padding-top:5px;border-top:1px solid var(--line)}
+  body.side-off .side-row{position:relative;justify-content:center;height:34px;padding:0}
+  body.side-off .side-row .sn,body.side-off .side-row .soff{display:none}
+  body.side-off .side-row .ai{width:20px;height:20px}
+  body.side-off .side-row .ai svg{width:15px;height:15px}
+  body.side-off .side-row .ai img{width:19px;height:19px}
+  body.side-off .side-row .st{position:absolute;right:7px;top:7px;margin:0}
+  body.side-off .side-f button{font-size:0;gap:0}
+  body.side-off .side-f button svg{width:14px;height:14px}
 }
 @media (max-width:900px){
   body{--side-w:0px;padding-left:0}
@@ -400,6 +429,93 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
   }
   body.side-open .side-mask{opacity:1;pointer-events:auto}
   .side-h .side-fold svg{transform:rotate(180deg)}   /* 这一档的箭头意思是「滑回去」 */
+}
+
+/* —— 右侧「本页卡片」直达（2026-11-29）——
+   用户原话：「整个页面的右边加个可以收起的栏目，放这个页面的卡片直达」。
+   跟左边那列同一个道理：占的是 body 的 padding，不是把 main 塞进 flex 容器 ——
+   main 的六列网格、拖拽吸附、尺寸气泡全按 main 自己的宽算，换父容器会量歪。
+   宽屏（≥1181）占一列，可收成 46px 窄条（记在 dash_rail）；1180 以下改右滑抽屉；
+   编辑态与「本页没卡」的页整列让位。占位后 sticky 顶栏的宽度跟着一起收窄
+   （都记在 body 的 padding 上），所以这列可以从 top:0 起、标题跟品牌同一行，互不遮挡。 */
+.rail{
+  position:fixed;right:0;top:0;bottom:0;width:198px;z-index:19;
+  display:none;flex-direction:column;
+  background:color-mix(in srgb,var(--card) 58%,var(--bg));
+  border-left:1px solid var(--line);
+  padding:16px 8px calc(10px + env(safe-area-inset-bottom));
+  transition:width .2s var(--ease),transform .2s var(--ease);
+}
+.rail-h{display:flex;align-items:center;gap:7px;padding:0 7px 9px;flex:0 0 auto}
+.rail-h b{font-size:12.5px;font-weight:660;letter-spacing:.03em;white-space:nowrap}
+.rail-h .n{font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rail-fold{
+  margin-left:auto;width:24px;height:24px;display:grid;place-items:center;padding:0;flex:0 0 auto;
+  border:1px solid transparent;background:transparent;border-radius:7px;color:var(--tx3);
+}
+.rail-fold:hover{border-color:var(--line);background:var(--card);color:var(--pri)}
+.rail-fold svg{width:16px;height:16px}
+.rail-rows{flex:1 1 auto;overflow-y:auto;overflow-x:hidden;padding:0 2px;margin:0 -2px}
+.rail-rows::-webkit-scrollbar{width:9px}
+.rail-row{
+  display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;
+  border:0;background:transparent;border-radius:8px;
+  color:var(--tx2);font-size:12.3px;font-weight:520;text-align:left;
+  transition:background .14s var(--ease),color .14s var(--ease);
+}
+.rail-row:hover{background:var(--pri-soft);color:var(--pri)}
+.rail-row.on{background:var(--pri-soft);color:var(--pri);font-weight:640}
+.rail-row .rd{width:5px;height:5px;border-radius:50%;background:var(--tx3);flex:0 0 auto;opacity:.55}
+.rail-row.on .rd{background:var(--pri);opacity:1;box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent)}
+.rail-row .rn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rail-none{padding:10px 9px;color:var(--tx3);font-size:12px;line-height:1.6}
+.rail-mini{display:none;cursor:pointer}
+.rail-mask{display:none}
+/* 顶栏那颗左右开关（2026-11-29 改成「各管各的」）：
+   #btnRail 各档都在 —— 宽屏收/展右边那一列，≤1180 开关右滑抽屉；
+   #btnSide 只在 ≤900 出现（那一档左栏是抽屉，得有人把它叫出来），
+   901 以上左栏常驻，开关在它自己的标题栏上（#sideFold）。 */
+#btnRail{display:grid}
+@media (max-width:900px){#btnSide{display:grid}}
+@media (min-width:901px){#btnSide{display:none}}
+@media (min-width:1181px){
+  body.rail-on{padding-right:198px}
+  body.rail-off{padding-right:46px}
+  body.rail-on .rail,body.rail-off .rail{display:flex}
+  /* 收起 = 窄条（同左边那列的语言），点顶上那颗面板图标再展开 */
+  body.rail-off .rail{width:46px;padding:16px 5px calc(10px + env(safe-area-inset-bottom))}
+  body.rail-off .rail-h{justify-content:center;padding:0 0 8px}
+  body.rail-off .rail-h b,body.rail-off .rail-h .n{display:none}
+  body.rail-off .rail-h .rail-fold{margin:0;border-color:var(--line);background:var(--card)}
+  body.rail-off .rail-h .rail-fold svg{transform:rotate(180deg)}
+  body.rail-off .rail-rows{display:none}
+  body.rail-off .rail-mini{
+    display:flex;flex:1 1 auto;flex-direction:column;align-items:center;gap:7px;
+    padding-top:2px;color:var(--tx3);font-size:11px;
+  }
+  body.rail-off .rail-mini .rm-t{writing-mode:vertical-rl;letter-spacing:.2em;font-size:11.5px}
+  body.rail-off .rail-mini b{font-size:10.5px;font-variant-numeric:tabular-nums}
+  /* 编辑态让位：格子纸按 main 自己的宽量，别因为右边多一列而变窄 */
+  body.editing.rail-on,body.editing.rail-off{padding-right:0}
+  body.editing .rail{display:none}
+  /* 这一页没有卡（虫巢那种整页舞台）就别留空盒子 */
+  body.rail-empty.rail-on,body.rail-empty.rail-off{padding-right:0}
+  body.rail-empty .rail{display:none}
+}
+@media (max-width:1180px){
+  .rail{
+    display:flex;width:min(250px,82vw);z-index:49;box-shadow:var(--sh2);
+    /* 抽屉要实底：宽屏那一档可以跟页面混色（旁边没有内容压着），
+       抽屉是浮在内容上的，半透明会把下面的字透出来，糊成一片。 */
+    background:var(--card);
+    transform:translateX(103%);
+  }
+  body.rail-open .rail{transform:none}
+  .rail-mask{
+    display:block;position:fixed;inset:0;z-index:48;background:rgba(8,8,18,.4);
+    opacity:0;pointer-events:none;transition:opacity .18s var(--ease);
+  }
+  body.rail-open .rail-mask{opacity:1;pointer-events:auto}
 }
 
 /* —— 布局编辑态：插件也能编辑（2026-11-18）——
@@ -531,7 +647,7 @@ body.editing .app-tools button{pointer-events:auto}
 .md-res.ok{color:var(--ok)}
 .md-sw{display:flex;align-items:center;gap:8px;margin:13px 0 2px;font-size:12.5px;color:var(--tx2);cursor:pointer;user-select:none}
 .md-sw input{width:15px;height:15px;accent-color:var(--pri-solid);margin:0}
-/* 弹窗里的「内置插件」一排：收起的用虚线圈出来，点一下加回顶栏 */
+/* 弹窗里的「内置插件」一排：收起的用虚线圈出来，点一下放回左栏 */
 .md-pick .md-l{display:flex;align-items:baseline;gap:6px;margin-top:2px}
 .md-n{font-weight:500;letter-spacing:0;color:var(--tx2)}
 .md-n.hot{color:var(--pri)}
@@ -1789,7 +1905,7 @@ body.st-colmoving *{cursor:grabbing!important}
    2026-11-20：这几块原来住在独立服务里（8775，另起一个进程、另有一套页面）。
    现在采集线程并进口袋，数据走同源 /api/overview，8775 不再需要。
    卡片只在 ?v=host 出现 —— 首页已经二十多张，别再往里挤。 */
-/* data-hostonly 带值：host = 属于本机工作页，ops = 属于巡检页。
+/* data-hostonly 带值：host = 属于 Agent 监控页，ops = 属于巡检页。
    2026-11-21 改：以前这里是一条 CSS 硬藏（display:none!important），好处是首页干净，
    坏处是「首页自己挑卡片」永远做不到 —— 用户根本点不到它们。
    现在一律交给 JS（homeGate()）：默认照旧不摆出来，但它们会出现在编辑态的
@@ -2522,6 +2638,26 @@ html[data-theme="dark"] .hw-tbl .hw-mdl{color:var(--mcd,var(--tx))}
 .hw-ext-n .warn{color:var(--warn)}
 .hw-price code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;
   background:var(--chip);padding:1px 5px;border-radius:4px}
+/* 今天内存曲线（2026-11-29）：左轴 MB、右轴 GB、500 MB 基准线。
+   两条量级差 20 倍的线画同一根轴，小的那条必然贴在轴底下 —— 所以整机走右轴。
+   颜色只在**这张卡**里定义：--c-* 那套是系统地图卡片私有的（不进全局 token），
+   这里借用不到，硬套会算成 none —— 线直接消失、圆点变黑。 */
+.card[data-card="hwmemday"]{--md-svc:#db2777;--md-app:#0e8ba8;--md-all:#64748b}
+:root[data-theme="dark"] .card[data-card="hwmemday"]{--md-svc:#f472b6;--md-app:#22d3ee;--md-all:#94a3b8}
+.md-nav{display:inline-flex;align-items:center;gap:1px;border:1px solid var(--line);
+  border-radius:7px;overflow:hidden;flex:0 0 auto}
+.md-nav button{font:inherit;font-size:10.5px;line-height:1;padding:4px 6px;background:none;
+  border:0;color:var(--tx3);cursor:pointer}
+.md-nav button:hover:not([disabled]){color:var(--tx);background:var(--chip)}
+.md-nav #mdDate{min-width:50px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.md-nav button[disabled]{opacity:.28;cursor:default}
+.md-day{display:flex;flex-direction:column;gap:6px;min-height:0}
+.md-day svg{display:block;width:100%;color:var(--tx3)}
+.md-lg{display:flex;gap:2px 14px;flex-wrap:wrap;font-size:10.5px;color:var(--tx3)}
+.md-lg span{display:inline-flex;align-items:center;gap:5px}
+.md-lg i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
+.md-lg em{font-style:normal;color:var(--tx2);font-variant-numeric:tabular-nums}
+.md-lg .md-k{color:var(--tx3);opacity:.8}
 /* 走势图：一张卡里三块（token 柱 / CPU 多线 / 机器线），各自独立滚 */
 .hw-chart{display:flex;flex-direction:column;gap:6px;min-height:0}
 .hw-chart .cap{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--tx3)}
@@ -5193,7 +5329,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 
 
 </head>
-<body class="booting">
+<body class="booting bar-empty">
 
 <!-- 左侧功能列表（2026-11-27）—— 顶栏那排只留前 3 颗（APP_BAR_KEEP），其余全搬到这儿；
      这 3 颗也照列，用户说的「跟上面的胶囊可以重复」。内容由 renderSide() 现填：
@@ -5205,7 +5341,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <div class="side-h">
     <b>功能</b><span class="n" id="sideN"></span>
     <button type="button" class="side-fold" id="sideFold" title="收起功能列表" aria-label="收起功能列表">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 6l-6 6 6 6"/><path d="M19 6l-6 6 6 6"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="5.4" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
     </button>
   </div>
   <div class="side-scroll" id="sideScroll"></div>
@@ -5213,10 +5349,31 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
     <button type="button" id="sideAdd" title="加一个插件：填名字和端口，或粘一个应用/网址">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>插件
     </button>
+    <!-- 网页模式（2026-11-29）：关窗只销毁窗口、服务常驻，所以这一页在系统浏览器里
+         能一直用下去。WebView 里 window.open 只会再开一个 WebView，必须让服务端去 open。 -->
+    <button type="button" id="sideWeb" title="在浏览器里打开工作台（网页模式；关掉这个窗口服务也不停）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M3 9h18"/><circle cx="6.2" cy="6.8" r=".85" fill="currentColor" stroke="none"/><circle cx="9.0" cy="6.8" r=".85" fill="currentColor" stroke="none"/></svg>网页
+    </button>
   </div>
 </aside>
 <!-- 抽屉遮罩只在窄屏显形（见 CSS 的 ≤900px 那段） -->
 <div class="side-mask" id="sideMask"></div>
+
+<!-- 右侧「本页卡片」直达（2026-11-29）—— 用户要的是「右边加个可以收起的栏目，
+     放这个页面的卡片直达」。列表由 railRender() 现扫 main 里当前页看得见的卡，
+     标题取 data-title，顺序按屏幕上的位置（用户拖过的卡，DOM 顺序和视觉顺序不一样）。
+     点一行 = focusCard()（跟 ?v=xxx#card=id 那条深链同一个动作：滚过去 + 闪一下）。 -->
+<aside class="rail" id="cardRail" aria-label="本页卡片直达">
+  <div class="rail-h">
+    <b>本页卡片</b><span class="n" id="railN"></span>
+    <button type="button" class="rail-fold" id="railFold" title="收起卡片直达" aria-label="收起卡片直达">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="13.0" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
+    </button>
+  </div>
+  <div class="rail-rows" id="railRows"></div>
+  <div class="rail-mini" id="railMini"></div>
+</aside>
+<div class="rail-mask" id="railMask"></div>
 
 <div class="top">
   <div class="top-in">
@@ -5249,10 +5406,16 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
       <span class="pill" id="clock">—</span>
       <span class="pill sync"><i class="dot" id="syncDot"></i><span id="syncTxt">读取中</span></span>
       <div class="tools">
-        <!-- 功能列表开关（2026-11-27）：宽屏收/展左侧那列，窄屏开/关抽屉。
-             收起不是「没了」：顶上那排会恢复成全部 + 更多，功能照样点得到。 -->
+        <!-- 左右各一颗「面板」开关（2026-11-29 用户指定：左边那颗管左边，右边那颗管右边）：
+             图案是同一个样式，实心块画在哪边就指哪边 —— 左边实心＝功能列表，右边实心＝本页卡片。
+             · #btnSide 只在 ≤900 出现：那一档左栏是抽屉，抽屉里没有别的开关能把它叫出来；
+               901 以上左栏是常驻一列，开关一直在它自己的标题栏上（#sideFold），不必再占一颗。
+             · #btnRail 现在各档都在：宽屏是常驻一列 + 46px 窄条，≤1180 是右滑抽屉，都靠它。 -->
         <button class="icon" id="btnSide" title="功能列表（收起 / 展开）" aria-label="功能列表" aria-pressed="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.6"/><path d="M9.5 4v16"/><path d="M5.6 9h1.6"/><path d="M5.6 12.5h1.6"/><path d="M5.6 16h1.6"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="5.4" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="icon" id="btnRail" title="本页卡片（收起 / 展开）" aria-label="本页卡片" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="2.6"/><rect x="13.0" y="6.4" width="5.6" height="11.2" rx="1.2" fill="currentColor" stroke="none"/></svg>
         </button>
         <button class="icon" id="btnTheme" title="切换深浅色" aria-label="切换深浅色"></button>
         <!-- 这就是「调卡片大小」那颗（2026-11-20）：用户口中的「夜间和设置之间那颗按钮」
@@ -5518,7 +5681,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        即侧栏那个分组，用户叫它「母任务」），母任务一行，点开是它名下那十几条
        会话（子任务），再点开是那条会话里说过的话。六个视角共用一份数据：
        列表 / 甘特 / 消耗 / 热图 / 成本 / 效率 —— 切视角不重新拉接口。 -->
-  <section class="card" data-card="hwtask" data-hostonly="ops" data-title="母任务" data-h="9">
+  <section class="card" data-card="hwtask" data-hostonly="host" data-title="母任务" data-h="9">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h7M4 12h7M4 17.5h7"/><path d="M14 6.5h6M14 12h6M14 17.5h6" opacity=".55"/></svg></span>
       母任务
@@ -5649,7 +5812,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        说的其实是同一件事的两面 —— 花了多少钱、这些钱换来多少 token 和多少机器时间。
        合一张、两个 tab：花费（钱 / 单价 / 按模型明细）、用量（每天 token 柱 + CPU 多线）。
        数据同一份 /api/overview，两个 body 各自渲染，切 tab 只切显隐。 -->
-  <section class="card" data-card="hwtok" data-hostonly="ops" data-title="花费与用量">
+  <section class="card" data-card="hwtok" data-hostonly="host" data-title="花费与用量">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2l8 4v9.6l-8 4-8-4V7.2z"/><path d="M12 12l8-4M12 12v8.6M12 12L4 8"/></svg></span>
       花费与用量
@@ -5674,7 +5837,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        赠送额度它一概不知道。这里把账号录一次，余额和月度账单直接问官方要，
        估算只当参照并排摆着，差多少一眼看见。密钥只写本机文件（600），
        接口回来的一律打码。 -->
-  <section class="card" data-card="hwbill" data-hostonly="ops" data-title="计费账号">
+  <section class="card" data-card="hwbill" data-hostonly="host" data-title="计费账号">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8.5h5M9.5 12h5M9.5 15.2h3"/></svg></span>
       计费账号
@@ -5702,6 +5865,29 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
     <div class="hwb" id="hwpBody"></div>
   </section>
 
+  <!-- 今天内存曲线（2026-11-29）：回答「跑一天有没有冲到 500 MB」。
+       「进程消耗」那张只有近一小时、进程一重启就清空，答不了这个问题。
+       这张按天攒 24 个点：巡检插件的常驻线程每 5 分钟记一笔，落在
+       <数据根>/_本机工作/内存采样/<日期>.jsonl，接口 /api/proc/day。
+       走 /px/inspect/ 反代而不是中台 —— 巡检才是天天活着的那个，中台挂了这条线
+       也照记（前十天没有新采样，就拿 进程.jsonl 里的 moshan 那一条回填）。 -->
+  <section class="card" data-card="hwmemday" data-hostonly="ops" data-title="今天内存曲线">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5l5.5-6 4 3.5 3.5-5.5 5 6"/><path d="M3 21h18"/></svg></span>
+      今天内存曲线
+      <span class="r">
+        <span class="md-nav" id="mdNav">
+          <button type="button" data-mdd="-1" title="前一天" aria-label="前一天">‹</button>
+          <button type="button" id="mdDate" title="回到今天">今天</button>
+          <button type="button" data-mdd="1" title="后一天" aria-label="后一天">›</button>
+        </span>
+        <span id="mdStat">—</span>
+      </span>
+    </div>
+    <div class="hwb" id="mdChart"></div>
+    <div class="hwb" id="mdFoot"></div>
+  </section>
+
   <!-- ===== 节奏四张（2026-11-22）：跟「本机工作」同一页，数据合在 /api/pulse 里 =====
        都只算「本机这台机器上我在干什么」，不是中台插件干的活，所以归本机工作页；
        首页想摆哪张，编辑态里从「隐藏卡片」挑（带「本机工作」标签那批）。 -->
@@ -5711,7 +5897,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        /hostwork 的「提示词」那一页是同一份聚合 —— 不在这张卡上另算一套。
        单独一张，不并进「花费与用量」：token 是烧掉的资源，字数是我说出口的量，
        两者偶尔要对着看，但不该挤在同一个 tab 里互相稀释。 -->
-  <section class="card" data-card="hwprm" data-hostonly="ops" data-title="提示词" data-h="5">
+  <section class="card" data-card="hwprm" data-hostonly="host" data-title="提示词" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v11H12l-4.5 3.5v-3.5H4z"/><path d="M8 9.5h8M8 12.6h5"/></svg></span>
       提示词
@@ -5731,7 +5917,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
        一次拉、七张卡共用 —— 各拉一遍会把同一个聚合算七次，还会几张卡对不上数。 -->
 
   <!-- 提示词分时：24 个钟点各发了几条、每条平均多少字（长条是条数，色深是字数）。 -->
-  <section class="card" data-card="hwphr" data-hostonly="ops" data-title="提示词分时" data-h="5">
+  <section class="card" data-card="hwphr" data-hostonly="host" data-title="提示词分时" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.4 2"/></svg></span>
       提示词分时
@@ -5741,7 +5927,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 链接与图片：提示词里带出去的链接、贴进来的图，一天各多少。 -->
-  <section class="card" data-card="hwlink" data-hostonly="ops" data-title="链接与图片" data-h="5">
+  <section class="card" data-card="hwlink" data-hostonly="host" data-title="链接与图片" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13.6a3.6 3.6 0 0 0 5.1 0l2.6-2.6a3.6 3.6 0 1 0-5.1-5.1L11.4 7.1"/><path d="M14 10.4a3.6 3.6 0 0 0-5.1 0l-2.6 2.6a3.6 3.6 0 1 0 5.1 5.1l1.2-1.2"/></svg></span>
       链接与图片
@@ -5751,7 +5937,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 活跃度：GitHub 那种「一天一格」。切四种口径，178 天一次铺开。 -->
-  <section class="card" data-card="hwcal" data-hostonly="ops" data-title="活跃度" data-h="5">
+  <section class="card" data-card="hwcal" data-hostonly="host" data-title="活跃度" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="4" height="4" rx="1"/><rect x="10" y="4.5" width="4" height="4" rx="1"/><rect x="16.5" y="4.5" width="4" height="4" rx="1"/><rect x="3.5" y="10" width="4" height="4" rx="1"/><rect x="10" y="10" width="4" height="4" rx="1"/><rect x="16.5" y="10" width="4" height="4" rx="1"/><rect x="3.5" y="15.5" width="4" height="4" rx="1"/><rect x="10" y="15.5" width="4" height="4" rx="1"/></svg></span>
       活跃度
@@ -5766,7 +5952,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 分小时：一天 24 个钟点，AI 干了多久 / 我在电脑前多久（秒来自 workstat.hours）。 -->
-  <section class="card" data-card="hwhod" data-hostonly="ops" data-title="分小时" data-h="5">
+  <section class="card" data-card="hwhod" data-hostonly="host" data-title="分小时" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9.5"/><path d="M9 20V4.5"/><path d="M14 20v-7"/><path d="M19 20v-11"/><path d="M3 20h18"/></svg></span>
       分小时
@@ -5776,7 +5962,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 屏幕时间：每个软件分开，像手机上那份。数据是 knowledgeC 的系统库。 -->
-  <section class="card" data-card="hwscreen" data-hostonly="ops" data-title="屏幕时间" data-h="4">
+  <section class="card" data-card="hwscreen" data-hostonly="host" data-title="屏幕时间" data-h="4">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12.5" rx="1.8"/><path d="M8.5 20h7M12 16.5V20"/></svg></span>
       屏幕时间
@@ -5786,7 +5972,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 每条 token：一条提示词摊到多少 token（含缓存读入，口径写在卡上）。 -->
-  <section class="card" data-card="hwptok" data-hostonly="ops" data-title="每条 token" data-h="4">
+  <section class="card" data-card="hwptok" data-hostonly="host" data-title="每条 token" data-h="4">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v17"/><path d="M17 7.2H9.6a2.9 2.9 0 0 0 0 5.8h4.8a2.9 2.9 0 0 1 0 5.8H6.5"/></svg></span>
       每条 token
@@ -5796,7 +5982,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   </section>
 
   <!-- 每条耗时：一条提示词从发出去到收尾花多久，分成 agent / 专家 / 插件三段看。 -->
-  <section class="card" data-card="hwpsec" data-hostonly="ops" data-title="每条耗时" data-h="5">
+  <section class="card" data-card="hwpsec" data-hostonly="host" data-title="每条耗时" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.6"/><path d="M12 9.6V13l2.6 1.7"/><path d="M9.4 3.4h5.2"/></svg></span>
       每条耗时
@@ -5807,7 +5993,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 
   <!-- 分 agent：每个 agent 各占多少条、多少时长、多少 token（按 token 排）。
        「花费与用量」里已经有分基础模型的表，这张只补 agent 这一维。 -->
-  <section class="card" data-card="hwagent" data-hostonly="ops" data-title="分 agent" data-h="5">
+  <section class="card" data-card="hwagent" data-hostonly="host" data-title="分 agent" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.6" y="7" width="16.8" height="12.4" rx="2.4"/><path d="M12 3.4V7"/><circle cx="8.6" cy="13" r="1.1"/><circle cx="15.4" cy="13" r="1.1"/></svg></span>
       分 agent
@@ -5819,7 +6005,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <!-- 时间投入：一天里真正坐在电脑前多久。
        口径不是「首末时间差」（挂机一夜会把 40 分钟说成 8 小时），而是相邻两次
        操作间隔 ≤5 分钟的那些小段累加 —— 跟「活跃时段」那张图是同一把尺子。 -->
-  <section class="card" data-card="hwtime" data-hostonly="ops" data-title="时间投入" data-h="5">
+  <section class="card" data-card="hwtime" data-hostonly="host" data-title="时间投入" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 2"/></svg></span>
       时间投入
@@ -5830,7 +6016,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 
   <!-- 活跃时段：7×24 热力格子。每格是「这一周几的这个钟点，累计在干活多少分钟」，
        跨 75 天累计 —— 看得出一周里哪一段最容易进入状态。 -->
-  <section class="card" data-card="hwhour" data-hostonly="ops" data-title="活跃时段" data-h="5">
+  <section class="card" data-card="hwhour" data-hostonly="host" data-title="活跃时段" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg></span>
       活跃时段
@@ -5842,7 +6028,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <!-- 知识地层：每一周一条，厚度按「这一周各空间的 token 占比」切段。
        连续几周都在同一个空间 = 一条贯穿的矿脉，换了方向立刻看出来。
        小空间的 token 常被大空间压成一条线，所以按 √token 缩放开方后再归一。 -->
-  <section class="card" data-card="hwstrat" data-hostonly="ops" data-title="知识地层" data-h="5">
+  <section class="card" data-card="hwstrat" data-hostonly="host" data-title="知识地层" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/><path d="M3.5 13c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/><path d="M3.5 17.5c3-1.6 5.6-1.6 8.5 0s5.5 1.6 8.5 0"/></svg></span>
       知识地层
@@ -5854,7 +6040,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   <!-- 知识指数：每天一根堆叠柱，四段 = 读（Read/Grep/看图）/ 写（Write/Edit）/
        跑（Bash / 子代理 / 其余工具）/ 问（我自己敲的每一轮）。单位是「动作次数」，
        不是 token —— token 那张在「花费与用量」里，别在这里再画一遍。 -->
-  <section class="card" data-card="hwindex" data-hostonly="ops" data-title="知识指数" data-h="5">
+  <section class="card" data-card="hwindex" data-hostonly="host" data-title="知识指数" data-h="5">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5V13"/><path d="M9.3 19.5V8"/><path d="M14.7 19.5v-5"/><path d="M20 19.5V4.5"/></svg></span>
       知识指数
@@ -6587,7 +6773,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
     <!-- ① 本机插件：自己写的小服务，或工作台里的一张卡 -->
     <div class="ptab" id="ptabPlugin">
       <div class="md-pick">
-        <div class="md-l">插件清单 <span class="md-n" id="appPickN">都在顶栏</span></div>
+        <div class="md-l">插件清单 <span class="md-n" id="appPickN">都在左栏</span></div>
         <div class="am-pick" id="appPickList"></div>
       </div>
       <label class="md-l" for="plName">名字</label>
@@ -6610,7 +6796,7 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
       <label class="md-l" for="plCmd">启动脚本（可不填）</label>
       <input class="md-in" id="plCmd" type="text" autocomplete="off" spellcheck="false"
              placeholder="14-备份/_备份.command（相对数据根）">
-      <div class="md-res" id="plRes">加完立刻进顶栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。</div>
+      <div class="md-res" id="plRes">加完立刻进左栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。</div>
       <div class="pl-mine" id="plList"></div>
     </div>
 
@@ -6853,6 +7039,10 @@ async function loadAll(manual) {
   try {
     const d = await api('/api/dash');
     S = d;
+    // 左栏是「全局导航」，跟这一页有没有「我的应用」那张卡无关。
+    // 以前只靠 on('apps') 触发的 renderApps() 来灌 APPS，于是进了页面视图
+    // （巡检 / 流水 / 虫巢 / 内容页）左栏和药丸全空 —— 用户说的正是「功能入口消失了」。
+    syncAppsNav();
     const remote = d.notes || { todos: [], events: [], memo: [], diary: {} };
     // 服务端是老版本时不认识 events，缺字段别让整页崩掉
     if (!Array.isArray(remote.events)) remote.events = [];
@@ -6949,7 +7139,8 @@ function visibleSet() {
 /* 首页要不要拉 /api/overview？只要用户把「这台机器」或任何一张本机工作卡
    摆到首页了就得拉，否则那几张永远是空白。没摆就一分钱不花。 */
 function needHostRes() {
-  if (VIEW_PAGE === 'ops') return true;   // 巡检页（2026-11-29 起含原本机工作那批卡）吃这份数据
+  // 巡检与 Agent 监控两页都吃 /api/overview（机器指标那几张在巡检，agent 那几张在监控页）
+  if (VIEW_PAGE === 'ops' || VIEW_PAGE === 'host') return true;
   if (VIEW_PAGE || MORE) return false;
   return [].some.call(document.querySelectorAll('.grid [data-card], .topzone [data-card]'), c => {
     const id = c.dataset.card;
@@ -7776,7 +7967,7 @@ const SMAP = {
      stops:[['60s 心跳','heartbeat 一轮'],['syscheck','探活全部服务'],
             ['拉起 · 重启','没开不算掉线'],['_巡检 · 修复记录','jsonl 追加'],
             ['报告','最近留 30 份'],['判定唯一处','importlib 复用']]},
-    {id:'host', name:'Agent 监控', color:'var(--c-host)', card:'Agent 监控', cardSub:'?v=ops · 无端口', tag:'HOST',
+    {id:'host', name:'Agent 监控', color:'var(--c-host)', card:'Agent 监控', cardSub:'?v=host · 无端口', tag:'HOST',
      stops:[['会话流水','workbuddy/*.jsonl'],['hostwork 采样','三线程，并进口袋'],
             ['libproc','免 ps 取进程'],['/api/overview','25s 缓存'],
             ['六卡','机器 · 人 · Token'],['任务甘特','span 跨天']]},
@@ -11816,7 +12007,7 @@ function renderHWBil() {
    页面上那个红字就是「为什么没更新」，不弹窗。 */
 function hwBillAuto() {
   if (!BILL.auto || BILL.tried || BILL.busy || BILL.form) return;
-  if (VIEW_PAGE !== 'ops') return;   // 计费账号卡现在在巡检页
+  if (VIEW_PAGE !== 'host') return;   // 计费账号卡现在在 Agent 监控页
   const accs = (((HR.data || {}).billing || {}).accounts) || [];
   const need = accs.filter(a => a.can_pull && hwBillStale((a.last || {}).at));
   if (!need.length) return;
@@ -12977,6 +13168,225 @@ function renderHWProc() {
    硬件那五档都是「现在」（10 秒一笔），token 是「记账」（按天、按模型），
    两者量纲不同，所以这里不套折线：上面画近几天的柱，下面按模型排行。
    口径写清楚 —— 会话日志里没有 pid，token 归不到单个进程，只能说「哪个模型」。 */
+/* ---- 今天内存曲线（2026-11-29）-----------------------------------------
+   数据来自巡检插件 /px/inspect/api/proc/day：一天 24 个桶，每小时取**峰值**
+   —— 这张卡问的是「有没有冲到 500」，均值会把尖峰抹平。
+   三条线量级差二十倍：moshan 与看板是几百 MB，整机是十几 GB，所以整机走右轴，
+   否则它一条就把另两条压在轴底下了。 */
+const MD = { date: '', data: null, at: 0, loading: false, err: '' };
+
+function mdDate() { return MD.date || TODAY(); }
+function mdDays() {
+  const days = ((MD.data && MD.data.days) || []).slice();
+  const t = TODAY();
+  if (days.indexOf(t) < 0) days.unshift(t);
+  return days;
+}
+
+async function loadMemDay(force) {
+  if (MD.loading) return;
+  if (!force && MD.at && Date.now() - MD.at < 60000) return;
+  MD.loading = true;
+  try {
+    // 走 /px 反代到 8774：这条线由巡检记，中台挂过也照记，不该被中台的接口挡住
+    const d = await api('/px/inspect/api/proc/day?date=' + encodeURIComponent(mdDate()),
+      { timeout: 12000 });
+    if (d && d.ok === false) throw new Error(d.error || '接口报错');
+    MD.data = d; MD.err = '';
+  } catch (e) {
+    MD.data = null;
+    MD.err = '巡检插件（8774）没响应';
+  }
+  MD.at = Date.now(); MD.loading = false;
+  renderMemDay();
+}
+
+function mdShift(step) {
+  // days 是倒序的（最近在前）：‹ 前一天 = 往后挪一格，› 后一天 = 往前挪一格
+  const days = mdDays();
+  let i = days.indexOf(mdDate());
+  if (i < 0) i = 0;
+  const j = i - step;
+  if (j < 0 || j >= days.length) return;
+  MD.date = days[j] === TODAY() ? '' : days[j];
+  loadMemDay(true);
+}
+
+function mdSvg(d, W) {
+  const H = 178, padL = 34, padR = 44, padT = 10, padB = 18;
+  const rows = d.hours || [];
+  const cell = i => rows[i] || [];
+  const svc = i => {
+    const a = cell(i)[1], b = cell(i)[2];
+    return (a == null && b == null) ? null : (Number(a) || 0) + (Number(b) || 0);
+  };
+  const app = i => (cell(i)[3] == null ? null : Number(cell(i)[3]));
+  const all = i => (cell(i)[4] == null ? null : Number(cell(i)[4]));
+  let any = 0, mbMax = 500, gbMax = 0, hasAll = false;
+  for (let i = 0; i < 24; i++) {
+    [svc(i), app(i)].forEach(v => {
+      if (v == null) return;
+      any++;
+      if (v > mbMax) mbMax = v;
+    });
+    const u = all(i);
+    if (u != null) {
+      hasAll = true;
+      if (u / 1024 > gbMax) gbMax = u / 1024;
+    }
+  }
+  if (!any) return '';
+  // 顶到 500 以上时给基准线留出上方空间，别让 500 那条贴在画布最顶上
+  mbMax = Math.ceil(mbMax * 1.1 / 100) * 100;
+  gbMax = Math.max(2, Math.ceil(gbMax * 1.08 * 2) / 2);
+  const x = i => padL + i * (W - padL - padR) / 23;
+  const y = v => padT + (H - padT - padB) * (1 - Math.min(mbMax, v) / mbMax);
+  const yg = v => padT + (H - padT - padB) * (1 - Math.min(gbMax, v) / gbMax);
+  let grid = '';
+  for (let k = 0; k <= 3; k++) {
+    const vy = padT + (H - padT - padB) * k / 3;
+    grid += '<line x1="' + padL + '" y1="' + vy.toFixed(1) + '" x2="' + (W - padR) + '" y2="'
+      + vy.toFixed(1) + '" stroke="currentColor" stroke-opacity=".09"/>'
+      + '<text x="' + (padL - 5) + '" y="' + (vy + 3.4).toFixed(1)
+      + '" text-anchor="end" font-size="9" fill="currentColor" fill-opacity=".42">'
+      + esc(String(Math.round(mbMax * (1 - k / 3)))) + '</text>'
+      // 右轴只在真有整机数据时才写刻度：旧账补不了这一项，硬画一根 0~2 GB 的轴
+      // 会让人以为「这天整机只用了 2 GB」
+      + (hasAll ? '<text x="' + (W - padR + 5) + '" y="' + (vy + 3.4).toFixed(1)
+        + '" font-size="9" fill="currentColor" fill-opacity=".3">'
+        + (gbMax * (1 - k / 3)).toFixed(gbMax < 10 ? 1 : 0) + '</text>' : '');
+  }
+  let xl = '';
+  [0, 6, 12, 18, 23].forEach((i, n) => {
+    const ax = n === 0 ? 'start' : (n === 4 ? 'end' : 'middle');
+    xl += '<text x="' + x(i).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="' + ax
+      + '" font-size="9" fill="currentColor" fill-opacity=".42">'
+      + (i === 23 ? '23 时' : String(i)) + '</text>';
+  });
+  // 500 MB 基准线：这张卡存在的理由就是看有没有越过去
+  // 注意：SVG 的 stroke/fill 是 presentation attribute，里面写 var() 不解析
+  // （会算成 none，线直接消失、圆点变黑）—— 颜色一律走 style。
+  const y500 = y(500);
+  const base = '<line x1="' + padL + '" y1="' + y500.toFixed(1) + '" x2="' + (W - padR)
+    + '" y2="' + y500.toFixed(1) + '" style="stroke:var(--warn)" stroke-opacity=".62"'
+    + ' stroke-dasharray="4 3" stroke-width="1"/>'
+    + '<text x="' + (padL + 3) + '" y="' + (y500 - 4).toFixed(1)
+    + '" font-size="9" style="fill:var(--warn)">500 MB</text>';
+  const seg = (get, yOf) => {
+    let out = '', pen = false;
+    for (let i = 0; i < 24; i++) {
+      const v = get(i);
+      if (v == null) { pen = false; continue; }
+      out += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yOf(v).toFixed(1);
+      pen = true;
+    }
+    return out;
+  };
+  const dot = (get, yOf, c) => {
+    for (let i = 23; i >= 0; i--) {
+      const v = get(i);
+      if (v != null) {
+        return '<circle cx="' + x(i).toFixed(1) + '" cy="' + yOf(v).toFixed(1)
+          + '" r="2.7" style="fill:' + c + ';stroke:var(--card)" stroke-width="1.2"/>';
+      }
+    }
+    return '';
+  };
+  const line = (get, yOf, c, dash) => {
+    const p = seg(get, yOf);
+    if (!p) return '';
+    return '<path d="' + p + '" fill="none" style="stroke:' + c + '" stroke-width="1.8"'
+      + ' stroke-linejoin="round" stroke-linecap="round" opacity=".95"'
+      + (dash ? ' stroke-dasharray="4 3"' : '') + '/>'
+      + dot(get, yOf, c);
+  };
+  return '<div class="md-day"><svg viewBox="0 0 ' + W + ' ' + H + '" style="height:' + H
+    + 'px" preserveAspectRatio="none" role="img" aria-label="今天每小时内存峰值">'
+    + grid + base + xl
+    + line(all, yg, 'var(--md-all)', true)
+    + line(app, y, 'var(--md-app)')
+    + line(svc, y, 'var(--md-svc)')
+    + '</svg></div>';
+}
+
+function renderMemDay() {
+  const chart = $('mdChart'), foot = $('mdFoot'), stat = $('mdStat'), dateBtn = $('mdDate');
+  if (!chart) return;
+  const d = MD.data;
+  const days = mdDays();
+  const cur = mdDate();
+  const i = days.indexOf(cur);
+  if (dateBtn) {
+    dateBtn.textContent = cur === TODAY() ? '今天' : cur.slice(5);
+    dateBtn.title = cur;
+  }
+  const nav = $('mdNav');
+  if (nav) {
+    [].forEach.call(nav.querySelectorAll('[data-mdd]'), b => {
+      const st = Number(b.getAttribute('data-mdd'));
+      b.disabled = st < 0 ? i >= days.length - 1 : i <= 0;
+    });
+  }
+  if (MD.err) {
+    chart.innerHTML = '<div class="hr-empty" style="padding:12px 0"><span>' + esc(MD.err)
+      + '</span></div>';
+    if (foot) foot.innerHTML = '';
+    if (stat) stat.textContent = '—';
+    return;
+  }
+  if (!d) {
+    chart.innerHTML = '<div class="hr-empty" style="padding:12px 0"><span>读取中…</span></div>';
+    return;
+  }
+  const rows = d.hours || [];
+  const val = (i2, k) => {
+    const r = rows[i2] || [];
+    const map = { svc: (Number(r[1]) || 0) + (Number(r[2]) || 0), app: r[3], all: r[4] };
+    const v = map[k];
+    if (k !== 'svc' && (v == null || r.length === 0)) return null;
+    if (k === 'svc' && r[1] == null && r[2] == null) return null;
+    return Number(v);
+  };
+  let pSvc = null, pApp = null, pAll = null, lastSvc = null, lastApp = null;
+  for (let h = 0; h < 24; h++) {
+    const s = val(h, 'svc'), a = val(h, 'app'), u = val(h, 'all');
+    if (s != null) { lastSvc = s; if (pSvc == null || s > pSvc) pSvc = s; }
+    if (a != null) { lastApp = a; if (pApp == null || a > pApp) pApp = a; }
+    if (u != null && (pAll == null || u > pAll)) pAll = u;
+  }
+  // .hwb 自己有 13px 左右内边距，viewBox 按内容宽给，否则整张图被横向压掉 3%
+  const W = Math.max(320, (chart.clientWidth || 930) - 26);
+  const svg = mdSvg(d, W);
+  const mb = v => (v == null ? '—' : Math.round(v) + ' MB');
+  const lg = [
+    { c: 'var(--md-svc)', n: 'moshan 服务+外壳', v: mb(pSvc) },
+    { c: 'var(--md-app)', n: '看板 WebContent', v: mb(pApp) },
+    { c: 'var(--md-all)', n: '整机已用', v: pAll == null ? '—' : (pAll / 1024).toFixed(1) + ' GB' },
+  ];
+  chart.innerHTML = svg
+    ? '<div class="hw-chart">' + svg + '<div class="md-lg">'
+      + lg.map(g => '<span><i style="background:' + g.c + '"></i>' + esc(g.n)
+        + ' <em>' + esc(g.v) + '</em></span>').join('')
+      + '</div></div>'
+    : '<div class="hr-empty" style="padding:12px 0"><span>这一天还没有采样。'
+      + '曲线由巡检每 5 分钟记一笔，今天 03:00 之后才有</span></div>';
+  if (stat) {
+    stat.textContent = '峰值 ' + mb(pSvc) + ' / ' + mb(pApp)
+      + (lastSvc != null ? ' · 现在 ' + mb(lastSvc) : '');
+  }
+  if (foot) {
+    const legacy = d.src === 'legacy' || d.src === 'mixed';
+    const bits = [
+      '<span>' + (d.live_n ? '每 5 分钟一笔 · 今天 ' + d.live_n + ' 笔' : '这一天只有旧账') + '</span>',
+      '<span>moshan = 服务 + Tauri 外壳的驻留内存（RSS）</span>',
+      '<span>看板 = 墨山自己的 WebContent，按 cn.moshan.hub 的缓存目录认亲</span>',
+      '<span>整机 = active + wired + 压缩，走右轴</span>',
+    ];
+    if (legacy) bits.push('<span>旧账（进程.jsonl）只记了 moshan，另外两条从 11-29 03:00 起才有</span>');
+    foot.innerHTML = '<div class="hw-note">' + bits.join('') + '</div>';
+  }
+}
+
 function hwTokN(v) {  const n = Number(v) || 0;
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
   if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';
@@ -14257,10 +14667,13 @@ function renderHW() {
   // 逐日 / 逐时那七张（活跃度 / 分小时 / 屏幕时间 / 提示词分时 / 链接与图片 /
   // 每条 token / 每条耗时）：吃 /api/workstat，一次拉 180 天，七张共用。
   // 只在 Agent 监控页拉 —— 首页和巡检页没这七张卡，不该替它们付这份开销。
-  if (VIEW_PAGE === 'ops') loadHS();
+  if (VIEW_PAGE === 'host') loadHS();
   // 母任务（2026-11-25）：紧挨着 Agent 监控那张，吃 /api/tasks —— 它比 workstat
   // 便宜（增量扫会话库 + 6 秒缓存），但也不必替首页/巡检页拉。
-  if (VIEW_PAGE === 'ops') loadTSK();
+  if (VIEW_PAGE === 'host') loadTSK();
+  // 今天内存曲线（2026-11-29）：一天的桶，5 分钟才一笔，60 秒刷一次足够；
+  // 走巡检的接口，跟 /api/overview 那套不是一条路 —— 中台重启也不该让它空着。
+  if (VIEW_PAGE === 'ops') loadMemDay();
   renderTSK();
   renderHWHour();
   renderHWQuota();
@@ -14318,6 +14731,11 @@ document.addEventListener('click', e => {
   if (hd) { setHWDay(hd.dataset.hwday); return; }
   const pm = e.target.closest('[data-hwpm]');
   if (pm) { setHwpMetric(pm.dataset.hwpm); return; }
+  // 今天内存曲线：‹ › 翻日子；点中间的日期回今天
+  const mdd = e.target.closest('[data-mdd]');
+  if (mdd) { if (!mdd.disabled) mdShift(Number(mdd.dataset.mdd)); return; }
+  const mdt = e.target.closest('#mdDate');
+  if (mdt) { if (MD.date) { MD.date = ''; loadMemDay(true); } return; }
   const mt = e.target.closest('[data-mstab]');
   if (mt) { setMSTab(mt.dataset.mstab); return; }
   const ms = e.target.closest('[data-mssrc]');
@@ -17389,8 +17807,8 @@ function paintHiddenN() {
           + (tag ? '<span class="hp-tag">' + tag + '</span>' : '')
           + '＋ ' + esc(c.dataset.title || c.dataset.card) + '</button>';
       }).join('')
-      + hidApp.map(x => '<button type="button" data-showapp="' + esc(x.id) + '" title="顶栏插件，点回这条里">'
-        + '<span class="hp-tag">插件</span> ＋ ' + esc(x.name) + '</button>').join('')
+      + hidApp.map(x => '<button type="button" data-showapp="' + esc(x.id) + '" title="收起的入口，点一下放回左栏">'
+        + '<span class="hp-tag">入口</span> ＋ ' + esc(x.name) + '</button>').join('')
     : '<span class="hp-empty">全部卡片和插件都在页面上</span>');
 }
 
@@ -17576,7 +17994,7 @@ function enterEdit() {
       ? '↑↓ 挪位置 · 拖四角改大小 · 顺序和尺寸都只记在这一页'
       : '拖卡片换位置 · 拖四边 / 四角改大小 · 按格吸附 · 只记在这一页，首页那份不动')
     : (touch
-      ? '‹ › 挪插件（前三颗留在顶栏）· ↑↓ 调序 · 拖四角改大小 · 工具栏可折成横条/胶囊'
+      ? '‹ › 挪插件 · ↑↓ 调序 · 拖四角改大小 · 工具栏可折成横条/胶囊'
       : '主页是 6 列方格纸 · 拖边/角按格吸附 · 卡片工具里可折成横条 / 胶囊 · 「＋ 空位」留空格');
   paintGrid();
   $('btnLayout').setAttribute('aria-pressed', 'true');
@@ -17600,7 +18018,7 @@ function enterEdit() {
     paintHiddenN();
   }
   saveLayout();
-  // 编辑态要把整排插件露出来（不然只有前三颗，‹ › 没法把后面的挪进前三）
+  // 顶栏那排胶囊已撤（日常、编辑态都不铺），这里只是让左栏跟着换形态并刷新计数
   renderAppBar();
 }
 function exitEdit() {
@@ -17619,7 +18037,8 @@ function exitEdit() {
   [].forEach.call(document.querySelectorAll('.card-tools'), n => n.remove());
   [].forEach.call(document.querySelectorAll('.rsz'), n => n.remove());
   saveLayout();
-  renderAppBar();     // 退出编辑＝回到「顶上只留 3 颗」，把编辑态展开的整排收回去
+  renderAppBar();     // 退出编辑：顶栏一直是那条空带，这里顺手刷左栏与「收起的入口」计数
+  railRender();       // 刚拖过 / 收起过的卡，右边那列按新顺序重排
 }
 
 function moveCard(c, dir) {
@@ -17705,17 +18124,18 @@ const LS_PGSZ = 'dash_pgsize';
 /* 页面视图的键：具名页用 ?v= 的值，「内容页」（?v=more）没有名字，给它 'more' */
 function pageKey() { return VIEW_PAGE || 'more'; }
 const PAGE_SZ = {
-  // 巡检页：机器那几张先上（四格指标 + 机器走势 + 规格 + 磁盘），后面接原来
-  // 「本机工作」那一整套（2026-11-29 并页）。宽度一律 6：它们都是「一条主图 +
-  // 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
+  // 巡检页：只放机器与服务（2026-11-29 晚第二次拆页后剩十一张）。宽度一律 6：
+  // 它们都是「一条主图 + 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
   ops:  { ops: [6, 6], svcgrid: [6, 4], hwkpi: [6, 6], mspec: [6, 7], storm: [3, 5],
-          inspLog: [6, 7], sysmap: [6, 11],
-          // ---- 以下原 PAGE_SZ.host（并页时整段搬过来，数值一个没改）----
-          hostwork: [6, 10], hwtask: [6, 9], hwtok: [6, 7], hwbill: [6, 8],
-          hwproc: [6, 8], pocketwork: [6, 7],
-          hwprm: [6, 5], hwcal: [6, 6], hwhod: [6, 5], hwscreen: [6, 5],
-          hwphr: [6, 5], hwlink: [6, 5], hwptok: [6, 3], hwpsec: [6, 5],
-          hwagent: [6, 5] },
+          inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7] },
+  // Agent 监控页：原 PAGE_SZ.host 那一套（数值一个没改，2026-11-29 并页时搬走过一次，
+  // 现在原样搬回来）。顺序跟 PAGES.host.ids 对齐：谁在跑 → 钱 → 说了什么 → 节奏 → 知识。
+  host: { hostwork: [6, 10], hwtask: [6, 9],
+          hwtok: [6, 7], hwbill: [6, 8],
+          hwptok: [6, 3], hwpsec: [6, 5], hwagent: [6, 5],
+          hwprm: [6, 5], hwphr: [6, 5], hwlink: [6, 5],
+          hwcal: [6, 6], hwhod: [6, 5], hwscreen: [6, 5], hwtime: [6, 5], hwhour: [6, 5],
+          hwstrat: [6, 5], hwindex: [6, 5] },
   // 工作流水：四张全宽高卡（行数按改版前的实测高度**向上取整**，
   // 宁可多出十几像素空白，也不能一进来就少一行、把最后一条裁掉）
   flow: { flowlog: [6, 15], ledger: [6, 8], transfer: [6, 12] },
@@ -18607,50 +19027,27 @@ function renderAppBar() {
   APP_LAYOUT = st;
   APP_LAYOUT.order = appSeq();          // 顺带把已消失的 id（删掉的自定义入口）冲掉
   APP_LAYOUT_READY = true;
-  const cell = (a, bi) => '<button type="button" class="app-b" data-app="' + esc(a.id)
-    + '" data-page="' + esc(a.kind === 'page' ? (a.page || '') : (PAGE_OF[a.id] || '')) + '"'
-    + ' data-bi="' + (bi ? 1 : 0) + '" data-up="' + ((bi ? a.up : a.alive) ? 1 : 0) + '"'
-    + (a.soon ? ' data-soon="1"' : '')
-    + ' title="' + esc(a.soon ? (a.name + ' · 占位，还没做')
-      : (bi ? (a.name + ' · ' + (a.up ? '在线' : '没在线，点一下先启动')) : (a.hint || a.name))) + '">'
-    + appTile(a) + esc(a.name) + '<i class="st"></i></button>';
-  const wrap = (id) => {
-    const e = appEntry(id);
-    if (!e) return '';
-    return '<span class="app-wrap" data-id="' + esc(id) + '" draggable="true">'
-      + cell(e.a, e.bi)
-      + '<span class="app-tools">'
-      + '<button type="button" data-amv="-1" title="往左挪" aria-label="往左挪">‹</button>'
-      + '<button type="button" data-amv="1" title="往右挪" aria-label="往右挪">›</button>'
-      + '<button type="button" data-amv="h" title="从这条里收起来" aria-label="收起来">×</button>'
-      + '</span></span>';
-  };
-  // 顶上那排留几颗（2026-11-27）：左侧列表开着就只留前 APP_BAR_KEEP 颗，其余全在左边。
-  // 收起列表、或在编辑态时恢复整排 —— 编辑态必须看见全部，‹ › 才能把某个挪进前三；
-  // 挪进前三再退出编辑，它就留在条上了。
-  const vis = appSeq().filter(id => APP_LAYOUT.hidden.indexOf(id) < 0);
-  setHTML(bar, vis.slice(0, sideDocked() ? APP_BAR_KEEP : vis.length).map(wrap).join('')
-    + '<button type="button" class="app-b add" id="btnAddApp" title="加一个插件：填名字和端口，或粘一个应用/网址">'
-    + GLYPH.plus + '插件</button>');
-  paintHiddenN();
-  renderSide();                                   // 竖列跟这条同源，一起重绘
-  // 只剩三颗时不会有溢出，就别再挂那个「更多」——挂上去也永远是 0，白占一颗位置
-  if (!sideDocked()) appFit();
-  sideDockLast = sideDocked();                    // 记下当前形态，resize 里只在跨过断点时才重排
-  if ($('appModal') && !$('appModal').hidden) {   // 弹窗开着就跟着一起重排
-    renderAppPick();
-    renderPluginList();
-  }
+  /* 2026-11-29 用户第二次拍板：这条横排里既不放胶囊入口，进「编辑布局」时也不要长回来。
+     entry 一个没少 —— 全在左栏（展开 20 项 / 收起是 64px 图标条），「＋插件」在左栏底部，
+     「收起的入口」在编辑抽屉的池子里（paintHiddenN 写 #hiddenPool），
+     所以这里永远清空，不拿掉任何去处。留一条 46px 的空带（--bar 高度照旧）等新功能。 */
+  bar.innerHTML = '';
+  bar.__sig = '';                    // 清掉内容签名，万一将来 recon 这排不会被「没变」跳过
+  document.body.classList.add('bar-empty');
+  paintHiddenN();                    // 「收起的入口」计数还在编辑抽屉的池子里
+  renderSide();                      // 竖列跟这排同源，一起刷
+  sideDockLast = sideDocked();       // 记下当前形态，resize 里只在跨过断点时才重排
 }
 
 /* ============ 左侧功能列表（2026-11-27）============
    用户原话：「主页一排只留下 3 个，其他全部放到页面左边，可以收起的功能列表，
    跟上面的胶囊可以重复」。
-   这一块只做三件事：① 顶上那排留几颗（APP_BAR_KEEP）；② 把全部入口按「常用 /
-   全部功能」列出来，点一行＝点顶上的药丸（同一个 launchEntry）；③ 记着收没收起。
+   这一块只做三件事：① 「常用」这一组取 appSeq() 的前几个（APP_BAR_KEEP）；
+   ② 把全部入口按「常用 / 全部功能」列出来，点一行＝进那个功能（launchEntry）；
+   ③ 记着收没收起。**2026-11-29 起顶栏那排留空，这里是唯一的入口出处。**
    数据一律从 appSeq()/appEntry() 取 —— 那是顶栏已经在用的同一份，别自建一份
    清单，否则新加的插件只会出现在一边。 */
-const APP_BAR_KEEP = 3;               // 顶上那排留几颗（用户 2026-11-27 定：3）
+const APP_BAR_KEEP = 3;               // 左栏「常用」这一组几颗（2026-11-27 定；顶栏那排已作废）
 const LS_SIDE = 'dash_side';          // '0' = 收起；其它/没有 = 展开
 const LS_SIDE_SEC = 'dash_side_sec';  // {top:0, all:0} = 那一组折起来了
 let sideDockLast = null;              // 上一次算出的「是不是占位的宽屏形态」
@@ -18678,12 +19075,12 @@ function sideToggle(want) {
   try { localStorage.setItem(LS_SIDE, next ? '1' : '0'); } catch (e) { }
   const b = $('btnSide');
   if (b) b.setAttribute('aria-pressed', next ? 'true' : 'false');
-  renderAppBar();                 // 收起 → 顶上那排当场恢复成「全部 + 更多」
-  // 收起后整列消失，得告诉人「东西没丢、在顶上那排 + 这颗按钮能叫回来」
-  if (!next) toast('功能列表收起了：顶上那排恢复成全部，点这颗按钮再展开');
+  renderAppBar();                 // 让左栏跟着换形态（顶栏那条留空，不靠它）
+  // 收起后收成图标窄条（2026-11-29 改）：东西没丢，点图标照样进，悬停出名字
+  if (!next) toast('功能列表收成图标条了：点图标直接进，悬停看名字，点顶端那颗面板图标展开');
 }
 
-/* 一行。图标与状态点的判定跟顶上的药丸一模一样（同一个 appTile、同一套 data-up） */
+/* 一行。图标与状态点的判定跟卡片的工具条同源（同一个 appTile、同一套 data-up） */
 function sideRow(id) {
   const e = appEntry(id);
   if (!e) return '';
@@ -18706,7 +19103,7 @@ function renderSide() {
   if (!box) return;
   const seq = appSeq();
   const vis = seq.filter(id => APP_LAYOUT.hidden.indexOf(id) < 0);
-  const top = vis.slice(0, APP_BAR_KEEP);           // 顶上那排的那几颗
+  const top = vis.slice(0, APP_BAR_KEEP);           // 「常用」那一组
   const rest = seq.filter(id => top.indexOf(id) < 0); // 其余（含手动收起的，标个「收起」）
   const n = $('sideN');
   if (n) n.textContent = seq.length ? seq.length + ' 个' : '';
@@ -18755,8 +19152,22 @@ function renderSide() {
   }
   const mask = $('sideMask');
   if (mask) mask.addEventListener('click', () => document.body.classList.remove('side-open'));
+  // 网页模式：让服务端去 `open` 系统浏览器（WebView 里的 window.open 开不出真浏览器）
+  const web = $('sideWeb');
+  if (web) web.addEventListener('click', async () => {
+    if (web.dataset.busy) return;
+    web.dataset.busy = '1';
+    try {
+      await api('/api/webmode/open', { method: 'POST', body: '{}', timeout: 8000 });
+      toast('已在浏览器里打开工作台：这边关掉窗口，它照样能用');
+    } catch (e) {
+      toast('没打开浏览器：' + ((e && e.message) || '服务没应答'));
+    } finally {
+      setTimeout(() => { delete web.dataset.busy; }, 1500);
+    }
+  });
   const fold = $('sideFold');
-  if (fold) fold.addEventListener('click', () => sideToggle(false));
+  if (fold) fold.addEventListener('click', () => sideToggle());   // 收/展都靠它（2026-11-29：顶栏那颗已不再管左栏，写死 false 就收不回来了）
   const btn = $('btnSide');
   if (btn) btn.addEventListener('click', () => sideToggle());
   const add = $('sideAdd');
@@ -18777,7 +19188,7 @@ function sideBoot() {
   if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false');
   sideDockLast = sideDocked();
 }
-/* 跨过 900px 断点时顶上那排要换形态（三颗 ↔ 整排），只在这个时刻重排，别每次 resize 都动 */
+/* 跨过 900px 断点时左栏形态会变（占位 ↔ 抽屉），只在这个时刻重排，别每次 resize 都动 */
 window.addEventListener('resize', () => {
   clearTimeout(sideBoot._t);
   sideBoot._t = setTimeout(() => {
@@ -18785,6 +19196,148 @@ window.addEventListener('resize', () => {
     renderAppBar();
   }, 160);
 });
+
+/* ============ 右侧「本页卡片」直达（2026-11-29）============
+   用户原话：「整个页面的右边加个可以收起的栏目，放这个页面的卡片直达」。
+   这块只做四件事：① 扫出「当前页看得见的卡」并按屏幕位置排；② 一行一条；
+   ③ 点一行 = focusCard()（跟 ?v=xxx#card=id 那条深链同一个动作：滚过去 + 闪一下）；
+   ④ 滚动时点亮正看着的那张。
+   清单不写死：卡片是同一份 DOM，分页靠 display 开关，「看得见」就等于「属于这一页」。
+   加一张卡、拖一次位置，这里自动跟着变，不用维护第二份表（维护两份是上个坑）。 */
+const LS_RAIL = 'dash_rail';        // '0' = 收成窄条；其它/没有 = 展开
+const RAIL_WIDE = 1181;             // 跟 CSS 里那个断点是同一个数
+let RAIL_LIST = [];                 // [{id, el, row}]：渲染时建好，滚动时只查这张表
+let RAIL_AT = '';                   // 当前点亮的那张
+let railFrame = 0;
+
+function railDrawer() { return window.matchMedia('(max-width:' + (RAIL_WIDE - 1) + 'px)').matches; }
+
+/* 当前页看得见的卡。offsetParent === null 有两种情况：不在这一页（display:none）、
+   被布局收起来了 —— 两种都不该进清单。顺序按屏幕位置排，不按 DOM 顺序：
+   用户拖过的卡，DOM 里的先后和眼睛看到的早就不是一回事了。 */
+function railCards() {
+  const out = [];
+  [].forEach.call(document.querySelectorAll('main .card[data-card]'), c => {
+    if (c.offsetParent === null) return;
+    const r = c.getBoundingClientRect();
+    if (r.height < 2) return;
+    out.push({ id: c.dataset.card, t: (c.dataset.title || '').trim() || c.dataset.card, el: c, x: r.left, y: r.top });
+  });
+  out.sort((a, b) => Math.round(a.y) - Math.round(b.y) || Math.round(a.x) - Math.round(b.x));
+  return out;
+}
+
+function railRender() {
+  const rows = $('railRows'), mini = $('railMini'), n = $('railN');
+  if (!rows) return;
+  const list = railCards();
+  if (n) n.textContent = list.length ? list.length + ' 张' : '';
+  if (mini) {
+    mini.innerHTML = list.length
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h10"/><path d="M4 12h10"/><path d="M4 17.5h7"/><circle cx="18.6" cy="6.5" r="1.5"/><circle cx="18.6" cy="12" r="1.5"/><circle cx="18.6" cy="17.5" r="1.5"/></svg>'
+        + '<span class="rm-t">本页卡片</span><b>' + list.length + '</b>'
+      : '';
+  }
+  const html = list.length
+    ? list.map(c => '<button type="button" class="rail-row" data-rail="' + esc(c.id) + '"'
+      + ' title="点一下滚到「' + esc(c.t) + '」"><i class="rd"></i><span class="rn">' + esc(c.t) + '</span></button>').join('')
+    // 宽屏这一档整列会收掉（rail-empty），只有窄屏的抽屉还能打开，得有句话
+    : '<div class="rail-none">这一页没有卡片</div>';
+  if (rows.dataset.sig !== html) { rows.innerHTML = html; rows.dataset.sig = html; }
+  RAIL_LIST = list.map(c => ({ id: c.id, el: c.el, row: rows.querySelector('[data-rail="' + c.id + '"]') }))
+    .filter(o => o.el && o.row);
+  RAIL_AT = '';
+  // 这一页一张卡都没有（虫巢那种整页舞台）：整列没内容，收掉，别留个空盒子
+  document.body.classList.toggle('rail-empty', !list.length);
+  railMark();
+}
+
+/* 点亮「当前在看的」那张：视口 42% 以上最后一张过了线的是谁。
+   高亮行跑出列表可视区时，只滚 .rail-rows 自己 —— 不去动 body 的滚动，
+   否则 scroll 监听会自己触发自己。 */
+function railMark() {
+  if (!RAIL_LIST.length) return;
+  const mid = window.innerHeight * 0.42;
+  let at = '';
+  RAIL_LIST.forEach(o => { if (o.el.getBoundingClientRect().top <= mid) at = o.id; });
+  if (at === RAIL_AT) return;
+  RAIL_AT = at;
+  RAIL_LIST.forEach(o => o.row.classList.toggle('on', o.id === at));
+  const box = $('railRows'), cur = RAIL_LIST.find(o => o.id === at);
+  if (!box || !cur) return;
+  const rb = box.getBoundingClientRect(), cr = cur.row.getBoundingClientRect();
+  if (cr.top < rb.top + 2) box.scrollTop -= (rb.top + 2 - cr.top);
+  else if (cr.bottom > rb.bottom - 2) box.scrollTop += (cr.bottom - rb.bottom + 2);
+}
+
+/* want 省略＝切换。抽屉档（≤1180）只开关抽屉；宽屏档记进 dash_rail。 */
+function railToggle(want) {
+  if (railDrawer()) {
+    const next = want === undefined ? !document.body.classList.contains('rail-open') : !!want;
+    document.body.classList.toggle('rail-open', next);
+    const b = $('btnRail');
+    if (b) b.setAttribute('aria-pressed', next ? 'true' : 'false');
+    if (next && !RAIL_LIST.length) railRender();
+    return;
+  }
+  const next = want === undefined ? document.body.classList.contains('rail-off') : !!want;
+  document.body.classList.toggle('rail-off', !next);
+  try { localStorage.setItem(LS_RAIL, next ? '1' : '0'); } catch (e) { }
+  const b = $('btnRail');
+  // aria-pressed 记的是「这列现在露着没有」，跟 sideToggle 同一套约定：
+  // 上面那个 next 反过来说才是结果（next＝刚才是不是窄条），所以直接看切换后的类名。
+  if (b) b.setAttribute('aria-pressed', document.body.classList.contains('rail-off') ? 'false' : 'true');
+  if (!next) toast('卡片直达收成了窄条，点顶栏那颗面板图标再展开');
+}
+
+(function bindRail() {
+  const nav = $('cardRail');
+  if (!nav) return;
+  nav.addEventListener('click', e => {
+    const r = e.target.closest('[data-rail]');
+    if (!r) return;
+    if (railDrawer()) railToggle(false);          // 抽屉挡着内容，点完先收
+    focusCard(r.dataset.rail);
+    // focusCard 是平滑滚动，spy 会在半路乱跳；落定后再点亮
+    setTimeout(() => { RAIL_AT = ''; railMark(); }, 460);
+  });
+  const fold = $('railFold');
+  // 这颗在展开态是「收起」、在窄条态是「展开」—— 所以用切换，不写死 false
+  if (fold) fold.addEventListener('click', () => railToggle());
+  const btn = $('btnRail');
+  if (btn) btn.addEventListener('click', () => railToggle());
+  const mask = $('railMask');
+  if (mask) mask.addEventListener('click', () => railToggle(false));
+  const mini = $('railMini');
+  if (mini) mini.addEventListener('click', () => railToggle(true));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.body.classList.contains('rail-open')) railToggle(false);
+  });
+  window.addEventListener('scroll', () => {
+    if (railFrame) return;
+    railFrame = requestAnimationFrame(() => { railFrame = 0; railMark(); });
+  }, { passive: true });
+  window.addEventListener('resize', () => {
+    clearTimeout(railBoot._t);
+    railBoot._t = setTimeout(railRender, 180);
+  });
+})();
+
+/* 首屏就把收没收起定下来（同 sideBoot：晚定会先闪出一整列）。 */
+function railBoot() {
+  if (!$('cardRail')) return;
+  document.body.classList.add('rail-on');
+  let off = false;
+  try { off = localStorage.getItem(LS_RAIL) === '0'; } catch (e) { }
+  document.body.classList.toggle('rail-off', off);
+  const rb = $('btnRail');                       // 首屏就把「露着没有」写准，别让它跟实际反着
+  if (rb) rb.setAttribute('aria-pressed', off ? 'false' : 'true');
+  railRender();
+  // 首屏卡片内容还在填（列表 / 图片回流会让页面重新变高），布局落定后再扫两遍，
+  // 顺序才不会按「当时全是 0 高」的假位置排。
+  setTimeout(railRender, 400);
+  setTimeout(railRender, 1600);
+}
 
 /* ---- 编辑态：插件的挪位 / 收起 / 拖拽 ----
    跟卡片同一套手感，只是没有「大小」——插件是定尺寸的药丸，不提供 ⤢。 */
@@ -19298,10 +19851,20 @@ function pageApp(kind) {
    agenttasks 现在连卡都不是了（并进本机工作卡当第四档视图），留在这里只为把服务端
    扫出来的那颗旧药丸继续压住，否则点进去是空页。 */
 const PAGE_CHILD = ['ledger', 'transfer', 'agenttasks'];
-function renderApps() {
+/* APPS 这一段是「全局导航」的唯一数据源：左栏、顶上药丸、我的应用卡都吃它。
+   paint=false 时只灌数据不动左栏 —— renderApps 随后自己会 renderAppBar（内含 renderSide）。 */
+function syncAppsNav(paint) {
   const A = (S && S.apps) || {};
   APPS.builtin = [pageApp('flow')].concat((A.builtin || []).filter(a => PAGE_CHILD.indexOf(a.id) < 0));
+  // 「Agent 监控」这一页不需要另造一个页面型 app：服务端本来就下发一条 id=hostwork 的
+  // builtin（名字就叫 Agent 监控），PAGE_OF[hostwork] = 'host' 会把它带到这一页、
+  // 并让左栏那一行亮着。再 unshift 一条 pageApp('host') 只会让左栏多出同名第二条。
   APPS.custom = A.custom || [];
+  if (paint !== false) renderSide();
+}
+
+function renderApps() {
+  syncAppsNav(false);
   renderAppBar();
 
   const card = document.querySelector('.card[data-card="apps"]');
@@ -19508,7 +20071,7 @@ async function launchEntry(id, isBuiltin) {
 let appTimer = null;
 
 /* 弹窗顶部那排「插件清单」：按「小工具 / 内置插件 / 其他插件 / 外部应用」四档铺开，
-   点一下加回顶栏；已经在顶栏的点一下反过来跳到那颗药丸（顺带闪一下）。
+   点一下放回左栏；已经在左栏的点一下反过来跳到那一行（顺带闪一下）。
 
    分档只认服务端给的 a.group，前端不猜 —— 猜出来的分档，用户看一眼没法解释。
    卡片自报的 data-tool 一律是小工具（写了 data-tool-group="other" 的除外）；
@@ -19528,7 +20091,7 @@ function renderAppPick() {
   const rows = APPS.builtin.map(a => ({ a: a, bi: true, g: a.ext ? 'third' : (a.group === 'tool' ? 'tool' : (a.group === 'other' ? 'other' : 'plugin')) }))
     .concat(APPS.custom.map(a => ({ a: a, bi: false, g: 'ext' })));
   const offN = rows.filter(r => hid.indexOf(r.a.id) >= 0).length;
-  tag.textContent = offN ? offN + ' 个收起了' : '都在顶栏';
+  tag.textContent = offN ? offN + ' 个收起了' : '都在左栏';
   tag.className = 'md-n' + (offN ? ' hot' : '');
   box.innerHTML = APP_GROUPS.map(([g, name, hint]) => {
     const list = rows.filter(r => r.g === g);
@@ -19539,7 +20102,7 @@ function renderAppPick() {
         const on = hid.indexOf(r.a.id) < 0;
         const soon = !!r.a.soon;
         const tip = soon ? '「' + r.a.name + '」先占个位，还没做'
-          : (on ? '「' + r.a.name + '」已在顶栏，点一下跳到它' : '点一下把「' + r.a.name + '」加回顶栏');
+          : (on ? '「' + r.a.name + '」在左栏，点一下跳到它' : '点一下把「' + r.a.name + '」放回左栏');
         return '<button type="button" class="am-c" data-pick="' + esc(r.a.id) + '"'
           + ' data-on="' + (on ? 1 : 0) + '"' + (soon ? ' data-soon="1"' : '')
           + ' title="' + esc(tip) + '">'
@@ -19549,11 +20112,14 @@ function renderAppPick() {
   }).join('');
 }
 
+/* 从「＋插件」里点一个已在左栏的入口：滚到它、闪一下。
+   顶栏那排胶囊 2026-11-29 撤了（日常和编辑态都不铺），所以闪的是左栏那一行；
+   左栏收起成 64px 图标条时也能闪（行还在，只是没名字）。 */
 function flashEntry(id) {
-  const bar = $('appBar');
-  const w = bar && bar.querySelector('.app-wrap[data-id="' + id + '"]');
+  if (document.body.classList.contains('side-off')) sideToggle(true);   // 收着就先展开，否则用户看不见
+  const w = document.querySelector('.side-row[data-side="' + id + '"]');
   if (!w) return;
-  try { w.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) { }
+  try { w.scrollIntoView({ block: 'nearest' }); } catch (e) { }
   w.classList.remove('flash'); void w.offsetWidth; w.classList.add('flash');
   setTimeout(() => w.classList.remove('flash'), 1300);
 }
@@ -19596,10 +20162,10 @@ if ($('appPickList')) {
     const ent = appEntry(id);
     if (!ent) { toast('这个插件已经不在了'); renderAppPick(); return; }
     if (ent.a.soon) { toast('「' + ent.a.name + '」先占个位，还没做'); return; }
-    if (b.dataset.on === '0') {          // 收起的：加回顶栏，弹窗留着方便连着加几颗
-      appShow(id);                        // appShow → renderAppBar → 顺手重排这一排
-      toast('已加回顶栏：' + ent.a.name);
-    } else {                             // 在顶栏的：关窗跳过去
+    if (b.dataset.on === '0') {          // 收起的：放回左栏，弹窗留着方便连着加几颗
+      appShow(id);                        // appShow → renderAppBar → 顺手重排左栏
+      toast('已放回左栏：' + ent.a.name);
+    } else {                             // 已经在左栏的：关窗跳过去
       closeAppModal();
       setTimeout(() => flashEntry(id), 220);
     }
@@ -19991,7 +20557,7 @@ function openAppModal(tab) {
   $('plName').value = ''; $('plPort').value = ''; $('plUrl').value = '';
   $('plCmd').value = '';
   $('plRes').className = 'md-res';
-  $('plRes').textContent = '加完立刻进顶栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。';
+  $('plRes').textContent = '加完立刻进左栏，不用重启口袋。清单存在 _工作台/plugins.json，也能手改。';
   // 第三方插件那页
   $('extText').value = ''; EXT_DRAFT = null;
   $('extRes').className = 'md-res';
@@ -20054,7 +20620,7 @@ $('appText').addEventListener('input', () => {
   }, 400);
 });
 
-/* 加一个本机插件：只写 plugins.json，服务端不用重启，刷新数据就出现在顶栏。
+/* 加一个本机插件：只写 plugins.json，服务端不用重启，刷新数据就出现在左栏。
    校验放在服务端（_norm_plugin），前端只挡「啥都没填」这一种。 */
 $('plSave').addEventListener('click', async () => {
   const body = {
@@ -20820,19 +21386,31 @@ const MORE = VIEW_MORE;           // 见文件开头：v=more 在读 TOKEN 那�
    每个功能仍然有自己的胶囊（顶栏药丸），点进去就是这一页 + 滚到它那张卡。 */
 const PAGES = {
   flow: { title: '工作流水', ids: ['flowlog', 'ledger', 'transfer'] },
-  // 「本机工作」这一页 2026-11-29 撤销。入口（左栏 / 药丸）早就删了，卡还挂在一张
-  // 进不去的页上 —— 于是「进程消耗」这些卡等于人间蒸发。整批并进巡检页：两页本来
-  // 答的就是同一件事（这台机器还撑得住吗 / 谁在吃内存），并在一起比拆两页更合理。
-  // 原 host 的十九张卡按原顺序接在巡检九张之后。
-  // 机器指标（hwkpi）2026-11-21 从本机工作挪到巡检：它答的是「机器还撑得住吗」，
-  // 跟服务的死活是同一个问题。机器规格（mspec）2026-11-21 新增：巡检要说得清
-  // 「这是台什么机器、上面装了些什么」。
-  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
-        // ---- 以下原属「本机工作」页 ----
-        'hostwork', 'hwtask', 'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
+  /* Agent 监控（2026-11-29 第二次拆页，用户点的名）：
+     上午刚把「本机工作」那批卡并进巡检，晚上看下来还是不对 —— 那一页上半答
+     「这台机器还撑得住吗」，下半答「我在拿 agent 干什么」，两套数据源
+     （/api/overview 与 /api/pulse）、二十多张全宽卡，一页要滚二十屏。
+     按「机器」和「agent」重新切开：
+       · 这一页只记 agent 的账 —— 谁在跑 / 说了什么 / 花了多少 token / 花了多少钱 /
+         什么时候在干 / 知识攒在哪个空间；
+       · 巡检只答机器与服务的死活。
+     进程消耗留在巡检（它说的是内存，不是 agent），中台在做的事也留在巡检。 */
+  host: { title: 'Agent 监控', ids: [
+        // 谁在跑 / 任务
+        'hostwork', 'hwtask',
+        // 钱与 token
+        'hwtok', 'hwbill', 'hwptok', 'hwpsec', 'hwagent',
+        // 说了什么
         'hwprm', 'hwphr', 'hwlink',
-        'hwptok', 'hwpsec', 'hwagent', 'hwtok', 'hwbill',
-        'hwstrat', 'hwindex', 'hwproc', 'pocketwork'] },
+        // 什么时候在干 / 节奏
+        'hwcal', 'hwhod', 'hwscreen', 'hwtime', 'hwhour',
+        // 知识攒在哪
+        'hwstrat', 'hwindex'] },
+  // 巡检只留「这台机器 / 上面跑的东西」。机器指标（hwkpi）2026-11-21 从本机工作挪到
+  // 巡检：它答的是「机器还撑得住吗」，跟服务的死活是同一个问题。机器规格（mspec）
+  // 2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」。
+  ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
+        'hwproc', 'hwmemday', 'pocketwork'] },
   /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
      软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
      中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。
@@ -20845,12 +21423,13 @@ const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  hostwork: 'ops', ops: 'ops', inspect: 'ops',  // inspect 是顶栏那颗「巡检」的 id
+  host: 'host', hostwork: 'host',                // Agent 监控这一页（含它那张总卡）
+  ops: 'ops', inspect: 'ops',                    // inspect 是顶栏那颗「巡检」的 id
   nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };
 
 const CARD_GO = {
-  pocketwork: 'pocket', hostwork: 'page:ops', collect: 'gallery', read: 'reader',
+  pocketwork: 'pocket', hostwork: 'page:host', collect: 'gallery', read: 'reader',
   ops: 'page:ops', media: 'media', llmcost: 'llmcost',
   todo: null, event: null, diary: null, memo: null, ledger: 'page:flow',
   transfer: 'page:flow',
@@ -21050,6 +21629,20 @@ function buildMorePage() {
       localStorage.setItem('dash_pgsz_host_moved', '1');
     }
   } catch (e) { /* 存档坏了就按默认尺寸 */ }
+  // 2026-11-29 晚上又拆回两页了：并页那会儿把 host 的尺寸整段合进了 ops，
+  // 现在按卡 id 搬回 host 那一份 —— 用户拖出来的高度不能因为一次拆页退回默认。
+  try {
+    if (!localStorage.getItem('dash_pgsz_host_split')) {
+      const all = readJSON(LS_PGSZ, null) || {};
+      const op = all.ops || {};
+      const hs = all.host || (all.host = {});
+      PAGES.host.ids.forEach(id => {
+        if (op[id]) { if (!hs[id]) hs[id] = op[id]; delete op[id]; }
+      });
+      writeJSON(LS_PGSZ, all);
+      localStorage.setItem('dash_pgsz_host_split', '1');
+    }
+  } catch (e) { /* 存档坏了就按默认尺寸 */ }
   const savedSz = pageSizes(pageKey()) || {};
   ids.forEach(id => {
     const c = document.querySelector('[data-card="' + id + '"]');
@@ -21144,6 +21737,7 @@ applyHWTab();                     // 花费 / 用量 的选中态与显隐（本
 applyPKTab();                     // 口袋卡 任务 / 脚本 同上
 if (MORE || VIEW_PAGE) { buildMorePage(); }
 else { applyLayout(); homeGate(); settlePos(); initCardSw(); }
+railBoot();         // 卡片搬完 / 摆好之后再扫右边那列（页面视图的卡是 buildMorePage 搬的）
 applyWlView();      // 视图按钮的选中态先定下来，别等数据回来才跳
 applyWhView();
 loadAll();
