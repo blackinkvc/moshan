@@ -539,7 +539,10 @@ fn run_script(m: &Value) -> (String, String) {
 }
 
 fn find_launcher(root: &Path) -> String {
-    for name in ["run.command", "start.command", "run.sh", "run.bat", "start.bat"] {
+    // 顺序要和 pluginctl 的 LAUNCHERS 一致：装配台认哪个，中台就认哪个。
+    // 两边不一致的话，同一个包会出现「装配台跑得起来、中台点了没反应」。
+    // 这一组名字也是 Swift / Go / Rust 插件包的入口（壳脚本直接 exec 编译产物）。
+    for name in ["run.command", "start.command", "run.sh", "start.sh", "run.bat", "start.bat"] {
         if root.join(name).is_file() {
             return name.to_string();
         }
@@ -817,6 +820,59 @@ fn prune_history(root: &Path, pid: &str, keep: usize) {
     }
 }
 
+/// 从插件清单拼出侧栏那一行（`plugins.json` 的一条）。
+///
+/// 抽出来是因为现在有两条落地的路：从包解开、从 GitHub 拉（pluginctl 解）。
+/// 两条路各拼一份 row，迟早有一边少个字段，界面上就是「装上了但点开是空的」。
+fn row_from_manifest(dest: &Path, m: &Value) -> Value {
+    let pid = s_of(m.get("id"));
+    let launcher = find_launcher(dest);
+    let port = util::i64_of(m.get("port"));
+    let url = {
+        let u = s_of(m.get("url"));
+        if u.is_empty() && port != 0 {
+            format!("http://127.0.0.1:{port}/")
+        } else {
+            u
+        }
+    };
+    let mut row = Map::new();
+    row.insert("id".into(), sv(&pid));
+    row.insert("name".into(), m.get("name").cloned().unwrap_or(Value::Null));
+    row.insert("version".into(), m.get("version").cloned().unwrap_or(Value::Null));
+    row.insert("url".into(), sv(&url));
+    row.insert("port".into(), if port != 0 { json!(port) } else { Value::Null });
+    row.insert(
+        "cmd".into(),
+        sv(&if launcher.is_empty() { String::new() } else { format!("{PLUG_DIR}/{pid}/{launcher}") }),
+    );
+    row.insert("glyph".into(), {
+        let g = s_of(m.get("glyph"));
+        sv(if g.is_empty() { "plugin" } else { &g })
+    });
+    row.insert("note".into(), m.get("note").cloned().unwrap_or_else(|| sv("")));
+    row.insert("group".into(), {
+        let g = s_of(m.get("group"));
+        sv(if g.is_empty() { "other" } else { &g })
+    });
+    row.insert("svc_name".into(), m.get("name").cloned().unwrap_or(Value::Null));
+    row.insert("pack".into(), json!(true));
+    row.insert("repo".into(), m.get("repo").cloned().unwrap_or_else(|| sv("")));
+    row.insert("data_env".into(), m.get("data_env").cloned().unwrap_or_else(|| sv("")));
+    row.insert("data_default".into(), m.get("data_default").cloned().unwrap_or_else(|| sv("")));
+    row.insert("entry".into(), m.get("entry").cloned().unwrap_or_else(|| sv("")));
+    row.insert("ping".into(), m.get("ping").cloned().unwrap_or_else(|| sv("")));
+    row.insert("platforms".into(), m.get("platforms").cloned().unwrap_or_else(|| json!([])));
+    row.insert("update".into(), m.get("update").cloned().unwrap_or_else(|| obj(vec![])));
+    row.insert("installed_at".into(), sv(&util::now_iso()));
+    Value::Object(row.into_iter().filter(|(_, v)| !util::is_blank(v)).collect())
+}
+
+/// 出错时的统一回话：200 + `{ok:false, error}`，前端只认这一个形状。
+fn bad(msg: impl Into<String>) -> Response {
+    Json(obj(vec![("ok", json!(false)), ("error", sv(&msg.into()))])).into_response()
+}
+
 fn install_tree(
     cfg: &Value,
     pack_root: &Path,
@@ -993,47 +1049,10 @@ fn install_tree(
         warnings.push(format!("端口 {port} 现在有东西在跑 —— 如果就是它自己，正常；不是的话换一个"));
     }
 
-    let mut row = Map::new();
-    row.insert("id".into(), sv(&pid));
-    row.insert("name".into(), m.get("name").cloned().unwrap_or(Value::Null));
-    row.insert("version".into(), m.get("version").cloned().unwrap_or(Value::Null));
-    let url = {
-        let u = s_of(m.get("url"));
-        if u.is_empty() && port != 0 {
-            format!("http://127.0.0.1:{port}/")
-        } else {
-            u
-        }
-    };
-    row.insert("url".into(), sv(&url));
-    row.insert("port".into(), if port != 0 { json!(port) } else { Value::Null });
-    row.insert(
-        "cmd".into(),
-        sv(&if launcher.is_empty() { String::new() } else { format!("{PLUG_DIR}/{pid}/{launcher}") }),
-    );
-    row.insert("glyph".into(), {
-        let g = s_of(m.get("glyph"));
-        sv(if g.is_empty() { "plugin" } else { &g })
-    });
-    row.insert("note".into(), m.get("note").cloned().unwrap_or_else(|| sv("")));
-    row.insert("group".into(), {
-        let g = s_of(m.get("group"));
-        sv(if g.is_empty() { "other" } else { &g })
-    });
-    row.insert("svc_name".into(), m.get("name").cloned().unwrap_or(Value::Null));
-    row.insert("pack".into(), json!(true));
-    row.insert("repo".into(), m.get("repo").cloned().unwrap_or_else(|| sv("")));
-    row.insert("data_env".into(), m.get("data_env").cloned().unwrap_or_else(|| sv("")));
-    row.insert("data_default".into(), m.get("data_default").cloned().unwrap_or_else(|| sv("")));
-    row.insert("entry".into(), m.get("entry").cloned().unwrap_or_else(|| sv("")));
-    row.insert("ping".into(), m.get("ping").cloned().unwrap_or_else(|| sv("")));
-    row.insert("platforms".into(), m.get("platforms").cloned().unwrap_or_else(|| json!([])));
-    row.insert("update".into(), m.get("update").cloned().unwrap_or_else(|| obj(vec![])));
-    row.insert("installed_at".into(), sv(&util::now_iso()));
-    if url.is_empty() && port == 0 {
+    let row_v = row_from_manifest(&dest, m);
+    if s_of(row_v.get("url")).is_empty() && port == 0 {
         warnings.push("包里没写 port / url —— 装上了，但顶栏点它没有页面".into());
     }
-    let row_v = Value::Object(row.into_iter().filter(|(_, v)| !util::is_blank(v)).collect());
     match upsert_row(cfg, &row_v) {
         Ok(_) => {}
         Err(e) => return err(format!("插件文件装好了，但 plugins.json 写不进去：{e}")),
@@ -1541,6 +1560,79 @@ pub async fn install_path_api(
         Ok(v) => Json(v).into_response(),
         Err(e) => Json(obj(vec![("ok", json!(false)), ("error", sv(&e.0))])).into_response(),
     }
+}
+
+/// 从 GitHub 装一份。
+///
+/// 拉包、解包、写 `installed_at` 全交给 `tools/pluginctl.py install --lane live` ——
+/// 装配台装到本机走的是同一条命令，只是 `--lane dev`。装插件只有一份实现，
+/// 两边装出来的东西才会一模一样（目录结构、清单字段、历史目录都一致）。
+///
+/// 仓库在哪看 `_工作台/store.json` 的 `repo`（pluginctl index 抄过来的那份）。
+/// 仓库不在这台机器上就报错，不偷偷改成「从网上拉一份可能过期的」。
+pub async fn install_github_api(
+    State(ctx): CtxState,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Option<Json<Value>>,
+) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let b = body_obj(body);
+    let id = s_of(b.get("id")).trim().to_string();
+    if id.is_empty() {
+        return bad("要给一个 id");
+    }
+    let Some(repo) = store_repo(&ctx.cfg) else {
+        return bad("找不到插件仓库：_工作台/store.json 里没有 repo —— 先在装配台点一次「重生成索引」");
+    };
+    let tool = repo.join("tools").join("pluginctl.py");
+    if !tool.is_file() {
+        return bad(format!("仓库里没有 tools/pluginctl.py：{}", repo.display()));
+    }
+    let out = match std::process::Command::new("python3")
+        .arg(&tool)
+        .args(["install", &id, "--lane", "live"])
+        .current_dir(&repo)
+        .env("PYTHONUNBUFFERED", "1")
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) => return bad(format!("跑不起来 python3：{e}")),
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    if !out.status.success() {
+        let msg = if stderr.trim().is_empty() { stdout.clone() } else { stderr };
+        return bad(format!("装不上：{}", trunc(msg.trim(), 600)));
+    }
+
+    // pluginctl 最后一行是机器读的 JSON，里面带落点；从落点读清单再登记。
+    let dest = stdout
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with('{'))
+        .and_then(|l| serde_json::from_str::<Value>(l).ok())
+        .and_then(|v| v.get("dir").and_then(|x| x.as_str()).map(PathBuf::from))
+        .unwrap_or_else(|| plugins_dir(&ctx.cfg).join(&id));
+    let m = match util::read_json(&dest.join(MANIFEST)) {
+        Some(v) => v,
+        None => return bad(format!("装好了但读不到清单：{}", dest.join(MANIFEST).display())),
+    };
+    let row = row_from_manifest(&dest, &m);
+    if let Err(e) = upsert_row(&ctx.cfg, &row) {
+        return bad(format!("插件文件装好了，但 plugins.json 写不进去：{e}"));
+    }
+    Json(obj(vec![
+        ("ok", json!(true)),
+        ("id", sv(&id)),
+        ("plugin", row),
+        ("dir", sv(&dest.to_string_lossy())),
+        ("origin", sv("github")),
+        ("log", sv(stdout.trim())),
+    ]))
+    .into_response()
 }
 
 pub async fn uninstall(

@@ -54,6 +54,7 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/pack/install-files", post(pack::install_files_api))
         .route("/api/pack/install-url", post(pack::install_url_api))
         .route("/api/pack/install-path", post(pack::install_path_api))
+        .route("/api/pack/install-github", post(pack::install_github_api))
         .route("/api/pack/uninstall", post(pack::uninstall))
         .route("/api/pack/upgrade", post(pack::upgrade))
         // ---- OCR + 心跳（3 条）

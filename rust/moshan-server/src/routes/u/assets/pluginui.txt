@@ -543,9 +543,10 @@
 
   /* ---------- 仓库（装配台那个 git 仓库） ----------
      索引是装配台 `tools/pluginctl.py index` 抄到 _工作台/store.json 的那份，
-     服务端在 /api/pack/list 里顺带返回。为什么不在页面里直接读 GitHub：
-     中台跑在 127.0.0.1 上，跨源取 raw 会被 CORS 挡；而且仓库本来就在这台机器上，
-     断网也该能装。GitHub 那份留给「别的电脑」—— 地址列在这儿，方便对人说。 */
+     服务端在 /api/pack/list 里顺带返回。装的来源是仓库 main 分支上的包，
+     装的动作交给 pluginctl（跟装配台装到本机同一条命令，只是 --lane live）——
+     所以「中台装的」和「装配台装的」是同一个包、同一套解包规则，只是落在各自的根。 */
+
   function instOf(id) {
     for (var i = 0; i < HAVE.length; i++) if (HAVE[i].id === id) return HAVE[i];
     return null;
@@ -561,7 +562,8 @@
     }
     src.innerHTML = '仓库：<code>' + esc(STORE.repo || '?') + '</code>'
       + (STORE.updated_at ? ' · 索引于 ' + esc(String(STORE.updated_at).slice(0, 16).replace('T', ' ')) : '')
-      + (STORE.repo_url ? ' · <a href="' + esc(STORE.repo_url) + '" target="_blank" rel="noopener">GitHub</a>' : '');
+      + (STORE.repo_url ? ' · <a href="' + esc(STORE.repo_url) + '" target="_blank" rel="noopener">GitHub</a>' : '')
+      + '<br>装的时候从仓库 main 分支取包，落进 <code>_插件/&lt;id&gt;</code>；装配台那份落在它自己的目录，两份互不覆盖。';
 
     var cats = STORE.categories || [];
     var seen = {};
@@ -599,19 +601,13 @@
     if (!id) return;
     var p = (STORE.plugins || []).filter(function (x) { return x.id === id; })[0];
     if (!p) return;
-    // 优先用打好的包（跟装配台「装进中台」送的是同一个文件），没有包才从源码目录装。
-    var rel = p.pack || p.path;
-    var dir = STORE.repo && rel ? (STORE.repo.replace(/\/+$/, '') + '/' + rel) : '';
     var logEl = $('mpk-store-log');
-    if (!dir) {
-      logEl.className = 'mpk-log on bad';
-      logEl.textContent = '这份索引里没有仓库路径（旧版本 index 生成的），重建一次索引再来。';
-      return;
-    }
     b.disabled = true; b.textContent = '装着…';
     logEl.className = 'mpk-log on';
-    logEl.textContent = '正在从 ' + dir + ' 装…';
-    api('/api/pack/install-path', { method: 'POST', body: JSON.stringify({ path: dir }) })
+    logEl.textContent = '正在从仓库 main 分支取 ' + (p.name || id) + ' v' + (p.version || '?') + ' 的包…';
+    // 装的动作交给 pluginctl（跟装配台装到本机同一条命令，只是 --lane live）：
+    // 拉包、解包、写 installed_at、挪旧版进 .history，全都只有那一份实现。
+    api('/api/pack/install-github', { method: 'POST', body: JSON.stringify({ id: id }) })
       .then(function (r) {
         if (!r.ok) {
           b.disabled = false; b.textContent = '安装';
@@ -621,10 +617,10 @@
         }
         var nm = (r.plugin && (r.plugin.name || r.plugin.id)) || id;
         logEl.className = 'mpk-log on ok';
-        logEl.textContent = (r.upgraded ? '已更新 ' : '已装 ') + nm + ' v' + ((r.plugin && r.plugin.version) || '')
-          + '\n程序目录：' + (r.dir || '')
-          + '\n它现在开着的话，重启一次才用上新代码。';
-        say((r.upgraded ? '已更新 ' : '已装 ') + nm);
+        logEl.textContent = '已装 ' + nm + ' v' + ((r.plugin && r.plugin.version) || '')
+          + '\n落点：' + (r.dir || '')
+          + '\n它现在开着的话，重启一次才用上新代码。装配台那份没动。';
+        say('已装 ' + nm);
         loadHave();
         try { if (typeof loadAll === 'function') loadAll(); } catch (e2) { }
       })
