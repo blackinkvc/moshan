@@ -1,6 +1,6 @@
 import AppKit
 
-/// 主界面装配：左栏 + 主区，一本 Hub 一份 BoardStore，数据变了就重画。
+/// 主界面装配：左栏 + 主区 + 右栏（卡片抽屉），一本 Hub 一份 BoardStore，数据变了就重画。
 /// 注意：**这里没有任何 WebView** —— P0 那个壳里嵌的网页已经拿掉了。
 @MainActor
 final class MainViewController: NSViewController {
@@ -9,13 +9,19 @@ final class MainViewController: NSViewController {
     private let store = BoardStore()
     private let sidebar = SidebarView()
     private let board = BoardArea()
+    private let rail = CardRail()
+    private let railDivider = NSView()
+    private var railWidth: NSLayoutConstraint!
+    private var railOpen = true
 
     /// 托盘要跟着「连上没连上」变色，这里把状态透出去
     var onHubChange: ((Bool) -> Void)?
     var isHubOnline: Bool { hub.status.isOnline }
 
     override func loadView() {
-        let root = NSView()
+        // 根视图必须带初始尺寸：`contentViewController` 会拿它的 frame 定窗口大小，
+        // 给个 zero 的话窗口会被 Auto Layout 的 fittingSize 缩成 720 宽（三栏挤成一团）。
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1360, height: 880))
         root.wantsLayer = true
         root.layer?.backgroundColor = T.page.cgColor
         view = root
@@ -35,10 +41,17 @@ final class MainViewController: NSViewController {
         divider.layer?.backgroundColor = T.line.cgColor
         divider.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [sidebar, divider, board] as [NSView] {
+        railDivider.wantsLayer = true
+        railDivider.layer?.backgroundColor = T.line.cgColor
+        railDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        for v in [sidebar, divider, board, railDivider, rail] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
+
+        railWidth = rail.widthAnchor.constraint(equalToConstant: T.railWidth)
+
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: view.topAnchor),
@@ -51,9 +64,26 @@ final class MainViewController: NSViewController {
             divider.widthAnchor.constraint(equalToConstant: 1),
 
             board.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            board.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             board.topAnchor.constraint(equalTo: view.topAnchor),
-            board.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            board.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            railDivider.leadingAnchor.constraint(equalTo: board.trailingAnchor),
+            railDivider.topAnchor.constraint(equalTo: view.topAnchor),
+            railDivider.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            railDivider.widthAnchor.constraint(equalToConstant: 1),
+
+            rail.leadingAnchor.constraint(equalTo: railDivider.trailingAnchor),
+            rail.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            rail.topAnchor.constraint(equalTo: view.topAnchor),
+            rail.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            railWidth,
+
+            // 下面这两条是「窗口自己缩成一团」的解药：AppKit 会按约束把窗口
+            // 缩到能撑住内容的最小尺寸（实测一路 1360 → 919 → 716），
+            // 而我们的约束全是下限，等于没有下限。把主区的最小尺寸写死，
+            // 它就只能缩到这里为止 —— 也顺便成了窗口的合理最小尺寸。
+            board.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
+            board.heightAnchor.constraint(greaterThanOrEqualToConstant: 800)
         ])
     }
 
@@ -72,21 +102,65 @@ final class MainViewController: NSViewController {
             guard let self, self.store.boards.count > 1 else { return }
             self.store.delete(b.id)
         }
-        sidebar.onOpenApp = { app in Self.open(app) }
-        sidebar.onWebMode = {
-            if let url = MoshanConfig.load().dashURL { NSWorkspace.shared.open(url) }
+        sidebar.onOpenApp = { [weak self] app in
+            guard let self else { return }
+            // 掉线的插件要先让中台拉起来；起来之后刷一次，左栏的灰点才会变绿
+            AppLauncher.open(app, in: self.view.window) { [weak self] in
+                Task { await self?.hub.refresh() }
+            }
         }
+        sidebar.onWebMode = { [weak self] in self?.openWeb() }
 
         board.onAddCards = { [weak self] in self?.presentAddCards() }
-        board.onRefresh = { [weak self] in
-            Task { await self?.hub.refresh() }
-        }
+        board.onRefresh = { [weak self] in Task { await self?.hub.refresh() } }
+        board.onToggleRail = { [weak self] in self?.toggleRail() }
+        board.onOpenWeb = { [weak self] in self?.openWeb() }
+        board.onSettings = { SettingsWindow.shared.show() }
         board.needsRender = { [weak self] in self?.render() }
+
+        rail.onAdd = { [weak self] id in
+            guard let self else { return }
+            self.store.add(id, to: self.store.active)
+        }
+        rail.onRemove = { [weak self] id in
+            guard let self else { return }
+            self.store.remove(id, from: self.store.active)
+        }
+    }
+
+    // MARK: - 右栏开合
+
+    /// 宽度约束动画：200ms 里把 208 滑成 0，主区自己跟着变宽
+    /// （BoardArea.layout 里会看到列数跨过断点，再重排一次网格）。
+    private func toggleRail() {
+        railOpen.toggle()
+        let open = railOpen
+        if open { rail.alphaValue = 0; railDivider.alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            railWidth.animator().constant = open ? T.railWidth : 0
+            rail.animator().alphaValue = open ? 1 : 0
+            railDivider.animator().alphaValue = open ? 1 : 0
+            view.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func openWeb() {
+        // 过渡口：网页版本身还是网页，暂时只能交给浏览器。
+        // 等插件逐个原生化完，这颗按钮就该整个删掉（那时候没有「网页版」这回事了）。
+        if let url = MoshanConfig.load().dashURL { NSWorkspace.shared.open(url) }
     }
 
     func refreshFromMenu() {
         Task { await hub.refresh() }
     }
+
+    /// 自测用：进调整模式（验证手柄是否常显）
+    func selfTestAdjust() { board.toggleAdjust() }
+
+    /// 自测用：每张卡的手柄可见度
+    func selfTestReport() -> String { board.debugGripReport() }
 
     private func render() {
         sidebar.render(boards: store.boards,
@@ -95,21 +169,22 @@ final class MainViewController: NSViewController {
                        status: hub.status,
                        lastRefresh: hub.lastRefresh)
         board.render(hub: hub, store: store)
+        rail.render(store: store)
         onHubChange?(hub.status.isOnline)
     }
 
     // MARK: - 打开插件
 
-    private static func open(_ app: AppEntry) {
-        var target: URL?
-        if let host = app.host, !host.isEmpty, let port = app.port {
-            target = URL(string: "http://\(host):\(port)")
-        } else if let port = app.port, port > 0 {
-            var path = app.url ?? "/"
-            if !path.hasPrefix("/") { path = "/" + path }
-            target = URL(string: "http://127.0.0.1:\(port)\(path)")
+    /// 自检入口（见 AppDelegate 的 `--probe`），只在命令行验证时用
+    func probeOpen(_ id: String) {
+        let all = hub.builtin + hub.custom
+        guard let app = all.first(where: { $0.id == id }) else {
+            try? "没有这个插件：\(id)".write(toFile: "/tmp/probe.log", atomically: true, encoding: .utf8)
+            return
         }
-        if let target { NSWorkspace.shared.open(target) }
+        let line = "\(app.name) up=\(app.up ?? false) url=\(app.url ?? "") port=\(app.port.map(String.init) ?? "-") target=\(AppLauncher.address(app)?.absoluteString ?? "nil")"
+        try? line.write(toFile: "/tmp/probe.log", atomically: true, encoding: .utf8)
+        AppLauncher.open(app, in: view.window) {}
     }
 
     // MARK: - 加卡片

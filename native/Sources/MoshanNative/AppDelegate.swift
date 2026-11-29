@@ -16,9 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var tray: Tray!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.applyStoredAppearance()      // 先把外观定下来，第一帧就是对的
         buildMenu()
         buildWindow()
         buildTray()
+        SettingsWindow.shared.onAppearanceChange = { [weak self] in self?.rebuildMain() }
 
         host = ServiceHost()
         host.onChange = { [weak self] state in
@@ -34,8 +36,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
+
         host.bootUp()
         Hub.log("启动本体：AppKit 界面 + 服务托管（\(host.state.short)）")
+
+        // 自测口子：MOSHAN_SELFTEST=1 时进调整模式 + 弹设置面板，各抓一张图后退出。
+        // 只在这个环境变量下跑，正常启动什么都不做。
+        if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self else { return }
+                self.main.selfTestAdjust()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    self.snap(self.window, "/tmp/self-board.png")
+                    try? self.main.selfTestReport().write(toFile: "/tmp/self-grips.txt", atomically: true, encoding: .utf8)
+                    SettingsWindow.shared.show()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        self.snap(SettingsWindow.shared.debugWindow, "/tmp/self-settings.png")
+                        if let sw = SettingsWindow.shared.debugWindow, let cv = sw.contentView {
+                            let s = "window=\(sw.frame)\ncontent=\(cv.frame)\nmin=\(sw.minSize)\n"
+                            try? s.write(toFile: "/tmp/self-size.txt", atomically: true, encoding: .utf8)
+                        }
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+
+        // 自检探针：直接执行二进制带参数（`open --args` 在这台机器上传不进来，实测 argv 只有可执行路径）：
+        //   ~/Applications/MoshanNative.app/Contents/MacOS/MoshanNative --probe reader
+        // 用来验证「点插件」整条链路 —— 合成点击事件拿不到辅助功能权限，只能这样走一遍。
+        // 只认命令行参数，正常双击/开机自启时零副作用。
+        let args = CommandLine.arguments
+        var probe: String?
+        if let i = args.firstIndex(of: "--probe"), i + 1 < args.count { probe = args[i + 1] }
+        if let env = ProcessInfo.processInfo.environment["MOSHAN_PROBE"], !env.isEmpty { probe = env }
+        if let probe {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                self?.main.probeOpen(probe)
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -61,33 +100,117 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func buildWindow() {
         let rect = NSRect(x: 0, y: 0, width: 1360, height: 880)
+        // fullSizeContentView：内容一直铺到窗口顶上，红绿灯浮在侧栏底色上。
+        // 不这么做的话，标题栏是一条独立的灰色带，跟下面的白界面硬切成两层 ——
+        // 网页版没有这条带，切回原生版第一眼就是「这不是原来那个东西」。
         window = NSWindow(
             contentRect: rect,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "墨山"
-        window.titlebarAppearsTransparent = false
-        window.titleVisibility = .visible
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.delegate = self
-        window.minSize = NSSize(width: 920, height: 620)
+        // 1180 = 左栏 244 + 主区至少两列 + 右栏 208 + 两道分隔线。再窄就只能单列，
+        // 一列 385pt 的卡片连「待办」都排不下，不如不让拖到那么窄。
+        window.minSize = NSSize(width: 1180, height: 680)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         main = MainViewController()
-        window.contentViewController = main
-        if !window.setFrameUsingName("MoshanNativeMain") {
+        // 用 contentView 而不是 contentViewController：后者会自动把自己的
+        // fittingSize 当成 preferredContentSize，窗口被一路拉回到「约束能撑住的最小宽度」
+        // （实测 1360 → 925 → 716，三栏挤成一团）。挂 contentView 就不会有这套自动尺寸。
+        _ = main.view          // 触发 loadView + viewDidLoad
+        window.contentView = main.view
+        // contentView 一旦开了 Auto Layout（translates = false），窗口就会跟着「约束能撑住的最小尺寸」
+        // 自己缩，minSize 也拦不住。这里明确关掉，让窗口的 frame 说话。
+        window.contentView?.translatesAutoresizingMaskIntoConstraints = true
+        window.contentView?.autoresizingMask = [.width, .height]
+        // 存档名带个版本号：旧版存过 721 宽的尺寸，而 `setFrameAutosaveName` 的恢复是
+        // 延迟到窗口首次上屏时做的，会把后面所有的兜底纠正都盖掉（现场就是「怎么调都还是窄的」）。
+        // 换一个新名字 = 干净的起点；往后有 minSize 兜着，用户也拖不到那么窄。
+        window.setFrameAutosaveName("MoshanNativeMain2")
+        if !window.setFrameUsingName("MoshanNativeMain2") {
             window.center()
         }
-        window.setFrameAutosaveName("MoshanNativeMain")
+        // 恢复的窗口如果比两列门槛还窄、或者跑到屏幕外，就重摆一次。
+        // 用户把窗口拖窄过一次之后，autosave 会一直记着那个尺寸 —— 下次打开就只剩一列，
+        // 看着像「右边的内容没了」，其实是窗口太窄被降级成单列。
+        if let screen = window.screen ?? NSScreen.main {
+            let vis = screen.visibleFrame
+            var f = window.frame
+            var moved = false
+            if f.width < 1180 { f.size.width = min(1360, vis.width - 40); moved = true }
+            if f.height < 700 { f.size.height = min(880, vis.height - 40); moved = true }
+            if !vis.contains(f) {
+                f.origin = NSPoint(x: vis.midX - f.width / 2, y: vis.midY - f.height / 2)
+                moved = true
+            }
+            if moved { window.setFrame(f, display: false) }
+        }
     }
 
     private func showWindow() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+
+        // 挂 contentViewController 之后，AppKit 会拿 view 的 fittingSize 反过来缩窗口
+        // （单列布局的固有宽度只有 700 出头，重启后窗口就一直是那么窄）。
+        // 显示完再钉一次尺寸，之后 autosave 记的就是这个宽度。
+        if window.frame.width < 1180 || window.frame.height < 700 {
+            var f = window.frame
+            f.size.width = max(f.width, 1360)
+            f.size.height = max(f.height, 880)
+            window.setFrame(f, display: true)
+        }
     }
 
     // MARK: - 菜单栏
+
+    /// 启动/切换时按存档套外观
+    private static func applyStoredAppearance() {
+        switch UserDefaults.standard.string(forKey: SettingsWindow.appearanceKey) ?? "system" {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
+
+    @objc private func openSettings() {
+        SettingsWindow.shared.show()
+    }
+
+    /// 自测用：把某个窗口抓成 PNG（只抓自己的窗口，不需要屏幕录制权限）
+    private func snap(_ win: NSWindow?, _ path: String) {
+        guard let win else { return }
+        let id = CGWindowID(win.windowNumber)
+        guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, id,
+                                               [.boundsIgnoreFraming, .bestResolution]) else { return }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// 外观切换后整块重建主界面。
+    /// 各处 `layer.backgroundColor = T.page.cgColor` 存的是 CGColor 快照，不会跟着 appearance 变，
+    /// 只让 PanelView 自己 repaint 的话，会出现「卡片变深、窗口底还是浅的」这种半截状态。
+    /// 状态都在 UserDefaults 和 Hub 里，重建一遍代价很小。
+    private func rebuildMain() {
+        guard window != nil else { return }
+        let m = MainViewController()
+        m.onHubChange = { [weak self] online in
+            guard let self else { return }
+            self.tray.update(service: self.host.state, online: online)
+            if !online { self.host.recoverIfNeeded() }
+        }
+        _ = m.view
+        m.view.translatesAutoresizingMaskIntoConstraints = true
+        m.view.autoresizingMask = [.width, .height]
+        main = m
+        window.contentView = m.view
+    }
 
     private func buildTray() {
         tray = Tray()
@@ -184,6 +307,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "关于墨山", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let settingsItem = appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏墨山", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
