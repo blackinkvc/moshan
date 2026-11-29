@@ -180,8 +180,7 @@ body.v-more main{
 /* .more-wrap 退成 display:contents：卡片重新变成 main 的网格项，
    data-w（1~6 列）和 --hcell（几行）照旧生效，跟首页同一张方格纸 */
 body.v-more .more-wrap{display:contents}
-body.v-more .more-hero,
-body.v-more .page-tabs{grid-column:1/-1}
+body.v-more .more-hero{grid-column:1/-1}
 /* 窄屏收列：`body.v-more main` 权重比通用那段 `main{...}` 高，
    不加这里的话 420px 宽还硬排 6 列（每列 52px，字全挤成竖条） */
 @media (max-width:1180px){
@@ -214,18 +213,9 @@ body[data-page="ops"] .app-b[data-page="ops"]{
   font-size:11.5px;color:var(--tx3);margin-left:auto;
   min-width:0;max-width:72%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-@media(max-width:760px){.more-hero .mn{display:none}}   /* 窄屏下面已经有同一份胶囊了 */
-/* 页内一级/二级胶囊：页面之间切换、以及「工作流水」里那几个功能 */
-.page-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 14px}
-.page-tabs .pt{
-  display:inline-flex;align-items:center;height:26px;padding:0 11px;border-radius:999px;
-  border:1px solid var(--line);background:var(--card);color:var(--tx2);
-  font-size:12px;font-weight:580;text-decoration:none;white-space:nowrap;
-}
-.page-tabs .pt:hover{border-color:var(--pri-line);background:var(--pri-soft);color:var(--pri)}
-.page-tabs .pt.on{background:var(--pri-soft);border-color:var(--pri-line);color:var(--pri)}
-.page-tabs .pt.sub{font-weight:520;opacity:.9}
-.page-tabs .pt-sep{width:1px;height:16px;background:var(--line);margin:0 4px;flex:0 0 auto}
+@media(max-width:760px){.more-hero .mn{display:none}}   /* 窄屏只留标题，别把一行挤成两行 */
+/* 页内那排胶囊（.page-tabs）2026-11-29 删了 —— 换页、本页卡片各自有左栏 / 右栏，
+   页头下面再挂一排同义入口只会把标题挤下去。 */
 /* 整页内嵌的页（虫巢思维，2026-11-29）：页壳/标签/回工作台都跟别的页一样，
    中间那块就是插件本体 —— 它自己有一套界面，重画一遍只会变成两份不同步的实现。 */
 .more-emb{grid-column:1/-1;display:flex;flex-direction:column;

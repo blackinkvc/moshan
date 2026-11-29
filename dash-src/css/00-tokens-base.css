@@ -290,9 +290,9 @@ body.booting [data-card].fold::after{display:none}
    为什么占 body 的 padding-left、而不把 main 塞进一个 flex 容器：
    卡片那套网格算的是 main 自己的宽（--gpad / gstepx / 吸附），换父容器会把
    格线、拖拽吸附、尺寸气泡一起弄歪。padding 只挪位置，不动 main 的度量。 */
-body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
+body{--side-w:0px;--railw:244px;padding-left:0;padding-right:0;transition:padding-left .2s var(--ease),padding-right .2s var(--ease)}
 .side{
-  position:fixed;left:0;top:0;bottom:0;width:244px;z-index:19;
+  position:fixed;left:0;top:0;bottom:0;width:var(--railw);z-index:19;
   display:flex;flex-direction:column;
   background:color-mix(in srgb,var(--card) 60%,var(--bg));
   border-right:1px solid var(--line);
@@ -342,6 +342,18 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
 .side-row[data-up="0"] .st{background:var(--tx3);opacity:.45}
 .side-row[data-soon="1"]{color:var(--tx3)}
 .side-row[data-soon="1"] .st{display:none}
+/* 编辑态：这一列只改「序」，不改「大小」（2026-11-29）
+   行是定宽定高的一条，给它缩放手柄就不叫列表了。所以只让 Y 走：
+   touch-action:none 把触摸滚动让给拖动，不然手指一按先滚再拖，抓不住。 */
+body.editing .side-row{cursor:grab;touch-action:none}
+body.editing .side-row:hover{box-shadow:inset 0 0 0 1px var(--pri-line)}
+.side-row.side-dragging{
+  z-index:60;pointer-events:none;border-radius:8px;
+  background:var(--card);color:var(--pri);font-weight:620;
+  box-shadow:0 10px 26px rgba(16,20,40,.18),0 0 0 1px var(--pri-line);
+}
+.side-ph{border-radius:8px;background:var(--pri-soft);box-shadow:inset 0 0 0 1.5px var(--pri-line)}
+body.side-sorting{cursor:grabbing}
 .side-f{flex:0 0 auto;padding:8px 4px 2px;margin-top:6px;border-top:1px solid var(--line)}
 .side-f button{
   width:100%;height:30px;display:flex;align-items:center;justify-content:center;gap:5px;
@@ -352,7 +364,7 @@ body{--side-w:0px;padding-left:0;transition:padding-left .2s var(--ease)}
 .side-f button svg{width:12px;height:12px}
 .side-mask{display:none}
 @media (min-width:901px){
-  body:not(.side-off){--side-w:244px;padding-left:244px}
+  body:not(.side-off){--side-w:var(--railw);padding-left:var(--railw)}
   /* 收起＝整条消失、顶上那排复得全量（renderSide/renderAppBar 会跟着重排） */
   body.side-off .side{display:none}
 }

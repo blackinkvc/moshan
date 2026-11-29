@@ -737,11 +737,11 @@ function enterEdit() {
   const touch = window.matchMedia('(hover:none)').matches || window.innerWidth <= 760;
   $('ebT').textContent = pg
     ? (touch
-      ? '↑↓ 挪位置 · 拖四角改大小 · 顺序和尺寸都只记在这一页'
-      : '拖卡片换位置 · 拖四边 / 四角改大小 · 按格吸附 · 只记在这一页，首页那份不动')
+      ? '↑↓ 挪位置 · 拖四角改大小 · 左栏可上下拖 · 只记在这一页'
+      : '拖卡片换位置 · 拖四边 / 四角改大小 · 左栏条目上下拖改序 · 只记在这一页')
     : (touch
-      ? '‹ › 挪插件（前三颗留在顶栏）· ↑↓ 调序 · 拖四角改大小 · 工具栏可折成横条/胶囊'
-      : '主页是 6 列方格纸 · 拖边/角按格吸附 · 卡片工具里可折成横条 / 胶囊 · 「＋ 空位」留空格');
+      ? '‹ › 挪插件（前三颗留在顶栏）· ↑↓ 调序 · 拖四角改大小 · 左栏可上下拖'
+      : '主页是 6 列方格纸 · 拖边/角按格吸附 · 左栏条目上下拖改序 · 「＋ 空位」留空格');
   paintGrid();
   $('btnLayout').setAttribute('aria-pressed', 'true');
   // 空位 / 插件卡片 / 收起的卡 都是首页的概念，这一页用不上
@@ -766,6 +766,7 @@ function enterEdit() {
   saveLayout();
   // 编辑态要把整排插件露出来（不然只有前三颗，‹ › 没法把后面的挪进前三）
   renderAppBar();
+  sideSortOn();          // 左栏条目：只能上下挪，没有尺寸这一档
 }
 function exitEdit() {
   if (!editing) return;
@@ -782,6 +783,7 @@ function exitEdit() {
   cancelResize();
   [].forEach.call(document.querySelectorAll('.card-tools'), n => n.remove());
   [].forEach.call(document.querySelectorAll('.rsz'), n => n.remove());
+  sideSortOff();      // 没有编辑态就没有拖序：正常点一行是「打开」，不是「抓着」
   saveLayout();
   renderAppBar();     // 退出编辑＝回到「顶上只留 3 颗」，把编辑态展开的整排收回去
 }

@@ -298,24 +298,10 @@ function buildMorePage() {
   hero.innerHTML = '<span class="mt">' + esc(title) + '</span>'
     + '<span class="mn" title="' + esc(sub) + '">' + esc(sub) + '</span>';
   main.insertBefore(hero, main.firstChild);
-  if (VIEW_PAGE) {
-    // 页面这一级 + 本页里的功能，各自一颗胶囊：不用回首页再点一次
-    const tabs = document.createElement('div');
-    tabs.className = 'page-tabs';
-    tabs.innerHTML = Object.keys(PAGES).map(k =>
-      '<a class="pt' + (k === VIEW_PAGE ? ' on' : '') + '" href="' + esc(pageHref(k)) + '">'
-      + esc(PAGES[k].title) + '</a>').join('')
-      + (VIEW_PAGE === 'flow'
-        ? '<span class="pt-sep"></span>'
-          + PAGES.flow.ids.map(id => {
-            const c = wrap.querySelector('[data-card="' + id + '"]');
-            const nm = c ? (c.dataset.title || id) : id;
-            if (nm === PAGES.flow.title) return '';      // 页名已经是一级胶囊了，别重复
-            return '<a class="pt sub" href="#card=' + esc(id) + '">' + esc(nm) + '</a>';
-          }).join('')
-        : '');
-    hero.after(tabs);
-  }
+  // 页头下面那排胶囊（页面 + 本页卡片）2026-11-29 拆了：用户原话「所有页面
+  // 这里面的胶囊入口都不要了」。理由也站得住 —— 换页在左栏「功能」里有、在顶上
+  // 那排也有，本页的卡片在右栏「本页卡片」里有，这排是三份里最挤的一份。
+  // 深链 #card=xxx 仍然照旧（下面那个 hashchange 监听没动）。
   // 整页内嵌的页（虫巢思维）：没有卡可搬，铺一块占满画面的舞台
   const emb = (VIEW_PAGE && PAGES[VIEW_PAGE].embed) ? embedPageBlock(VIEW_PAGE) : null;
   // 页脚（数据根 / 导出备份）要留在最下面：插在它前面，不然会跑到十张卡上头
