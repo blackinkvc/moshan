@@ -623,7 +623,23 @@ final class IconTile: PanelView {
 
     required init?(coder: NSCoder) { fatalError("no nib") }
 
-    override func mouseDown(with event: NSEvent) { action() }
+    /// 按下→松开才触发。**不能在 mouseDown 里直接做**：那颗齿轮走的是「开设置窗口」，
+    /// mouseDown 一开窗，紧随其后的 mouseUp 会落回主窗口，AppKit 顺手把主窗口
+    /// makeKey 并提到最前 —— 设置窗口刚露脸就被 1360×880 的主窗口整个盖掉，
+    /// 用户看到的就是「闪一下就没了」。
+    private var pressed = false
+
+    override func mouseDown(with event: NSEvent) { pressed = true }
+
+    override func mouseUp(with event: NSEvent) {
+        guard pressed else { return }
+        pressed = false
+        let p = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(p) else { return }
+        // 再让一拍：AppKit 处理这次点击时可能顺手调了窗口顺序（makeKey 之类），
+        // 等它做完再开窗，开出来的就压在最上面。
+        DispatchQueue.main.async { [weak self] in self?.action() }
+    }
 
     override func mouseEntered(with event: NSEvent) {
         hovering = true

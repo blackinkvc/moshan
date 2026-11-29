@@ -85,6 +85,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 设置窗口探针：开窗后连采几次状态，判断「闪一下就没」到底是关了、还是被主窗口盖了
+        if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] != nil {
+            var log = ""
+            func note(_ tag: String) {
+                let w = SettingsWindow.shared.debugWindow
+                let f = w?.frame ?? .zero
+                // 顺序里越靠前离用户越近；设置面板不在第一位就说明被盖了
+                let z = w.flatMap { ws in NSApp.orderedWindows.firstIndex(of: ws) } ?? -1
+                log += "\(tag) vis=\(w?.isVisible ?? false) key=\(w?.isKeyWindow ?? false) "
+                log += "z=\(z)/\(NSApp.orderedWindows.count) f=\(Int(f.width))x\(Int(f.height))\n"
+                try? log.write(toFile: "/tmp/settings-probe.txt", atomically: true, encoding: .utf8)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                note("before ")
+                SettingsWindow.shared.show()
+                note("after  ")
+            }
+            // MOSHAN_SETTINGS_PROBE=steal：模拟旧版「mouseDown 开窗、紧接着 mouseUp
+            // 把主窗口提到最前」那一下（这是「闪一下就没了」的复现口子）
+            if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] == "steal" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.25) { [weak self] in
+                    self?.window?.makeKeyAndOrderFront(nil)
+                    note("steal  ")
+                }
+            }
+            for t in [3.4, 4.0, 5.0, 7.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { note("t+\(t) ") }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) {
+                self.snap(SettingsWindow.shared.debugWindow, "/tmp/probe-settings.png")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.6) { NSApp.terminate(nil) }
+        }
+
         // 左栏收起（64px 图标条）自测：收起 → 截图 → 展开 → 截图 → 退出
         if ProcessInfo.processInfo.environment["MOSHAN_SIDEFOLD"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in

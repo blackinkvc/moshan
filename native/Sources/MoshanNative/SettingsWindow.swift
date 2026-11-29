@@ -31,17 +31,25 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     func show() {
         if window == nil { build() }
         syncControls()
-        window?.center()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        guard let w = window else { return }
+        // App 已经在前台时别再 activate 一遍：新系统里这一下会让 App 重新
+        // 整理窗口顺序，主窗口一被提到前面，设置面板就只剩「闪一下」。
+        // 顺序也有讲究：先激活、再开窗，否则激活那一下会把 key 抢回主窗口。
+        if !NSApp.isActive {
+            if #available(macOS 14, *) { NSApp.activate() }
+            else { NSApp.activate(ignoringOtherApps: true) }
+        }
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        // 无论刚才谁在最前，面板都再压一次，并明确拿回 key（不然后面点分段控件要点两下）
+        w.orderFrontRegardless()
+        w.makeKey()
         // AppKit 第一次上屏时会按内容把窗口往回缩（实测 540 → 237），
         // 所以上屏之后再钉一次。用 setFrame 而不是 setContentSize：
         // 后者在这次的时序里被布局覆盖了，前者是直接改 frame。
-        if let w = window {
-            let h = max(360, w.frame.height)
-            w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y, width: 540, height: h),
-                       display: true)
-        }
+        let h = max(360, w.frame.height)
+        w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y, width: 540, height: h),
+                   display: true)
     }
 
     /// 每次打开都按存档摆一遍：外面（托盘/别处）改过的话，别显得没生效
