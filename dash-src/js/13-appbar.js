@@ -453,6 +453,15 @@ function railCards() {
     if (r.height < 2) return;
     out.push({ id: c.dataset.card, t: (c.dataset.title || '').trim() || c.dataset.card, el: c, x: r.left, y: r.top });
   });
+  // 页面视图：被 × 拿掉的卡也进清单（排最后），点一下加回这一页 ——
+  // 不然「拿掉」就是单向的，用户只能去翻 localStorage 才能找回（2026-11-29 晚）。
+  if (!isHome()) {
+    pageHide(pageKey()).forEach(id => {
+      if (out.some(o => o.id === id)) return;
+      const c = document.querySelector('main [data-card="' + id + '"]');
+      out.push({ id: id, t: (c && (c.dataset.title || '').trim()) || id, el: c, x: 0, y: 1e9, off: true });
+    });
+  }
   out.sort((a, b) => Math.round(a.y) - Math.round(b.y) || Math.round(a.x) - Math.round(b.x));
   return out;
 }
@@ -461,21 +470,29 @@ function railRender() {
   const rows = $('railRows'), mini = $('railMini'), n = $('railN');
   if (!rows) return;
   const list = railCards();
-  if (n) n.textContent = list.length ? list.length + ' 张' : '';
+  const onN = list.filter(c => !c.off).length;
+  const offN = list.length - onN;
+  // 有被拿掉的卡时写成「17/20 张」：一眼看出这页原本几张、现在摆了几张
+  if (n) n.textContent = onN ? (offN ? onN + '/' + list.length + ' 张' : onN + ' 张') : '';
   if (mini) {
     mini.innerHTML = list.length
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h10"/><path d="M4 12h10"/><path d="M4 17.5h7"/><circle cx="18.6" cy="6.5" r="1.5"/><circle cx="18.6" cy="12" r="1.5"/><circle cx="18.6" cy="17.5" r="1.5"/></svg>'
-        + '<span class="rm-t">本页卡片</span><b>' + list.length + '</b>'
+        + '<span class="rm-t">本页卡片</span><b>' + onN + '</b>'
       : '';
   }
   const html = list.length
-    ? list.map(c => '<button type="button" class="rail-row" data-rail="' + esc(c.id) + '"'
-      + ' title="点一下滚到「' + esc(c.t) + '」"><i class="rd"></i><span class="rn">' + esc(c.t) + '</span></button>').join('')
+    ? list.map(c => c.off
+      // 被 × 拿掉的：点一下加回，不滚（它现在压根不在页面上）
+      ? '<button type="button" class="rail-row off" data-rail="' + esc(c.id) + '" data-off="1"'
+        + ' title="点一下把「' + esc(c.t) + '」加回这一页"><i class="rd"></i><span class="rn">'
+        + esc(c.t) + '</span><i class="rp">＋</i></button>'
+      : '<button type="button" class="rail-row" data-rail="' + esc(c.id) + '"'
+        + ' title="点一下滚到「' + esc(c.t) + '」"><i class="rd"></i><span class="rn">' + esc(c.t) + '</span></button>').join('')
     // 宽屏这一档整列会收掉（rail-empty），只有窄屏的抽屉还能打开，得有句话
     : '<div class="rail-none">这一页没有卡片</div>';
   if (rows.dataset.sig !== html) { rows.innerHTML = html; rows.dataset.sig = html; }
-  RAIL_LIST = list.map(c => ({ id: c.id, el: c.el, row: rows.querySelector('[data-rail="' + c.id + '"]') }))
-    .filter(o => o.el && o.row);
+  RAIL_LIST = list.map(c => ({ id: c.id, el: c.el, off: !!c.off, row: rows.querySelector('[data-rail="' + c.id + '"]') }))
+    .filter(o => o.row && (o.el || o.off));
   RAIL_AT = '';
   // 这一页一张卡都没有（虫巢那种整页舞台）：整列没内容，收掉，别留个空盒子
   document.body.classList.toggle('rail-empty', !list.length);
@@ -489,7 +506,7 @@ function railMark() {
   if (!RAIL_LIST.length) return;
   const mid = window.innerHeight * 0.42;
   let at = '';
-  RAIL_LIST.forEach(o => { if (o.el.getBoundingClientRect().top <= mid) at = o.id; });
+  RAIL_LIST.forEach(o => { if (o.off || !o.el) return; if (o.el.getBoundingClientRect().top <= mid) at = o.id; });
   if (at === RAIL_AT) return;
   RAIL_AT = at;
   RAIL_LIST.forEach(o => o.row.classList.toggle('on', o.id === at));
@@ -526,6 +543,12 @@ function railToggle(want) {
   nav.addEventListener('click', e => {
     const r = e.target.closest('[data-rail]');
     if (!r) return;
+    // 带「＋」的那几行＝本页被拿掉的卡，这一下是加回来，不是滚过去
+    if (r.dataset.off === '1') {
+      if (railDrawer()) railToggle(false);        // 加回来是要看它，抽屉别挡着
+      showPageCard(r.dataset.rail);
+      return;
+    }
     if (railDrawer()) railToggle(false);          // 抽屉挡着内容，点完先收
     focusCard(r.dataset.rail);
     // focusCard 是平滑滚动，spy 会在半路乱跳；落定后再点亮

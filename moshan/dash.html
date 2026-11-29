@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-29w">
+<meta name="moshan-page" content="2026-11-29x">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -535,6 +535,15 @@ body.side-sorting{cursor:grabbing}
 .rail-row .rd{width:5px;height:5px;border-radius:50%;background:var(--tx3);flex:0 0 auto;opacity:.55}
 .rail-row.on .rd{background:var(--pri);opacity:1;box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent)}
 .rail-row .rn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 本页被 × 拿掉的卡（2026-11-29 晚）：右栏照样列着，空心点 + 右侧「＋」，点一下加回。
+   不用删除线 —— 那看着像「这张已经废了」，它只是暂时没摆。 */
+.rail-row.off{color:var(--tx3)}
+.rail-row.off .rd{background:transparent;box-shadow:inset 0 0 0 1.3px currentColor;opacity:.55}
+.rail-row.off .rn{opacity:.85}
+.rail-row.off .rp{margin-left:6px;font-style:normal;font-size:11px;color:var(--pri);opacity:.7;flex:0 0 auto}
+.rail-row.off:hover{background:var(--pri-soft);color:var(--pri)}
+.rail-row.off:hover .rd{opacity:.9}
+.rail-row.off:hover .rp{opacity:1}
 .rail-none{padding:10px 9px;color:var(--tx3);font-size:12px;line-height:1.6}
 .rail-mini{display:none;cursor:pointer}
 .rail-mask{display:none}
@@ -565,6 +574,11 @@ body.side-sorting{cursor:grabbing}
   /* 编辑态让位：格子纸按 main 自己的宽量，别因为右边多一列而变窄 */
   body.editing.rail-on,body.editing.rail-off{padding-right:0}
   body.editing .rail{display:none}
+  /* 例外：页面视图里的 × 是把卡「收进右栏」（那行变成点一下加回），
+     编辑态要是看不见右栏，这个按钮就等于单向删除 —— 所以这一页编辑时留着它。 */
+  body.v-more.editing.rail-on{padding-right:var(--railw)}
+  body.v-more.editing.rail-off{padding-right:46px}
+  body.v-more.editing.rail-on .rail,body.v-more.editing.rail-off .rail{display:flex}
   /* 这一页没有卡（虫巢那种整页舞台）就别留空盒子 */
   body.rail-empty.rail-on,body.rail-empty.rail-off{padding-right:0}
   body.rail-empty .rail{display:none}
@@ -18237,18 +18251,21 @@ function setFold(c, mode, silent) {
   if (!silent) saveLayout();
 }
 
-function addCardTools(c, onlyMove) {
+function addCardTools(c) {
   if (c.querySelector('.card-tools')) return;
   // 普通卡挂在 .card-h 右端；今日卡没有卡头，工具挂到顶上那行日期（.td-meta）——
   // 那一行的系统胶囊是 margin-left:auto，工具接在它后面就落在最右，跟前几张卡对得上。
-  // 页面视图（onlyMove）只给上下挪：那一页没有「收起」这回事。
+  // 页面视图以前不给 ×（「收起一张等于留个洞」），2026-11-29 晚用户要了：
+  // 同一个按钮，主页＝收起（加回走「＋ 加卡片」），页面视图＝从这页拿掉（右栏加回）。
   const h = c.querySelector('.card-h') || c.querySelector('.td-meta'); if (!h) return;
   const t = document.createElement('div');
   t.className = 'card-tools';
+  const home = isHome();
+  const xTip = home ? '收起这张卡' : '从这一页拿掉（右栏「本页卡片」里能加回来）';
   // 形态切换不在工具条里：那是卡头那颗图标（常驻，不用进编辑态）
   t.innerHTML = '<button type="button" data-mv="-1" title="上移" aria-label="上移">↑</button>'
     + '<button type="button" data-mv="1" title="下移" aria-label="下移">↓</button>'
-    + (onlyMove ? '' : '<button type="button" data-mv="h" title="收起这张卡" aria-label="收起这张卡">×</button>');
+    + '<button type="button" data-mv="h" title="' + xTip + '" aria-label="' + (home ? '收起这张卡' : '从这一页拿掉') + '">×</button>';
   h.appendChild(t);
 }
 
@@ -18264,8 +18281,8 @@ function enterEdit() {
   const touch = window.matchMedia('(hover:none)').matches || window.innerWidth <= 760;
   $('ebT').textContent = pg
     ? (touch
-      ? '↑↓ 挪位置 · 拖四角改大小 · 左栏可上下拖 · 只记在这一页'
-      : '拖卡片换位置 · 拖四边 / 四角改大小 · 左栏条目上下拖改序 · 只记在这一页')
+      ? '↑↓ 挪位置 · × 从这页拿掉 · 拖四角改大小 · 左栏可上下拖 · 只记在这一页'
+      : '拖卡片换位置 · × 从这页拿掉（右栏能加回） · 拖四边 / 四角改大小 · 左栏条目上下拖改序 · 只记在这一页')
     : (touch
       ? '‹ › 挪插件 · ↑↓ 调序 · 拖四角改大小 · 左栏可上下拖'
       : '主页是 6 列方格纸 · 拖边/角按格吸附 · 左栏条目上下拖改序 · 「＋ 空位」留空格');
@@ -18278,9 +18295,9 @@ function enterEdit() {
     // 用户要的是「跟主页一样能拖」，那就把拖拽 + ↑↓ 都装上：
     //   · draggable 走 HTML5 DnD（桌面），顺序存进 dash_pgorder；
     //   · ↑↓ 是触屏 / 键盘的兜底 —— 手机上没有 DnD 这回事。
-    // × （从这页拿掉）不给：这一页的卡片是「这一页的脸」，收起一张等于留个洞。
+    // × （从这页拿掉）2026-11-29 晚给回来了：拿掉的记进 dash_pghide，右栏能点回来。
     [].forEach.call(document.querySelectorAll('.more-wrap > [data-card]'), c => {
-      addCardTools(c, true);
+      addCardTools(c);
       addResize(c);
     });
   } else {
@@ -18318,8 +18335,10 @@ function exitEdit() {
 
 function moveCard(c, dir) {
   if (dir === 'h') {
+    // 页面视图的 ×＝「这一页不摆它」，得进名单，否则刷新就全回来（等于按钮没实装）
+    if (!isHome()) { hidePageCard(c); return; }
     c.style.display = 'none';
-    if (isHome()) { delete POS[c.dataset.card]; applyPositions(false); }
+    delete POS[c.dataset.card]; applyPositions(false);
   } else if (isHome() && POS[c.dataset.card]) {
     /* 显式坐标之后，↑↓ 不能再靠「换 DOM 位置」—— DOM 顺序已经不决定版面了。
        改成「跟上下最近那张换格子」，没有就自己挪一格。触屏和键盘走这条。 */
@@ -18460,6 +18479,55 @@ function savePageOrder() {
   const all = readJSON(LS_PGORD, null) || {};
   all[pageKey()] = ids;
   writeJSON(LS_PGORD, all);
+}
+/* ---- 页面视图「从本页拿掉」的名单（2026-11-29 晚）----
+   用户原话：「删除卡片的按钮没了，删除是指卡片不放到这个页面，也可以在右边加回来」。
+   以前页面视图故意不给 ×（当时的注释是「收起一张等于留个洞」），所以这里补上：
+   拿掉的 id 按页记在 dash_pghide，进门时就不摆回 wrap；右栏「本页卡片」照样列出来，
+   点一下加回末尾。跟 dash_pgorder / dash_pgsize 一个德行，只影响这一页。 */
+const LS_PGHIDE = 'dash_pghide';
+function pageHide(page) {
+  const all = readJSON(LS_PGHIDE, null);
+  const a = all && all[page];
+  return Array.isArray(a) ? a : [];
+}
+function savePageHide(page, ids) {
+  const all = readJSON(LS_PGHIDE, null) || {};
+  if (ids.length) all[page] = ids; else delete all[page];
+  writeJSON(LS_PGHIDE, all);
+}
+/* × 落到这里：记名单 → 挪出 wrap 并藏起来 → 右栏跟着刷新（那一行就地变成「点一下加回」）。
+   挪出 wrap 而不是只 display:none：savePageOrder 数的是 `.more-wrap > [data-card]`，
+   留在里面会把「已经拿掉」的卡继续写进这一页的顺序。卡片不能真删 —— 右栏加回时
+   还要按 id 找它，所以挂到 main 末尾藏着就行。 */
+function hidePageCard(c) {
+  const id = c.dataset.card, page = pageKey();
+  const ids = pageHide(page);
+  if (ids.indexOf(id) < 0) ids.push(id);
+  savePageHide(page, ids);
+  c.style.display = 'none';
+  const main = document.querySelector('main');
+  if (main && c.parentElement !== main) main.appendChild(c);
+  railRender();
+  toast('已从这页拿掉「' + ((c.dataset.title || '').trim() || id) + '」—— 右栏「本页卡片」里点一下能加回来');
+}
+/* 右栏那一行点下来的逆操作：从名单里删掉，卡片按本页存档的尺寸摆回末尾 */
+function showPageCard(id) {
+  const page = pageKey();
+  savePageHide(page, pageHide(page).filter(x => x !== id));
+  const c = document.querySelector('[data-card="' + id + '"]');
+  const wrap = document.querySelector('.more-wrap');
+  if (c && wrap) {
+    c.style.display = '';
+    const d = (pageSizes(page) || {})[id] || pageDefSize(page, id);
+    c.dataset.w = String(d[0]);
+    c.dataset.h = String(d[1]);
+    c.style.setProperty('--hcell', c.dataset.h);
+    if (editing) { addCardTools(c); addResize(c); }
+    wrap.appendChild(c);          // 加回落在这页最下面，想挪再拖
+  }
+  railRender();
+  toast('「' + (c ? ((c.dataset.title || '').trim() || id) : id) + '」加回这页了');
 }
 /* 把默认的 ids 按存过的顺序重排：存档里没有的（这一页新加的卡）按默认顺序排在后面 */
 function orderIds(ids, page) {
@@ -19786,6 +19854,15 @@ function railCards() {
     if (r.height < 2) return;
     out.push({ id: c.dataset.card, t: (c.dataset.title || '').trim() || c.dataset.card, el: c, x: r.left, y: r.top });
   });
+  // 页面视图：被 × 拿掉的卡也进清单（排最后），点一下加回这一页 ——
+  // 不然「拿掉」就是单向的，用户只能去翻 localStorage 才能找回（2026-11-29 晚）。
+  if (!isHome()) {
+    pageHide(pageKey()).forEach(id => {
+      if (out.some(o => o.id === id)) return;
+      const c = document.querySelector('main [data-card="' + id + '"]');
+      out.push({ id: id, t: (c && (c.dataset.title || '').trim()) || id, el: c, x: 0, y: 1e9, off: true });
+    });
+  }
   out.sort((a, b) => Math.round(a.y) - Math.round(b.y) || Math.round(a.x) - Math.round(b.x));
   return out;
 }
@@ -19794,21 +19871,29 @@ function railRender() {
   const rows = $('railRows'), mini = $('railMini'), n = $('railN');
   if (!rows) return;
   const list = railCards();
-  if (n) n.textContent = list.length ? list.length + ' 张' : '';
+  const onN = list.filter(c => !c.off).length;
+  const offN = list.length - onN;
+  // 有被拿掉的卡时写成「17/20 张」：一眼看出这页原本几张、现在摆了几张
+  if (n) n.textContent = onN ? (offN ? onN + '/' + list.length + ' 张' : onN + ' 张') : '';
   if (mini) {
     mini.innerHTML = list.length
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h10"/><path d="M4 12h10"/><path d="M4 17.5h7"/><circle cx="18.6" cy="6.5" r="1.5"/><circle cx="18.6" cy="12" r="1.5"/><circle cx="18.6" cy="17.5" r="1.5"/></svg>'
-        + '<span class="rm-t">本页卡片</span><b>' + list.length + '</b>'
+        + '<span class="rm-t">本页卡片</span><b>' + onN + '</b>'
       : '';
   }
   const html = list.length
-    ? list.map(c => '<button type="button" class="rail-row" data-rail="' + esc(c.id) + '"'
-      + ' title="点一下滚到「' + esc(c.t) + '」"><i class="rd"></i><span class="rn">' + esc(c.t) + '</span></button>').join('')
+    ? list.map(c => c.off
+      // 被 × 拿掉的：点一下加回，不滚（它现在压根不在页面上）
+      ? '<button type="button" class="rail-row off" data-rail="' + esc(c.id) + '" data-off="1"'
+        + ' title="点一下把「' + esc(c.t) + '」加回这一页"><i class="rd"></i><span class="rn">'
+        + esc(c.t) + '</span><i class="rp">＋</i></button>'
+      : '<button type="button" class="rail-row" data-rail="' + esc(c.id) + '"'
+        + ' title="点一下滚到「' + esc(c.t) + '」"><i class="rd"></i><span class="rn">' + esc(c.t) + '</span></button>').join('')
     // 宽屏这一档整列会收掉（rail-empty），只有窄屏的抽屉还能打开，得有句话
     : '<div class="rail-none">这一页没有卡片</div>';
   if (rows.dataset.sig !== html) { rows.innerHTML = html; rows.dataset.sig = html; }
-  RAIL_LIST = list.map(c => ({ id: c.id, el: c.el, row: rows.querySelector('[data-rail="' + c.id + '"]') }))
-    .filter(o => o.el && o.row);
+  RAIL_LIST = list.map(c => ({ id: c.id, el: c.el, off: !!c.off, row: rows.querySelector('[data-rail="' + c.id + '"]') }))
+    .filter(o => o.row && (o.el || o.off));
   RAIL_AT = '';
   // 这一页一张卡都没有（虫巢那种整页舞台）：整列没内容，收掉，别留个空盒子
   document.body.classList.toggle('rail-empty', !list.length);
@@ -19822,7 +19907,7 @@ function railMark() {
   if (!RAIL_LIST.length) return;
   const mid = window.innerHeight * 0.42;
   let at = '';
-  RAIL_LIST.forEach(o => { if (o.el.getBoundingClientRect().top <= mid) at = o.id; });
+  RAIL_LIST.forEach(o => { if (o.off || !o.el) return; if (o.el.getBoundingClientRect().top <= mid) at = o.id; });
   if (at === RAIL_AT) return;
   RAIL_AT = at;
   RAIL_LIST.forEach(o => o.row.classList.toggle('on', o.id === at));
@@ -19859,6 +19944,12 @@ function railToggle(want) {
   nav.addEventListener('click', e => {
     const r = e.target.closest('[data-rail]');
     if (!r) return;
+    // 带「＋」的那几行＝本页被拿掉的卡，这一下是加回来，不是滚过去
+    if (r.dataset.off === '1') {
+      if (railDrawer()) railToggle(false);        // 加回来是要看它，抽屉别挡着
+      showPageCard(r.dataset.rail);
+      return;
+    }
     if (railDrawer()) railToggle(false);          // 抽屉挡着内容，点完先收
     focusCard(r.dataset.rail);
     // focusCard 是平滑滚动，spy 会在半路乱跳；落定后再点亮
@@ -22296,6 +22387,16 @@ function buildMorePage() {
   // 页面视图只搬这一页的卡；内容页还是老样子，把所有内容卡合到一起
   // 顺序：用户在这页拖过的优先（dash_pgorder），没拖过就是 PAGES 里的默认序
   const ids = orderIds(VIEW_PAGE ? PAGES[VIEW_PAGE].ids.slice() : moreIds(), pageKey());
+  // 本页被 × 拿掉的卡（dash_pghide）：还留在 main 里，但不摆；不藏起来它们会冒在 wrap 后面。
+  // 右栏「本页卡片」会把它们列成「点一下加回」，所以这里只负责别让它们露脸。
+  const hid = pageHide(pageKey());
+  const showIds = ids.filter(id => hid.indexOf(id) < 0);
+  ids.forEach(id => {
+    if (hid.indexOf(id) < 0) return;
+    const c = document.querySelector('[data-card="' + id + '"]');
+    if (c) c.style.display = 'none';
+  });
+
   // 页面视图（含内容页）：卡片大小都能调，所以尺寸不能一把抹掉 ——
   // 先按「这一页自己那份尺寸」落档（没存过就用本页默认），
   // 拖完仍然只写回这一页，不动首页那份布局。
@@ -22341,7 +22442,7 @@ function buildMorePage() {
     }
   } catch (e) { /* 存档坏了就按默认尺寸 */ }
   const savedSz = pageSizes(pageKey()) || {};
-  ids.forEach(id => {
+  showIds.forEach(id => {
     const c = document.querySelector('[data-card="' + id + '"]');
     if (!c) return;
     c.style.display = '';            // 首页收起的卡片，这一页照样完整
@@ -22361,7 +22462,7 @@ function buildMorePage() {
   hero.className = 'more-hero';
   // 名字从卡片自己身上取。注意这里 wrap 还没插进 main，document.querySelector
   // 是找不到已经搬进 wrap 的卡片的（会退成 id），必须查 wrap。
-  const names = ids.map(id => {
+  const names = showIds.map(id => {
     const c = wrap.querySelector('[data-card="' + id + '"]');
     if (!c) return id;
     const raw = c.dataset.title || (c.querySelector('.card-h') || c).textContent || '';

@@ -905,18 +905,21 @@ function setFold(c, mode, silent) {
   if (!silent) saveLayout();
 }
 
-function addCardTools(c, onlyMove) {
+function addCardTools(c) {
   if (c.querySelector('.card-tools')) return;
   // 普通卡挂在 .card-h 右端；今日卡没有卡头，工具挂到顶上那行日期（.td-meta）——
   // 那一行的系统胶囊是 margin-left:auto，工具接在它后面就落在最右，跟前几张卡对得上。
-  // 页面视图（onlyMove）只给上下挪：那一页没有「收起」这回事。
+  // 页面视图以前不给 ×（「收起一张等于留个洞」），2026-11-29 晚用户要了：
+  // 同一个按钮，主页＝收起（加回走「＋ 加卡片」），页面视图＝从这页拿掉（右栏加回）。
   const h = c.querySelector('.card-h') || c.querySelector('.td-meta'); if (!h) return;
   const t = document.createElement('div');
   t.className = 'card-tools';
+  const home = isHome();
+  const xTip = home ? '收起这张卡' : '从这一页拿掉（右栏「本页卡片」里能加回来）';
   // 形态切换不在工具条里：那是卡头那颗图标（常驻，不用进编辑态）
   t.innerHTML = '<button type="button" data-mv="-1" title="上移" aria-label="上移">↑</button>'
     + '<button type="button" data-mv="1" title="下移" aria-label="下移">↓</button>'
-    + (onlyMove ? '' : '<button type="button" data-mv="h" title="收起这张卡" aria-label="收起这张卡">×</button>');
+    + '<button type="button" data-mv="h" title="' + xTip + '" aria-label="' + (home ? '收起这张卡' : '从这一页拿掉') + '">×</button>';
   h.appendChild(t);
 }
 
@@ -932,8 +935,8 @@ function enterEdit() {
   const touch = window.matchMedia('(hover:none)').matches || window.innerWidth <= 760;
   $('ebT').textContent = pg
     ? (touch
-      ? '↑↓ 挪位置 · 拖四角改大小 · 左栏可上下拖 · 只记在这一页'
-      : '拖卡片换位置 · 拖四边 / 四角改大小 · 左栏条目上下拖改序 · 只记在这一页')
+      ? '↑↓ 挪位置 · × 从这页拿掉 · 拖四角改大小 · 左栏可上下拖 · 只记在这一页'
+      : '拖卡片换位置 · × 从这页拿掉（右栏能加回） · 拖四边 / 四角改大小 · 左栏条目上下拖改序 · 只记在这一页')
     : (touch
       ? '‹ › 挪插件 · ↑↓ 调序 · 拖四角改大小 · 左栏可上下拖'
       : '主页是 6 列方格纸 · 拖边/角按格吸附 · 左栏条目上下拖改序 · 「＋ 空位」留空格');
@@ -946,9 +949,9 @@ function enterEdit() {
     // 用户要的是「跟主页一样能拖」，那就把拖拽 + ↑↓ 都装上：
     //   · draggable 走 HTML5 DnD（桌面），顺序存进 dash_pgorder；
     //   · ↑↓ 是触屏 / 键盘的兜底 —— 手机上没有 DnD 这回事。
-    // × （从这页拿掉）不给：这一页的卡片是「这一页的脸」，收起一张等于留个洞。
+    // × （从这页拿掉）2026-11-29 晚给回来了：拿掉的记进 dash_pghide，右栏能点回来。
     [].forEach.call(document.querySelectorAll('.more-wrap > [data-card]'), c => {
-      addCardTools(c, true);
+      addCardTools(c);
       addResize(c);
     });
   } else {
@@ -986,8 +989,10 @@ function exitEdit() {
 
 function moveCard(c, dir) {
   if (dir === 'h') {
+    // 页面视图的 ×＝「这一页不摆它」，得进名单，否则刷新就全回来（等于按钮没实装）
+    if (!isHome()) { hidePageCard(c); return; }
     c.style.display = 'none';
-    if (isHome()) { delete POS[c.dataset.card]; applyPositions(false); }
+    delete POS[c.dataset.card]; applyPositions(false);
   } else if (isHome() && POS[c.dataset.card]) {
     /* 显式坐标之后，↑↓ 不能再靠「换 DOM 位置」—— DOM 顺序已经不决定版面了。
        改成「跟上下最近那张换格子」，没有就自己挪一格。触屏和键盘走这条。 */
@@ -1128,6 +1133,55 @@ function savePageOrder() {
   const all = readJSON(LS_PGORD, null) || {};
   all[pageKey()] = ids;
   writeJSON(LS_PGORD, all);
+}
+/* ---- 页面视图「从本页拿掉」的名单（2026-11-29 晚）----
+   用户原话：「删除卡片的按钮没了，删除是指卡片不放到这个页面，也可以在右边加回来」。
+   以前页面视图故意不给 ×（当时的注释是「收起一张等于留个洞」），所以这里补上：
+   拿掉的 id 按页记在 dash_pghide，进门时就不摆回 wrap；右栏「本页卡片」照样列出来，
+   点一下加回末尾。跟 dash_pgorder / dash_pgsize 一个德行，只影响这一页。 */
+const LS_PGHIDE = 'dash_pghide';
+function pageHide(page) {
+  const all = readJSON(LS_PGHIDE, null);
+  const a = all && all[page];
+  return Array.isArray(a) ? a : [];
+}
+function savePageHide(page, ids) {
+  const all = readJSON(LS_PGHIDE, null) || {};
+  if (ids.length) all[page] = ids; else delete all[page];
+  writeJSON(LS_PGHIDE, all);
+}
+/* × 落到这里：记名单 → 挪出 wrap 并藏起来 → 右栏跟着刷新（那一行就地变成「点一下加回」）。
+   挪出 wrap 而不是只 display:none：savePageOrder 数的是 `.more-wrap > [data-card]`，
+   留在里面会把「已经拿掉」的卡继续写进这一页的顺序。卡片不能真删 —— 右栏加回时
+   还要按 id 找它，所以挂到 main 末尾藏着就行。 */
+function hidePageCard(c) {
+  const id = c.dataset.card, page = pageKey();
+  const ids = pageHide(page);
+  if (ids.indexOf(id) < 0) ids.push(id);
+  savePageHide(page, ids);
+  c.style.display = 'none';
+  const main = document.querySelector('main');
+  if (main && c.parentElement !== main) main.appendChild(c);
+  railRender();
+  toast('已从这页拿掉「' + ((c.dataset.title || '').trim() || id) + '」—— 右栏「本页卡片」里点一下能加回来');
+}
+/* 右栏那一行点下来的逆操作：从名单里删掉，卡片按本页存档的尺寸摆回末尾 */
+function showPageCard(id) {
+  const page = pageKey();
+  savePageHide(page, pageHide(page).filter(x => x !== id));
+  const c = document.querySelector('[data-card="' + id + '"]');
+  const wrap = document.querySelector('.more-wrap');
+  if (c && wrap) {
+    c.style.display = '';
+    const d = (pageSizes(page) || {})[id] || pageDefSize(page, id);
+    c.dataset.w = String(d[0]);
+    c.dataset.h = String(d[1]);
+    c.style.setProperty('--hcell', c.dataset.h);
+    if (editing) { addCardTools(c); addResize(c); }
+    wrap.appendChild(c);          // 加回落在这页最下面，想挪再拖
+  }
+  railRender();
+  toast('「' + (c ? ((c.dataset.title || '').trim() || id) : id) + '」加回这页了');
 }
 /* 把默认的 ids 按存过的顺序重排：存档里没有的（这一页新加的卡）按默认顺序排在后面 */
 function orderIds(ids, page) {

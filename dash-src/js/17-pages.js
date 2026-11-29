@@ -230,6 +230,16 @@ function buildMorePage() {
   // 页面视图只搬这一页的卡；内容页还是老样子，把所有内容卡合到一起
   // 顺序：用户在这页拖过的优先（dash_pgorder），没拖过就是 PAGES 里的默认序
   const ids = orderIds(VIEW_PAGE ? PAGES[VIEW_PAGE].ids.slice() : moreIds(), pageKey());
+  // 本页被 × 拿掉的卡（dash_pghide）：还留在 main 里，但不摆；不藏起来它们会冒在 wrap 后面。
+  // 右栏「本页卡片」会把它们列成「点一下加回」，所以这里只负责别让它们露脸。
+  const hid = pageHide(pageKey());
+  const showIds = ids.filter(id => hid.indexOf(id) < 0);
+  ids.forEach(id => {
+    if (hid.indexOf(id) < 0) return;
+    const c = document.querySelector('[data-card="' + id + '"]');
+    if (c) c.style.display = 'none';
+  });
+
   // 页面视图（含内容页）：卡片大小都能调，所以尺寸不能一把抹掉 ——
   // 先按「这一页自己那份尺寸」落档（没存过就用本页默认），
   // 拖完仍然只写回这一页，不动首页那份布局。
@@ -275,7 +285,7 @@ function buildMorePage() {
     }
   } catch (e) { /* 存档坏了就按默认尺寸 */ }
   const savedSz = pageSizes(pageKey()) || {};
-  ids.forEach(id => {
+  showIds.forEach(id => {
     const c = document.querySelector('[data-card="' + id + '"]');
     if (!c) return;
     c.style.display = '';            // 首页收起的卡片，这一页照样完整
@@ -295,7 +305,7 @@ function buildMorePage() {
   hero.className = 'more-hero';
   // 名字从卡片自己身上取。注意这里 wrap 还没插进 main，document.querySelector
   // 是找不到已经搬进 wrap 的卡片的（会退成 id），必须查 wrap。
-  const names = ids.map(id => {
+  const names = showIds.map(id => {
     const c = wrap.querySelector('[data-card="' + id + '"]');
     if (!c) return id;
     const raw = c.dataset.title || (c.querySelector('.card-h') || c).textContent || '';

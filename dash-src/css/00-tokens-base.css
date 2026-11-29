@@ -505,6 +505,15 @@ body.side-sorting{cursor:grabbing}
 .rail-row .rd{width:5px;height:5px;border-radius:50%;background:var(--tx3);flex:0 0 auto;opacity:.55}
 .rail-row.on .rd{background:var(--pri);opacity:1;box-shadow:0 0 0 3px color-mix(in srgb,var(--pri) 14%,transparent)}
 .rail-row .rn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 本页被 × 拿掉的卡（2026-11-29 晚）：右栏照样列着，空心点 + 右侧「＋」，点一下加回。
+   不用删除线 —— 那看着像「这张已经废了」，它只是暂时没摆。 */
+.rail-row.off{color:var(--tx3)}
+.rail-row.off .rd{background:transparent;box-shadow:inset 0 0 0 1.3px currentColor;opacity:.55}
+.rail-row.off .rn{opacity:.85}
+.rail-row.off .rp{margin-left:6px;font-style:normal;font-size:11px;color:var(--pri);opacity:.7;flex:0 0 auto}
+.rail-row.off:hover{background:var(--pri-soft);color:var(--pri)}
+.rail-row.off:hover .rd{opacity:.9}
+.rail-row.off:hover .rp{opacity:1}
 .rail-none{padding:10px 9px;color:var(--tx3);font-size:12px;line-height:1.6}
 .rail-mini{display:none;cursor:pointer}
 .rail-mask{display:none}
@@ -535,6 +544,11 @@ body.side-sorting{cursor:grabbing}
   /* 编辑态让位：格子纸按 main 自己的宽量，别因为右边多一列而变窄 */
   body.editing.rail-on,body.editing.rail-off{padding-right:0}
   body.editing .rail{display:none}
+  /* 例外：页面视图里的 × 是把卡「收进右栏」（那行变成点一下加回），
+     编辑态要是看不见右栏，这个按钮就等于单向删除 —— 所以这一页编辑时留着它。 */
+  body.v-more.editing.rail-on{padding-right:var(--railw)}
+  body.v-more.editing.rail-off{padding-right:46px}
+  body.v-more.editing.rail-on .rail,body.v-more.editing.rail-off .rail{display:flex}
   /* 这一页没有卡（虫巢那种整页舞台）就别留空盒子 */
   body.rail-empty.rail-on,body.rail-empty.rail-off{padding-right:0}
   body.rail-empty .rail{display:none}
