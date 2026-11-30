@@ -12,7 +12,26 @@ APP="${HERE}/dist/MoshanNative.app"
 SCRATCH="${HOME}/Library/Caches/moshan-swift-build"
 # Rust 的 target 也别放外挂卷（跟 scripts/tauri-build.sh 同一个理由）
 CARGO_TARGET="${HOME}/Library/Caches/moshan-tauri-target"
-DEST="$HOME/Applications/MoshanNative.app"
+# —— 版本 ——
+# 单一真源是仓库根的 `VERSION` 文件；打 tag 时 CI 会校验 tag 跟它一致。
+# 以前 Info.plist 里写死 `0.3.0`，而中台/Release 都已经是 0.3.16，
+# 设置面板「关于」读的是 CFBundleShortVersionString，于是一直显示 0.3.0（2026-11-30 发现）。
+VER="${MOSHAN_VERSION:-}"
+if [ -z "${VER}" ]; then
+  [ -f "${REPO}/VERSION" ] || { echo "找不到 ${REPO}/VERSION"; exit 1; }
+  VER="$(tr -d ' \t\r\n' < "${REPO}/VERSION")"
+fi
+VER="${VER#v}"
+# 构建号：CI 传 run_number；本地退回提交数（浅克隆里就是 1，不影响使用）
+BUILD_NO="${MOSHAN_BUILD:-$(git -C "${REPO}" rev-list --count HEAD 2>/dev/null || echo 1)}"
+
+# —— 装到哪 ——
+# 本机固定装到 ~/Applications（用户要在「隐私与安全性」里指认这个路径，路径一变授权就丢）。
+# CI 只要 dist/ 里那份，用 MOSHAN_NO_INSTALL=1：不再复制一遍，就地签名。
+DEST="${MOSHAN_DEST:-$HOME/Applications/MoshanNative.app}"
+if [ "${MOSHAN_NO_INSTALL:-0}" = "1" ]; then
+  DEST="${APP}"
+fi
 
 echo "==> swift build (scratch: ${SCRATCH})"
 swift build --disable-sandbox -c release --scratch-path "${SCRATCH}"
@@ -24,6 +43,10 @@ rm -rf "${APP}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 cp "${BIN}" "${APP}/Contents/MacOS/MoshanNative"
 cp "${HERE}/Tools/Info.plist" "${APP}/Contents/Info.plist"
+# 版本从这里注进去，别再手改 Info.plist：漏改一次，设置里显示的版本就跟 Release 对不上。
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VER}" "${APP}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NO}" "${APP}/Contents/Info.plist"
+echo "==> version: ${VER} (build ${BUILD_NO})"
 printf 'APPL????' > "${APP}/Contents/PkgInfo"
 cp "${HERE}/Tools/icon.icns" "${APP}/Contents/Resources/icon.icns"
 
@@ -73,9 +96,13 @@ echo "==> assets: $(ls "${APP}/Contents/Resources/assets" | tr '\n' ' ')"
 # 仓库在 exFAT 上，只要文件带 xattr（签名就会写），卷上就自动多出一个 AppleDouble
 # 伴生文件 `._xxx`。cp -R 过来以后，在 APFS 上它们成了真文件，codesign --verify --strict
 # 会报 `a sealed resource is missing: file added`。所以在最终位置清干净再签，封存就对得上。
-echo "==> install -> ${DEST}"
-rm -rf "${DEST}"
-cp -R "${APP}" "${DEST}"
+if [ "${DEST}" = "${APP}" ]; then
+  echo "==> 不安装（MOSHAN_NO_INSTALL=1），产物留在 ${APP}"
+else
+  echo "==> install -> ${DEST}"
+  rm -rf "${DEST}"
+  cp -R "${APP}" "${DEST}"
+fi
 
 echo "==> codesign"
 find "${DEST}" -name "._*" -delete >/dev/null 2>&1 || true
@@ -87,18 +114,28 @@ xattr -cr "${DEST}" 2>/dev/null || true
 # 换成固定证书后 TCC 认的是 (bundle id + 证书)，重编一百次也只问过一次。
 # 证书准备见 ~/Library/Application Support/Moshan/signing/（一次性，10 年有效）。
 SIGN_ID="${MOSHAN_SIGN_ID:-Moshan Local Code Signing}"
-if security find-identity -v -p codesigning 2>/dev/null | grep -qF "${SIGN_ID}"; then
+ad_hoc() {
+  codesign --force --sign - --preserve-metadata=entitlements "${DEST}" 2>/dev/null \
+    || codesign --force --sign - "${DEST}"
+}
+if [ "${SIGN_ID}" = "-" ]; then
+  # 显式点名 ad-hoc（CI 走这条）：别再去找证书，否则日志里「找不到证书「-」」很误导。
+  echo "    sign: ad-hoc"
+  ad_hoc
+elif security find-identity -v -p codesigning 2>/dev/null | grep -qF "${SIGN_ID}"; then
   echo "    sign: ${SIGN_ID}"
   codesign --force --sign "${SIGN_ID}" --timestamp=none --preserve-metadata=entitlements "${DEST}" 2>/dev/null \
     || codesign --force --sign "${SIGN_ID}" --timestamp=none "${DEST}"
 else
   echo "    ⚠ 找不到证书「${SIGN_ID}」，退回 ad-hoc —— TCC 授权每次重编都会丢"
-  codesign --force --sign - --preserve-metadata=entitlements "${DEST}" 2>/dev/null || codesign --force --sign - "${DEST}"
+  ad_hoc
 fi
 codesign --verify --strict "${DEST}" && echo "    verify ok"
-echo "==> done: ${DEST}"
+echo "==> done: ${DEST}  (version ${VER})"
 
 # 换完包一定要重启本体：还在跑的那个进程映射的是**旧**二进制，它的签名跟磁盘上的
 # 新包对不上，macOS 会把它当「身份无法核实」而拒绝外挂卷与文稿目录 —— 界面不报错，
 # 只是存图、阅读、收件箱、存文章全变成 0（2026-11-30 就是这么「挂」的，不是新包没生效）。
-echo "==> 下一步：pkill -x MoshanNative; open -a ${DEST}"
+if [ "${DEST}" != "${APP}" ]; then
+  echo "==> 下一步：pkill -x MoshanNative; open -a ${DEST}"
+fi

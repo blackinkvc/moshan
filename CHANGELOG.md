@@ -3,7 +3,7 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [0.3.17] - 2026-11-30
 
 ### 变更
 - **macOS 应用本体进主仓，就是 `native/`**：不再是一个单独的壳项目，而是这个仓库自己的一部分。
@@ -18,6 +18,29 @@
   `rust/target/release/`），`start-hub.sh` 也改指新包里的 sidecar。
 - swift 的 `.build` 与 cargo 的 `target` 都指到本机缓存盘（`~/Library/Caches/`）——仓库经常放在
   exFAT 移动盘上，中间文件写那里慢一个数量级。
+
+- **发版流水线接到原生壳上**：`build.yml` 的 macOS 任务不再跑 PyInstaller，改成
+  `cargo build -p moshan-server` + `bash native/Tools/build-app.sh`，本地和 CI 走同一份脚本；
+  打 tag 前先校验 tag 与 `VERSION`/`version.py`/`rust/Cargo.toml` 三处一致，不一致直接红。
+  版本号由 tag 注入 `Info.plist`（以前写死 0.3.0，设置面板「关于」一直显示 0.3.0）。
+  新增结构自检（sidecar 位置、assets 里 5 个 py、签名封存）与真启动冒烟（`/api/about` + `app_dir` 必须指向包内）。
+- **`ci.yml` 加原生检查**：`cargo test` + `swift build`。之前 CI 只跑 Python，Rust 和 Swift 改坏了也照绿。
+
+### 修复
+- **「存图 / 纯文章」按了就报错**：原生包只拷了三个 html，`article.py` 等 5 个 py 一个没进，
+  而 `/api/article/*` 是中台起子进程跑 `app_dir/article.py`，于是永远回
+  「article.py 或 cuntu 的 .venv 不存在」。`build-app.sh` 现在连带
+  `article/judge/naming/textfmt/paths` 一起拷。
+- **换完包不重启 = 数据全 0 且不报错**：还在跑的进程映射旧二进制，签名跟磁盘新包对不上，
+  macOS 判「身份无法核实」后静默拒读外挂卷与文稿目录，存图 240 篇 / 阅读 24 篇全显示 0。
+  `build-app.sh` 结尾打印提醒。
+- **资料库读不到时不再装哑巴**：`probe_now` 以前把「读不到」当「这台机器没这个目录」跳过，
+  再拿运行目录的 `notes.json` 判成可用。现在只有 `NotFound` 才算缺失，其它错误当场判死，
+  `04-存图` 是断链软链也判死；`/api/dash` 新增 `library{state,blocked,dir,hint}`，
+  网页版顶栏下出红条（`.libwarn`，可收起，恢复后自动消失），原生「看图与阅读」卡多一行红字。
+  守卫测试 `probe_tests::unreadable_media_root_is_not_ok`。
+- **插件不再甩到浏览器**：`-refined` 结尾的炼化插件走 `RefinedPanel`（AppKit 自绘，
+  拉 `/api/snapshot` 优先、退回 `/api/cards` + `/api/items`），不装浏览器引擎、不碰录屏。
 
 ## [0.3.16] - 2026-11-28
 

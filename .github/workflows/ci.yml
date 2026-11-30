@@ -25,3 +25,24 @@ jobs:
         # 检查逻辑只在 check.sh 里写一份。以前 CI 另抄一份、只抽查 8 个模块，
         # 于是「本地全绿、CI 全红」成了常态（2026-11-23 漏掉 textfmt.py 那次）。
         run: bash scripts/check.sh
+
+  native:
+    # 上面那个 check 只跑 Python：改坏了 Rust 或 Swift 它一声不响地绿（2026-11-30
+    # 一整批 12 个提交就是这么过掉的，本地不编译根本不知道坏没坏）。
+    # 这里只做「能不能编、单测过不过」，不打包 —— 打包在 build.yml 的 tag 流程里。
+    name: 原生（Rust + Swift）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: 中台单测
+        run: cargo test --release --manifest-path rust/Cargo.toml -p moshan-server
+
+      - name: 原生壳编译
+        run: swift build --package-path native -c release --scratch-path "$RUNNER_TEMP/swift-build"

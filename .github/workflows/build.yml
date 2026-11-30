@@ -34,147 +34,173 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      # 版本只有一个真源：仓库根的 VERSION。tag 必须跟它一字不差。
+      # 0.3.16 就是吃这个亏：Release 叫 v0.3.16、App 设置里显示 0.3.0、中台 /api/about
+      # 报的又是 0.3.16（Rust 读 rust/Cargo.toml），三方各说各话。
+      - name: 版本校验
+        id: ver
+        run: |
+          V="$(tr -d ' \t\r\n' < VERSION)"
+          [ -n "$V" ] || { echo "::error::VERSION 是空的"; exit 1; }
+          # 只有真打 tag 才比对 tag 名。手动触发（workflow_dispatch）时 GITHUB_REF_NAME
+          # 是分支名，照比会必然判红 —— 手动跑正是用来在打 tag 之前先验流水线的。
+          case "${GITHUB_REF:-}" in
+            refs/tags/*)
+              [ "${GITHUB_REF_NAME#v}" = "$V" ] || {
+                echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION(${V}) 不一致 —— 先跑 bash scripts/bump-version.sh ${GITHUB_REF_NAME#v} 再打 tag"
+                exit 1
+              }
+              echo "tag 与 VERSION 一致：${GITHUB_REF_NAME}"
+              ;;
+            *) echo "非 tag 触发（${GITHUB_REF:-?}），跳过 tag 比对，只用 VERSION=${V}" ;;
+          esac
+          grep -q "^VERSION = \"$V\"" moshan/version.py \
+            || { echo "::error::VERSION($V) 与 moshan/version.py 不一致"; exit 1; }
+          grep -q "^version = \"$V\"" rust/Cargo.toml \
+            || { echo "::error::VERSION($V) 与 rust/Cargo.toml 不一致（中台 /api/about 报的就是它）"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "版本 ${V} 三处一致"
+
+      - name: 装 Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 cargo
+        uses: Swatinem/rust-cache@v2
         with:
-          python-version: "3.11"
+          workspaces: rust -> target
 
-      - name: 安装依赖
+      - name: 中台单测
+        run: cargo test --release --manifest-path rust/Cargo.toml -p moshan-server
+
+      - name: 编译中台（sidecar）
+        run: cargo build --release --manifest-path rust/Cargo.toml -p moshan-server
+
+      # 一条命令出 .app：swift build + 拷 sidecar/页面/py + 版本注入 + 签名。
+      # 本地和 CI 走同一个脚本 —— 以前 CI 自己抄一份 PyInstaller 流程，
+      # 换成原生壳以后它还在打旧 Python 包，tag 发出去的根本不是用户在用的 App。
+      - name: 组装原生 App
+        env:
+          MOSHAN_VERSION: ${{ steps.ver.outputs.version }}
+          MOSHAN_BUILD: ${{ github.run_number }}
+          MOSHAN_NO_INSTALL: "1"
+          MOSHAN_SIGN_ID: "-"
+        run: bash native/Tools/build-app.sh
+
+      - name: 结构自检
+        # 下面每一条都对应一次真出过的事故，少一样都是「界面不报错、功能静默坏掉」。
         run: |
-          python -m pip install -q --upgrade pip
-          python -m pip install -q -r requirements-dev.txt
+          APP=native/dist/MoshanNative.app
+          V="${{ steps.ver.outputs.version }}"
 
-      - name: 语法检查
-        run: python -m compileall -q moshan
+          GOT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
+          [ "$GOT" = "$V" ] || { echo "::error::Info.plist 版本是 $GOT，应为 $V（设置面板「关于」读它）"; exit 1; }
 
-      - name: PyInstaller 打包
-        run: |
-          pyinstaller --noconfirm --clean --distpath dist --workpath build packages/moshan.spec
-          # 打包瞬间的文件清单。冒烟跑完拿它 diff，凡是新增的都算「运行期写进了 bundle」——
-          # 这类文件会让代码签名 seal 失效，用户下载后就是「已损坏，移到废纸篓」。
-          find dist/Moshan.app -type f -not -path "*/_CodeSignature/*" | sort > "$RUNNER_TEMP/bundle-before.txt"
+          # sidecar 必须在 Contents/MacOS/：放 Resources 就认不出 app_dir，
+          # 会退回源码路径，第一个同步 open 卡死、端口永远绑不上。
+          test -x "$APP/Contents/MacOS/moshan" || { echo "::error::包里没有可执行 sidecar"; exit 1; }
 
-      # 这一步是本仓库唯一能验证「装到别人机器上到底能不能用」的地方。
-      # 0.2.0 就是因为 CI 只构建、从不运行才发出去的：包里自带 OpenSSL 找不到
-      # 系统 CA，安装版所有 https（含「检查更新」）全废，而构建日志一切正常。
-      # 构建能过 ≠ 装完能跑，所以这里真的把 app 拉起来打一次接口。
-      - name: 冒烟（安装版能起来 / 证书打进去了）
-        run: |
-          TMPH=$(mktemp -d); TMPM=$(mktemp -d)
-          HOME="$TMPH" MOSHAN_HOME="$TMPM" MOSHAN_NO_BROWSER=1 \
-            ./dist/Moshan.app/Contents/MacOS/Moshan >/dev/null 2>&1 &
-          APP=$!
-          trap 'kill $APP 2>/dev/null || true' EXIT
-
-          for i in $(seq 1 40); do
-            [ -f "$TMPM/state/config.json" ] && break
-            sleep 1
+          for f in dash.html ui.html hostwork_ui.html article.py judge.py naming.py textfmt.py paths.py; do
+            test -f "$APP/Contents/Resources/assets/$f" || { echo "::error::assets 缺 $f"; exit 1; }
           done
-          LOG="$TMPM/state/logs/moshan.log"
-          echo "--- 启动日志 ---"; cat "$LOG" 2>/dev/null || true
 
-          if ! grep -q "CA 证书：/" "$LOG" 2>/dev/null; then
-            echo "::error::安装版没找到 CA 证书，所有 https 请求都会 CERTIFICATE_VERIFY_FAILED"
-            exit 1
+          # 用 compile() 而不是 py_compile/compileall：后者会在包内写 __pycache__，
+          # 代码签名 seal 当场失效（用户下到就是「已损坏」）。
+          python3 - "$APP/Contents/Resources/assets" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          for f in sorted(root.glob("*.py")):
+              compile(f.read_text(encoding="utf-8"), f.name, "exec")
+              print("ok", f.name)
+          PY
+
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          echo "结构自检通过"
+
+      # 装到别人机器上到底能不能跑，只有真拉起来才知道（0.2.0 那次 CA 证书问题就是这么漏的）。
+      - name: 冒烟（sidecar 真起、接口真回、app_dir 指向包内）
+        run: |
+          APP=native/dist/MoshanNative.app
+          TMPH=$(mktemp -d); TMPM=$(mktemp -d)
+          HOME="$TMPH" MOSHAN_HOME="$TMPM" "$APP/Contents/MacOS/moshan" >/tmp/boot.log 2>&1 &
+          PID=$!
+          trap 'kill $PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 40); do [ -f "$TMPM/state/config.json" ] && break; sleep 1; done
+          if [ ! -f "$TMPM/state/config.json" ]; then
+            echo "::error::sidecar 没起来（没写出 config.json）"; tail -40 /tmp/boot.log; exit 1
           fi
 
           P=$(python3 -c "import json;print(json.load(open('$TMPM/state/config.json'))['local_port'])")
           K=$(python3 -c "import json;print(json.load(open('$TMPM/state/config.json'))['token'])")
           CODE=000
-          for i in $(seq 1 20); do
-            CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 3 -H "X-Token: $K" \
+          for i in $(seq 1 30); do
+            CODE=$(curl -s -o /tmp/about.json -w '%{http_code}' -m 3 -H "X-Token: $K" \
                      "http://127.0.0.1:$P/api/about" || true)
             [ "$CODE" = "200" ] && break
             sleep 1
           done
           echo "GET /api/about -> $CODE"
-          if [ "$CODE" != "200" ]; then
-            echo "::error::安装版启动后接口不可用（进程起来不等于服务能响应）"
-            exit 1
-          fi
-          echo "安装版冒烟通过：证书在位、服务可响应"
+          cat /tmp/about.json 2>/dev/null || true
+          echo
+          [ "$CODE" = "200" ] || { echo "::error::安装包起来后接口不可用"; tail -40 /tmp/boot.log; exit 1; }
 
-      - name: 检查冒烟没把数据写进 bundle
-        run: |
-          find dist/Moshan.app -type f -not -path "*/_CodeSignature/*" | sort > "$RUNNER_TEMP/bundle-after.txt"
-          NEW=$(comm -13 "$RUNNER_TEMP/bundle-before.txt" "$RUNNER_TEMP/bundle-after.txt")
-          if [ -n "${NEW}" ]; then
-            echo "::error::运行时往 .app 内部写了文件，代码签名 seal 必然失效（0.3.4 装不上就是这个）："
-            echo "${NEW}"
-            echo "修法：写数据一律走 paths.base_dir()，不要用 Path(__file__).parent 拼路径"
-            exit 1
-          fi
-          echo "bundle 未被运行期污染"
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open("/tmp/about.json"))
+          ad = d.get("app_dir", "")
+          if "MoshanNative.app/Contents/" not in ad:
+              sys.exit("::error::app_dir 指向包外：%r" % ad)
+          print("app_dir ok:", ad)
+          PY
 
-      - name: 清理 exFAT 元数据
-        run: |
-          # macOS 在 exFAT/网络卷上会往文件旁边撒 ._xxx，codesign 会把它当子组件
-          # 去签，然后报 Operation not permitted 整包失败。GitHub runner 是 APFS，
-          # 这里纯属兜底（本地在移动硬盘上构建时一定会遇到）。
-          n=$(find dist/Moshan.app -name "._*" | wc -l | tr -d ' ')
-          if [ "${n}" -gt 0 ]; then
-            find dist/Moshan.app -name "._*" -delete
-            echo "清掉 ${n} 个 ._ 元数据文件"
-          fi
-
-      - name: ad-hoc 签名（失败即红）
-        run: |
-          # 不能带 `|| true`：签名失败还照发的话，用户双击看到的是
-          # 「Moshan.app 已损坏，你应该将它移到废纸篓」—— 0.3.4 就是这么翻车的。
-          codesign --force --deep --sign - dist/Moshan.app
-          codesign --verify --deep --strict --verbose=2 dist/Moshan.app
-
-      - name: 读取版本
-        id: ver
-        run: |
-          V=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' moshan/version.py | head -1)
-          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # 跑过一轮之后签名还得是完好的：运行期往 bundle 里写东西会当场破坏 seal。
+          codesign --verify --deep --strict "$APP"
+          echo "冒烟通过"
 
       - name: 制作 dmg
         run: |
           V="${{ steps.ver.outputs.version }}"
           STAGE=$(mktemp -d)
-          # 必须用 ditto：cp -R 会跟随符号链接（这个 bundle 里有十几个）、丢扩展属性，
-          # 复制出来的 app 签名当场失效。ditto 是 macOS 上复制 bundle 的正确方式。
-          ditto dist/Moshan.app "$STAGE/Moshan.app"
+          # 必须用 ditto：cp -R 会跟随符号链接、丢扩展属性，签名当场失效。
+          ditto native/dist/MoshanNative.app "$STAGE/MoshanNative.app"
           ln -s /Applications "$STAGE/Applications"
           hdiutil create -volname "Moshan ${V}" -srcfolder "$STAGE" -ov -format UDZO \
-            "dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg"
+            "native/dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg"
           rm -rf "$STAGE"
-          shasum -a 256 "dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg" | awk '{print $1}' > "dist/dmg.sha256"
-          cat "dist/dmg.sha256"
+          shasum -a 256 "native/dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg" | awk '{print $1}' > native/dist/dmg.sha256
+          cat native/dist/dmg.sha256
 
       - name: 从 dmg 里反向校验签名（用户拿到的就是这个）
         run: |
           V="${{ steps.ver.outputs.version }}"
-          DMG="dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg"
+          DMG="native/dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg"
           MNT=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
-          codesign --verify --deep --strict --verbose=2 "$MNT/Moshan.app"
+          codesign --verify --deep --strict --verbose=2 "$MNT/MoshanNative.app"
           echo "dmg 里的 app 签名完好"
           hdiutil detach "$MNT" >/dev/null 2>&1 || true
 
       - name: 制作 zip（应用内更新读的就是这一份）
-        # dmg 给人手动装；zip 给程序自己更新用。应用内更新拿到 zip 才能解压替换
-        # 自己的 .app，不必让人重新拖一次图标。`ditto -c -k --keepParent` 是唯一
-        # 能保住签名、符号链接与扩展属性的打法（zip(1) 会把符号链接存成普通文件，
-        # 解出来签名当场坏掉）。
+        # ditto -c -k --keepParent 是唯一能保住签名、符号链接与扩展属性的打法
+        # （zip(1) 会把符号链接存成普通文件，解出来签名当场坏）。
         run: |
           V="${{ steps.ver.outputs.version }}"
-          ZIP="dist/Moshan-${V}-macos-${{ matrix.arch }}.zip"
-          ditto -c -k --keepParent dist/Moshan.app "$ZIP"
-          shasum -a 256 "$ZIP" | awk '{print $1}' > "dist/zip.sha256"
+          ZIP="native/dist/Moshan-${V}-macos-${{ matrix.arch }}.zip"
+          ditto -c -k --keepParent native/dist/MoshanNative.app "$ZIP"
+          shasum -a 256 "$ZIP" | awk '{print $1}' > native/dist/zip.sha256
           ls -lh "$ZIP"
 
-      - name: 从 zip 里反向校验签名（应用内更新装上去的就是这个）
+      - name: 从 zip 里反向校验签名与页面
         run: |
           V="${{ steps.ver.outputs.version }}"
-          ZIP="dist/Moshan-${V}-macos-${{ matrix.arch }}.zip"
+          ZIP="native/dist/Moshan-${V}-macos-${{ matrix.arch }}.zip"
           T=$(mktemp -d)
           ditto -xk "$ZIP" "$T"
-          codesign --verify --deep --strict --verbose=2 "$T/Moshan.app"
-          test -f "$T/Moshan.app/Contents/Resources/dash.html" \
-            || { echo "zip 里没有 dash.html，中台页面会 404"; exit 1; }
-          echo "zip 里的 app 签名完好，且带着中台页面"
+          codesign --verify --deep --strict --verbose=2 "$T/MoshanNative.app"
+          A="$T/MoshanNative.app/Contents/Resources/assets"
+          test -f "$A/dash.html" || { echo "::error::zip 里没有 dash.html，中台页面会 404"; exit 1; }
+          test -f "$A/article.py" || { echo "::error::zip 里没有 article.py，存文章必挂"; exit 1; }
+          echo "zip 里签名完好，页面与 py 都在"
           rm -rf "$T"
 
       - name: 上传产物
@@ -182,10 +208,10 @@ jobs:
         with:
           name: moshan-macos-${{ matrix.arch }}
           path: |
-            dist/Moshan-*-macos-${{ matrix.arch }}.dmg
-            dist/Moshan-*-macos-${{ matrix.arch }}.zip
-            dist/dmg.sha256
-            dist/zip.sha256
+            native/dist/Moshan-*-macos-${{ matrix.arch }}.dmg
+            native/dist/Moshan-*-macos-${{ matrix.arch }}.zip
+            native/dist/dmg.sha256
+            native/dist/zip.sha256
           if-no-files-found: error
 
   # ------------------------------------------------------------ Windows
@@ -386,23 +412,27 @@ jobs:
           | macOS（Intel） | `Moshan-*-macos-x64.dmg` |
           | Windows 10/11 64 位 | `Moshan-*-windows-x64-Setup.exe` |
 
+          **0.3.17 起 macOS 换成本体（`MoshanNative.app`，Swift + AppKit，不嵌 WebView）**：
+          Dmg 里就是它，同一个中台（Rust，`Contents/MacOS/moshan`）装在包里，行为与网页模式一致；
+          配置仍在 `~/Library/Application Support/Moshan`，文件仍在 `~/Documents/Moshan`，覆盖安装不动数据。
+
           **从 0.3.8 起可以在软件里点「立即更新并重启」**，不必再来这里下载：
           程序会自己取同版本的 `Moshan-*-macos-*.zip`（dmg 旁边那份，签名在里面）、
           校验、替换自己再打开。手动装仍然用 dmg，两者内容一致。
 
-          **macOS 首次打开会弹一次「无法打开 Moshan.app，因为 Apple 无法检查其是否包含恶意软件」
+          **macOS 首次打开会弹一次「无法打开 MoshanNative.app，因为 Apple 无法检查其是否包含恶意软件」
           —— 这是正常的，不是包坏了。**
           安装包用的是 ad-hoc 签名（`codesign --sign -`）：能保证包内文件完整、不被篡改
           （所以不会出现「已损坏，应移到废纸篓」），但它没有 Apple 开发者身份、也没做公证，
           macOS 对这类应用一律拦一次。
 
-          先把 `Moshan.app` 拖进「应用程序」，然后任选一种放行：
+          先把 `MoshanNative.app` 拖进「应用程序」，然后任选一种放行：
 
-          1. 终端一行（最快）：`xattr -dr com.apple.quarantine /Applications/Moshan.app`，
+          1. 终端一行（最快）：`xattr -dr com.apple.quarantine /Applications/MoshanNative.app`，
              之后正常双击即可；
           2. 双击后点「好」→「系统设置 → 隐私与安全性」→ 滚到底部 →「仍要打开」→
              再双击一次，选「打开」；
-          3. 「访达」里右键点 Moshan → 打开。
+          3. 「访达」里右键点 MoshanNative → 打开。
 
           **只需放行一次**：0.3.8 起更新由程序自己的 helper 替换，替换后自动清掉 quarantine，
           以后的新版本不再弹。**不要在 dmg 挂载卷或下载目录里直接双击运行** —— 会被挂到
