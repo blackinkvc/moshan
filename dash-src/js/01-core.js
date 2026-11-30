@@ -101,6 +101,40 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
 }
 
+/* ---- 资料库不可用横幅（2026-11-30）----
+   服务端读不到 library_dir（外挂卷没挂 / 隐私授权被拒）时，存图、阅读、收件箱
+   会**静默**返回 0 —— 看着像数据被删了。以前这种情况页面一个字都不说，
+   2026-11-30 就是这么误判成「存图挂了」的。这里把「按 0 显示」和「没了」分开说。
+   收起只记在 body 属性上（本轮生效），库恢复后自动清掉。 */
+function libWarn(d) {
+  const lib = (d && d.library) || {};
+  const el = $('libWarn');
+  if (!lib.blocked) {
+    if (el) el.remove();
+    document.body.removeAttribute('data-libhidden');
+    return;
+  }
+  let box = el;
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'libWarn';
+    box.className = 'libwarn';
+    box.setAttribute('role', 'status');
+    document.body.insertBefore(box, document.querySelector('main'));
+    box.addEventListener('click', (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains('x')) {
+        document.body.setAttribute('data-libhidden', '1');
+      }
+    });
+  }
+  box.innerHTML =
+    '<span class="ic">⚠</span><div class="bd"><b>资料库读不到</b>'
+    + '<span class="sub"> · ' + (lib.hint || '存图 / 阅读 / 收件箱这一轮都按 0 显示') + '</span>'
+    + '<div class="p">' + (lib.dir || '') + ' —— 先看外挂卷挂没挂上；挂上了还这样，'
+    + '去「系统设置 → 隐私与安全性 → 完全磁盘访问权限」勾上墨山，然后重开墨山。</div></div>'
+    + '<button type="button" class="x" title="这轮先收起">×</button>';
+}
+
 /* ---- 数据加载：只覆盖监控数据，不打断正在编辑的备忘/日记 ---- */
 async function loadAll(manual) {
   if (manual) $('btnRefresh').classList.add('spin');
@@ -108,6 +142,7 @@ async function loadAll(manual) {
   try {
     const d = await api('/api/dash');
     S = d;
+    libWarn(d);
     // 左栏是「全局导航」，跟这一页有没有「我的应用」那张卡无关。
     // 以前只靠 on('apps') 触发的 renderApps() 来灌 APPS，于是进了页面视图
     // （巡检 / 流水 / 虫巢 / 内容页）左栏和药丸全空 —— 用户说的正是「功能入口消失了」。

@@ -19,6 +19,17 @@ struct DashSnapshot: Decodable {
     var llmcost: DashLLMCost?
     var files: DashFiles?
     var health: DashHealth?
+    var library: DashLibrary?
+}
+
+/// 资料库（`library_dir`）这一轮能不能读。
+/// 读不到时 gallery / reader 会**静默**变 0 —— 界面得自己说明白，
+/// 不然用户只看到「数据没了」（2026-11-30 就是这么误判成「存图挂了」的）。
+struct DashLibrary: Decodable {
+    var state: String?
+    var blocked: Bool?
+    var dir: String?
+    var hint: String?
 }
 
 struct DashService: Decodable, Identifiable {
@@ -106,6 +117,38 @@ struct AppEntry: Decodable, Identifiable {
     var kind: String?
     var glyph: String?
     var up: Bool?          // 服务端有时带上运行态
+    var ext: String?       // 第三方程序：非空表示这条是「外部应用」（值是 exe / app 名）
+    var installed: Bool?   // 第三方程序装没装
+}
+
+/// 插件图标：网页版有一张 `GLYPH` 表（每个插件一个 24×24 线性 SVG）。
+/// 原生这边对应到 SF Symbol —— 同一套语义、同一种线性风格，比 emoji 规整得多。
+/// 键就是 `/api/apps` 返回的 `glyph` 字段；认不出来的一律给拼图（网页版的 plugin 兜底）。
+enum Glyph {
+    static func symbol(_ g: String?) -> String {
+        switch g ?? "" {
+        case "pocket":   return "tray.full"
+        case "gallery":  return "photo"
+        case "reader":   return "book"
+        case "media":    return "film"
+        case "inspect":  return "checkmark.shield"
+        case "follow":   return "dot.radiowaves.left.and.right"
+        case "review":   return "magnifyingglass.circle"
+        case "hostwork": return "waveform.path.ecg"
+        case "llmcost":  return "yensign"
+        case "ledger":   return "receipt"
+        case "flow":     return "line.3.horizontal"
+        case "devices":  return "power"
+        case "games":    return "gamecontroller"
+        case "url":      return "globe"
+        case "github":   return "arrow.triangle.branch"
+        case "equity":   return "chart.bar.xaxis"
+        case "brief":    return "doc.text"
+        case "ext":      return "arrow.down.square"
+        case "plus":     return "plus"
+        default:         return "puzzlepiece"
+        }
+    }
 }
 
 // MARK: - /api/overview

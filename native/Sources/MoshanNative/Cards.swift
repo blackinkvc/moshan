@@ -205,6 +205,11 @@ private func makeMediaCard(_ hub: Hub) -> NSView {
         statBlock("影音", "\(m?.titles ?? 0)", "部", (m?.up ?? false) ? "服务在线" : "服务没开")
     ], spacing: 16)
     row.distribution = .fillEqually
+    // 库读不到时上面三个数全是 0，得说一句是「读不到」而不是「没了」。
+    if hub.dash?.library?.blocked == true {
+        body.addArrangedSubview(tx("资料库读不到 · 数字按 0 显示（看外挂卷 / 隐私授权）",
+                                   size: 10.5, color: T.bad))
+    }
     body.addArrangedSubview(row)
     return panel
 }

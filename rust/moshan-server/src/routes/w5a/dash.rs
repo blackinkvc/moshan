@@ -1081,6 +1081,25 @@ fn term_of(row: &Value) -> (f64, Vec<Value>) {
 
 // ------------------------------------------------------------------ 组装
 
+/// 资料库（`library_dir`，通常在「文稿」或外挂卷上）这一轮到底能不能读。
+///
+/// 为什么要单独给首页一块：读不到时下面十几个块会**静默**返回 0 —— 存图 240 篇、
+/// 阅读 24 篇一起「凭空消失」，看上去像数据被删了（2026-11-30 就是这么误判的）。
+/// 状态由 `paths.rs` 的看门狗给出，这里只做转述，让页面能自己把话说出来。
+fn library_block(ctx: &Ctx) -> Value {
+    let blocked = crate::paths::library_blocked();
+    json!({
+        "state": crate::paths::library_state(),
+        "blocked": blocked,
+        "dir": ctx.library_dir.to_string_lossy(),
+        "hint": if blocked {
+            "外挂卷没挂上，或系统隐私授权被拒。存图、阅读、收件箱这一轮都按 0 显示，不是数据没了"
+        } else {
+            ""
+        },
+    })
+}
+
 pub fn payload(ctx: &Ctx) -> Value {
     let root = root_of(ctx);
     // 运行数据与媒体分属两个根：下面凡是账/日志/巡检一律用 rt。
@@ -1096,6 +1115,7 @@ pub fn payload(ctx: &Ctx) -> Value {
     m.insert("today".into(), sval(&now_ymd()));
     m.insert("weekday".into(), sval(&now_weekday()));
     m.insert("root".into(), sval(&root.to_string_lossy()));
+    m.insert("library".into(), library_block(ctx));
     m.insert("services".into(), services);
     m.insert("disk".into(), diskmod::disk(&root));
     m.insert("gallery".into(), gallery);
