@@ -174,11 +174,25 @@ jobs:
         run: |
           V="${{ steps.ver.outputs.version }}"
           DMG="native/dist/Moshan-${V}-macos-${{ matrix.arch }}.dmg"
+
+          # 先验镜像本身没坏（比挂载便宜，也能区分「镜像坏」和「挂载失败」）
+          hdiutil verify "$DMG"
+
           MNT=$(mktemp -d)
-          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          OK=0
+          # `hdiutil create` 刚写完就 attach，在 runner 上会偶发
+          # 「Resource temporarily unavailable」（2026-11-30 第一次接原生时就挂了这一步）。
+          # 不是 dmg 坏了 —— 加 -noverify、给几次重试就稳。
+          for i in 1 2 3 4 5; do
+            if hdiutil attach -nobrowse -noautoopen -readonly -noverify -mountpoint "$MNT" "$DMG"; then OK=1; break; fi
+            echo "attach 第 $i 次失败，3 秒后重试"; sleep 3
+          done
+          [ "$OK" = "1" ] || { echo "::error::dmg 挂载不上（重试 5 次仍失败）"; exit 1; }
+
           codesign --verify --deep --strict --verbose=2 "$MNT/MoshanNative.app"
-          echo "dmg 里的 app 签名完好"
-          hdiutil detach "$MNT" >/dev/null 2>&1 || true
+          test -x "$MNT/MoshanNative.app/Contents/MacOS/moshan" || { echo "::error::dmg 里没有 sidecar"; exit 1; }
+          echo "dmg 里的 app 签名完好、sidecar 在"
+          hdiutil detach "$MNT" >/dev/null 2>&1 || diskutil unmount force "$MNT" >/dev/null 2>&1 || true
 
       - name: 制作 zip（应用内更新读的就是这一份）
         # ditto -c -k --keepParent 是唯一能保住签名、符号链接与扩展属性的打法
