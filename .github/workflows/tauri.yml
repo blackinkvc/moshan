@@ -25,7 +25,10 @@ permissions:
   contents: write
 
 jobs:
-  # ------------------------------------------------ 桌面：macOS / Windows / Linux
+  # ------------------------------------------------ 桌面：Windows / Linux
+  # macOS **不在这里出**（2026-11-30 起）：本体已换成 native/ 的原生 App，
+  # 由 build.yml 的 macOS 任务打包发布。这条 Tauri 线再出一份 dmg 的话，
+  # 同一个 Release 里会躺两个「Moshan」，用户分不清哪个能用（Tauri 那个还是 WKWebView 旧壳）。
   desktop:
     name: desktop (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
@@ -33,9 +36,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            label: macos-arm64
-            triple: aarch64-apple-darwin
           - os: windows-latest
             label: windows-x64
             triple: x86_64-pc-windows-msvc
