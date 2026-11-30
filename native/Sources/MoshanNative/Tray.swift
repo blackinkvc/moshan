@@ -110,7 +110,9 @@ final class Tray: NSObject, NSMenuDelegate {
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) { paint() }
+    func menuWillOpen(_ menu: NSMenu) {
+        paint()
+    }
 
     @objc private func show() { onShowWindow?() }
     @objc private func refresh() { onRefresh?() }

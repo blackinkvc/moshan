@@ -50,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 中台可能已经起来了；读一次服务端那一份（换机器 / 网页版改过也能同步过来）
         Appearance.shared.refresh()
 
+        // 这里曾经有一块「屏幕录制权限引导」：没授权就弹面板、每启动查一次。
+        // 已经全部拿掉 —— 墨山**不使用屏幕录制**，任何抓别人窗口的功能都不做。
+        // 插件预览只走 CDP（Electron 自己的渲染管线，不需要系统权限），取不到就不显示画面。
+
         // 自测口子：MOSHAN_SELFTEST=1 时进调整模式 + 弹设置面板，各抓一张图后退出。
         // 只在这个环境变量下跑，正常启动什么都不做。
         // 调手感用的口子：MOSHAN_ADJUST=1 直接进调整模式、不退出，
@@ -173,8 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         // 自截：`MOSHAN_SHOT=1` 用 App 自己（NSView 渲染）截一张主窗口。
-        // `screencapture -l` 抓出来的颜色跟 App 内部不一致 —— 深色模式下会截成浅色，
-        // 判断配色到底对不对只能靠这条。
+        // 不走系统抓屏：那是录屏权限的地盘，墨山不碰；NSView 自己画自己，颜色也不失真。
         if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
                 let path = ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!.isEmpty
@@ -372,13 +375,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         SettingsWindow.shared.show()
     }
 
-    /// 自测用：把某个窗口抓成 PNG（只抓自己的窗口，不需要屏幕录制权限）
+    /// 自测用：把某个窗口的内容渲染成 PNG。
+    /// 用 `cacheDisplay(in:to:)` 让视图**自己画自己**，完全不碰 CGWindowList / ScreenCaptureKit ——
+    /// 那些是「抓屏」API，要屏幕录制权限；墨山不申请这个权限，一行都不调。
     private func snap(_ win: NSWindow?, _ path: String) {
-        guard let win else { return }
-        let id = CGWindowID(win.windowNumber)
-        guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, id,
-                                               [.boundsIgnoreFraming, .bestResolution]) else { return }
-        let rep = NSBitmapImageRep(cgImage: cg)
+        guard let win, let view = win.contentView else { return }
+        let rect = view.bounds
+        guard rect.width > 1, rect.height > 1,
+              let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return }
+        view.cacheDisplay(in: rect, to: rep)
         guard let data = rep.representation(using: .png, properties: [:]) else { return }
         try? data.write(to: URL(fileURLWithPath: path))
     }
