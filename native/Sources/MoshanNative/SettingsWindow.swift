@@ -26,6 +26,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var skinTiles: [String: SkinSwatch] = [:]
     private var accentDots: [String: AccentDot] = [:]
     private var bgTiles: [String: BgTile] = [:]
+    /// 毛玻璃四根滑杆右侧的读数（滑动时要就地改字）
+    private var glassLabels: [String: NSTextField] = [:]
+    private var glassSaveWork: DispatchWorkItem?
     private var accRow: NSStackView?
     private var accentNoteLabel: NSTextField?
     private var colorWell: NSColorWell?
@@ -61,11 +64,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
     /// 每次打开都按存档摆一遍：外面（托盘/别处）改过的话，别显得没生效
     private func syncControls() {
-        let mode = UserDefaults.standard.string(forKey: Self.appearanceKey) ?? "system"
-        appSeg?.selectedSegment = ["system": 0, "light": 1, "dark": 2][mode] ?? 0
+        syncModeControl()
         cardSeg?.selectedSegment = heightIndex(UserDefaults.standard.double(forKey: BoardStore.defaultHeightKey))
         loginBox?.state = LoginItem.isEnabled ? .on : .off
         syncAppearance()
+    }
+
+    /// 深浅分段控件：暗场皮肤（机甲/岩石/深渊/血族/奇幻）没有浅版，整段置灰并指向「深色」，
+    /// 不然会出现「选了浅色、界面还是深的」这种看着像坏了的组合。
+    private func syncModeControl() {
+        let locked = AppMode.forcesDark(Appearance.shared.skin)
+        appSeg?.isEnabled = !locked
+        appSeg?.selectedSegment = locked
+            ? 2 : (["system": 0, "light": 1, "dark": 2][AppMode.current] ?? 0)
     }
 
     /// 换皮肤/强调色之后把这一页整个重搭：label 的 textColor 是当初取到的
@@ -103,6 +114,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         accRow = nil
         accentNoteLabel = nil
         colorWell = nil
+        glassLabels.removeAll()
+        glassSaveWork?.cancel()
+        glassSaveWork = nil
 
         let page = FlippedView()
         page.wantsLayer = true
@@ -133,13 +147,29 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         for s in sections { cs.append(s.widthAnchor.constraint(equalTo: col.widthAnchor)) }
         NSLayoutConstraint.activate(cs)
 
-        // 尺寸由内容撑：col 宽 504 + 两侧 18，正好 540
+        // 整页套进滚动视图。
+        // 加了九张皮肤卡、十三张壁纸和四根滑杆之后总高一千多，13 寸本子只有约 800 可用，
+        // 不套滚动的话「中台 / 关于」会被顶出屏幕外、鼠标根本点不到。
+        // 窗口高度取「内容高度」和 860 的较小值：够高就整页显示，不够就在里面滚。
         page.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = page
+        NSLayoutConstraint.activate([
+            page.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            page.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            page.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor)
+        ])
+
         let vc = NSViewController()
-        vc.view = page
+        vc.view = scroll
         page.layoutSubtreeIfNeeded()
         let fit = col.fittingSize.height
-        vc.preferredContentSize = NSSize(width: 540, height: min(760, max(360, fit + 36)))
+        vc.preferredContentSize = NSSize(width: 540, height: min(860, max(360, fit + 36)))
 
         let w = NSWindow(contentViewController: vc)
         w.title = "设置"
@@ -209,7 +239,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         seg.font = T.font(12)
         appSeg = seg
 
-        // —— 皮肤：四张预览卡，每张画成「一块底 + 两张迷你卡」——
+        // —— 皮肤：九张预览卡，每张画成「一块底 + 两张迷你卡」——
+        // 九张 108 宽排一行要 1044，装不进 504，按 4 张一行折。
         var skins: [NSView] = []
         for info in Appearance.shared.skins {
             let t = SkinSwatch(info: info)
@@ -218,7 +249,16 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             skinTiles[info.id] = t
             skins.append(t)
         }
-        let skinRow = hstack(skins, spacing: 9)
+        var skinLines: [NSView] = []
+        for chunk in skins.chunked(4) {
+            var line = chunk
+            // 末行补 spacer，让同一列的两行左对齐、不居中飘
+            while line.count < 4 { line.append(spacer()) }
+            let h = hstack(line, spacing: 9)
+            h.translatesAutoresizingMaskIntoConstraints = false
+            skinLines.append(h)
+        }
+        let skinRow = vstack(skinLines, spacing: 9, align: .leading)
         skinRow.translatesAutoresizingMaskIntoConstraints = false
 
         // —— 强调色：服务端那八个预设 + 取色器 ——
@@ -261,19 +301,109 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             bgTiles[b.key] = t
             walls.append(t)
         }
-        let wallRow = hstack(walls, spacing: 6)
+        // 13×64 排一行是 904，装不下；6 张一行折三行
+        var wallLines: [NSView] = []
+        for chunk in walls.chunked(6) {
+            var line = chunk
+            while line.count < 6 { line.append(spacer()) }
+            let h = hstack(line, spacing: 6)
+            h.translatesAutoresizingMaskIntoConstraints = false
+            wallLines.append(h)
+        }
+        let wallRow = vstack(wallLines, spacing: 6, align: .leading)
         wallRow.translatesAutoresizingMaskIntoConstraints = false
 
+        let glassRows = glassSliders()
         return section("外观",
                        "跟网页版共用同一份外观配置（服务端 appearance.json），改完两边都是这个样子。",
                        [row("配色", seg),
-                        head("皮肤", "四套皮肤改的是底色 / 圆角 / 卡片质感；经典那套保留原来的靛紫"),
+                        head("皮肤", "前四套换的是底色 / 圆角 / 卡片质感；后五套还各带一层材质（金属边、砂砾、虹彩、丝绒、金线），主色由皮肤自己定，不吃强调色"),
                         skinRow,
                         head("强调色", nil),
                         accRow,
                         accNote,
                         head("背景", "只有非经典皮肤才铺壁纸，卡片在上面会透出来"),
-                        wallRow])
+                        wallRow,
+                        head("毛玻璃", "只对「扁平毛玻璃」生效：卡片底下垫一层真模糊，这四项调的是它"),
+                        glassRows])
+    }
+
+    // MARK: - 毛玻璃四参数
+
+    private func glassSliders() -> NSView {
+        let on = Appearance.shared.skin == "g2"
+        let rows = [
+            glassRow("卡片不透明度", 12, 92, Double(T.glass.alpha) * 100,
+                     #selector(glassAlpha(_:)), "%", enabled: on),
+            glassRow("背景模糊", 0, 48, Double(T.glass.blur),
+                     #selector(glassBlur(_:)), " pt", enabled: on),
+            glassRow("颗粒度", 0, 22, Double(T.glass.grain) * 100,
+                     #selector(glassGrain(_:)), "%", enabled: on),
+            glassRow("背景饱和", 60, 180, Double(T.glass.sat) * 100,
+                     #selector(glassSat(_:)), "%", enabled: on)
+        ]
+        let box = vstack(rows, spacing: 7, align: .leading)
+        box.translatesAutoresizingMaskIntoConstraints = false
+        return box
+    }
+
+    private func glassRow(_ title: String, _ lo: Double, _ hi: Double, _ val: Double,
+                          _ sel: Selector, _ unit: String, enabled: Bool) -> NSView {
+        let label = tx(title, size: 12.5, color: enabled ? T.text2 : T.text3)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        label.widthAnchor.constraint(equalToConstant: 96).isActive = true
+
+        let s = NSSlider(value: val, minValue: lo, maxValue: hi, target: self, action: sel)
+        s.controlSize = .small
+        s.isContinuous = true
+        s.isEnabled = enabled
+        s.translatesAutoresizingMaskIntoConstraints = false
+        s.widthAnchor.constraint(equalToConstant: 236).isActive = true
+
+        let v = tx("\(Int(val))\(unit)", size: 11, color: enabled ? T.pri : T.text3, mono: true)
+        v.alignment = .right
+        v.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        glassLabels[title] = v
+
+        let r = hstack([label, s, v], spacing: 10)
+        r.translatesAutoresizingMaskIntoConstraints = false
+        return r
+    }
+
+    /// 拖动时只改内存里的值、不停重建；手停下来 260ms 才落盘 + 重建一次。
+    /// 不然拖一根滑杆会把整个主界面拆掉重搭几十遍，卡得跟幻灯片一样。
+    private func glassDirty() {
+        glassSaveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard self != nil else { return }
+            Appearance.shared.save(glass: T.glass)
+        }
+        glassSaveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: w)
+    }
+
+    @objc private func glassAlpha(_ s: NSSlider) {
+        T.glass.alpha = CGFloat(s.doubleValue / 100)
+        glassLabels["卡片不透明度"]?.stringValue = "\(Int(s.doubleValue))%"
+        glassDirty()
+    }
+
+    @objc private func glassBlur(_ s: NSSlider) {
+        T.glass.blur = CGFloat(s.doubleValue)
+        glassLabels["背景模糊"]?.stringValue = "\(Int(s.doubleValue)) pt"
+        glassDirty()
+    }
+
+    @objc private func glassGrain(_ s: NSSlider) {
+        T.glass.grain = CGFloat(s.doubleValue / 100)
+        glassLabels["颗粒度"]?.stringValue = "\(Int(s.doubleValue))%"
+        glassDirty()
+    }
+
+    @objc private func glassSat(_ s: NSSlider) {
+        T.glass.sat = CGFloat(s.doubleValue / 100)
+        glassLabels["背景饱和"]?.stringValue = "\(Int(s.doubleValue))%"
+        glassDirty()
     }
 
     /// 小标题（分组里的一条）
@@ -403,12 +533,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     @objc private func appChanged(_ seg: NSSegmentedControl) {
         let modes = ["system", "light", "dark"]
         let mode = modes[max(0, min(modes.count - 1, seg.selectedSegment))]
-        UserDefaults.standard.set(mode, forKey: Self.appearanceKey)
-        switch mode {
-        case "light": NSApp.appearance = NSAppearance(named: .aqua)
-        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        default: NSApp.appearance = nil
-        }
+        AppMode.apply(mode)
         // 面板自己的底色也重设一次，否则只有卡片变了、窗口底还是旧的
         page?.layer?.backgroundColor = T.page.cgColor
         window?.backgroundColor = T.page
@@ -714,5 +839,16 @@ final class WallCache {
                 done(img)
             }
         }.resume()
+    }
+}
+
+
+extension Array {
+    /// 按每 n 个切一段。皮肤 9 张、壁纸 13 张都要折行，写两次不如收在这儿。
+    func chunked(_ n: Int) -> [[Element]] {
+        guard n > 0 else { return [self] }
+        return stride(from: 0, to: count, by: n).map {
+            Array(self[$0 ..< Swift.min($0 + n, count)])
+        }
     }
 }

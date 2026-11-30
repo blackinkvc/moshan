@@ -12,6 +12,8 @@ final class BoardArea: NSView {
     var onRefresh: (() -> Void)?
     var onToggleRail: (() -> Void)?
     var onSettings: (() -> Void)?
+    /// 顶栏那颗月亮/太阳：在深浅之间来回切
+    var onToggleDark: (() -> Void)?
     var needsRender: (() -> Void)?
 
     // 第一行
@@ -39,6 +41,8 @@ final class BoardArea: NSView {
     private var cardMenuActions: [MenuAction] = []
     /// 顶栏那颗「卡片大小」：进/出调整模式时高亮它
     private var sizeTile: IconTile!
+    /// 顶栏那颗深浅切换（图标要跟着当前模式换）
+    private var darkTile: IconTile!
     /// 「调整大小」模式：所有卡片的手柄常显，拖着自由改
     private(set) var adjusting = false
     /// 6 列 × N 行的卡片网格（跨几列、跨几行都由它算）
@@ -75,6 +79,13 @@ final class BoardArea: NSView {
             self?.toggleAdjust()
         }
         sizeTile = size
+        // 深浅切换：图标显示「点下去会变成什么」—— 现在是浅色就画月亮，
+        // 现在是深色就画太阳。这是 macOS 自己的习惯（系统设置里也是这么反着画的）。
+        let dark = IconTile(AppMode.isDark ? "sun.max" : "moon",
+                            tip: AppMode.isDark ? "切到浅色" : "切到深色") { [weak self] in
+            self?.onToggleDark?()
+        }
+        darkTile = dark
         let gear = IconTile("gearshape", tip: "设置") { [weak self] in
             self?.onSettings?()
         }
@@ -98,7 +109,7 @@ final class BoardArea: NSView {
                            day,
                            date,
                            status,
-                           add, rail, size, gear, refresh], spacing: 9)
+                           add, rail, size, dark, gear, refresh], spacing: 9)
         row1.translatesAutoresizingMaskIntoConstraints = false
 
         let row2 = hstack([kpiPill(), spacer(), svcPill()], spacing: 9)
@@ -379,6 +390,21 @@ final class BoardArea: NSView {
         toast("6 列网格：拖四边改一方向，拖四角同时改，松手落到整格")
     }
 
+    /// 切换深浅之后，那颗按钮的图标和提示语要跟着换。
+    ///
+    /// 五套暗场皮肤（机甲/岩石/深渊/血族/奇幻）没有浅版：选中它们时那颗按钮置灰，
+    /// 提示语直说原因 —— 比「能点但点了没变化」强。
+    func syncDarkTile() {
+        let locked = AppMode.forcesDark(Appearance.shared.skin)
+        let d = AppMode.isDark
+        darkTile?.alphaValue = locked ? 0.35 : 1
+        if locked {
+            darkTile?.setSymbol("moon.fill", tip: "这套皮肤只做暗场，切不了浅色")
+        } else {
+            darkTile?.setSymbol(d ? "sun.max" : "moon", tip: d ? "切到浅色" : "切到深色")
+        }
+    }
+
     /// 自测用：每张卡的手柄可见度与位置
     func debugGripReport() -> String {
         boxes.map { id, box in
@@ -657,5 +683,14 @@ final class IconTile: PanelView {
         fill = lit ? T.priSoft : T.cardBg
         border = lit ? T.priLine : T.line
         img.contentTintColor = on ? T.pri : T.text2
+    }
+
+    /// 换图标（深浅切换那颗按钮用：浅色时画月亮、深色时画太阳）
+    func setSymbol(_ name: String, tip: String? = nil) {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        img.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(cfg)
+        img.contentTintColor = on ? T.pri : T.text2
+        if let tip { toolTip = tip }
     }
 }

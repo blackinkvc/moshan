@@ -104,7 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.6) { [weak self] in
                 self?.snap(self?.window, "/tmp/ap-\(ap).png")
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.4) { NSApp.terminate(nil) }
+            // 默认不退出：外面还要用全屏截图抓真实像素（`snap` 走 cacheDisplay，
+            // 拿不到 layer 背景，看不出材质对不对）。要退出就设 MOSHAN_APTEST_EXIT=1。
+            if ProcessInfo.processInfo.environment["MOSHAN_APTEST_EXIT"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.4) { NSApp.terminate(nil) }
+            }
         }
 
         // 设置窗口探针：开窗后连采几次状态，判断「闪一下就没」到底是关了、还是被主窗口盖了
@@ -164,6 +168,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         self.snap(self.window, "/tmp/fold-open.png")
                         NSApp.terminate(nil)
                     }
+                }
+            }
+        }
+
+        // 自截：`MOSHAN_SHOT=1` 用 App 自己（NSView 渲染）截一张主窗口。
+        // `screencapture -l` 抓出来的颜色跟 App 内部不一致 —— 深色模式下会截成浅色，
+        // 判断配色到底对不对只能靠这条。
+        if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+                let path = ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!.isEmpty
+                    ? "/tmp/self-shot.png" : ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!
+                self?.snap(self?.window, path)
+                NSApp.terminate(nil)
+            }
+        }
+
+        // 视图树探针：`MOSHAN_DUMP=1` 把窗口里 y>760 的那一带（顶栏）打出来。
+        // 「图标看不见」这类问题肉眼只能看到"白块"，得知道树里到底有没有那个 NSImageView。
+        if ProcessInfo.processInfo.environment["MOSHAN_DUMP"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let root = self?.window?.contentView else { NSApp.terminate(nil); return }
+                var out = "window=\(root.bounds) appEff=\(NSApp.effectiveAppearance.name.rawValue) "
+                    + "appSet=\(NSApp.appearance?.name.rawValue ?? "nil") "
+                    + "isDarkNow=\(T.isDarkNow) mode=\(AppMode.current) "
+                    + "skin=\(T.skin) surface=\(T.surface) grain=\(T.grain) veil=\(T.veil) "
+                    + "model=\(Appearance.shared.skin) bg=\(Appearance.shared.bg) "
+                    + "effBg=\(Appearance.shared.effectiveBg ?? "nil") radius=\(T.radius) "
+                    + "page=\(Self.describe(T.page)) card=\(Self.describe(T.cardBg))\n"
+                func walk(_ v: NSView, _ depth: Int) {
+                    let f = v.convert(v.bounds, to: nil)
+                    guard f.maxY > 760 else { return }
+                    let pad = String(repeating: "  ", count: depth)
+                    out += "\(pad)\(type(of: v)) y=\(Int(f.minY)) h=\(Int(f.height)) x=\(Int(f.minX)) w=\(Int(f.width)) hid=\(v.isHidden ? 1 : 0) appr=\(v.effectiveAppearance.name.rawValue.hasSuffix("Dark") ? "D" : "L")\n"
+                    if let t = v as? NSTextField {
+                        out += "\(pad)  txt=\(t.stringValue.prefix(14)) col=\(t.textColor.map { Self.describe($0) } ?? "-")\n"
+                    }
+                    if let bg = v.layer?.backgroundColor, let c = NSColor(cgColor: bg) {
+                        out += "\(pad)  bg=\(Self.describe(c))\n"
+                    }
+                    if let i = v as? NSImageView {
+                        out += "\(pad)  img=\(i.image != nil) sz=\(i.image?.size ?? .zero) tint=\(i.contentTintColor.map { Self.describe($0) } ?? "-")\n"
+                    }
+                    for s in v.subviews { walk(s, depth + 1) }
+                }
+                walk(root, 0)
+                try? out.write(toFile: "/tmp/uireport.txt", atomically: true, encoding: .utf8)
+                // 只出报告不退：这样还能对同一个实例截图，否则两次跑的不是一个身体
+                if ProcessInfo.processInfo.environment["MOSHAN_DUMP_EXIT"] == "1" {
+                    NSApp.terminate(nil)
                 }
             }
         }
@@ -247,6 +300,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             defer: false
         )
         window.title = "墨山"
+        // 窗口自己的外观显式对齐 —— 新建的窗口不会自动继承刚设好的 NSApp.appearance
+        window.appearance = NSApp.appearance
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.delegate = self
@@ -306,13 +361,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: - 菜单栏
 
-    /// 启动/切换时按存档套外观
+    /// 启动时按存档套外观。逻辑只有一份，在 `AppMode` 里。
+    /// 注意用 `syncAppearance` 而不是 `apply(current)`：暗场皮肤（机甲/岩石/深渊/
+    /// 血族/奇幻）要盖掉用户选的浅色，`apply` 只认那个偏好值。
     private static func applyStoredAppearance() {
-        switch UserDefaults.standard.string(forKey: SettingsWindow.appearanceKey) ?? "system" {
-        case "light": NSApp.appearance = NSAppearance(named: .aqua)
-        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        default: NSApp.appearance = nil
-        }
+        AppMode.syncAppearance()
     }
 
     @objc private func openSettings() {
@@ -342,6 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.tray.update(service: self.host.state, online: online)
             if !online { self.host.recoverIfNeeded() }
         }
+        m.onReload = { [weak self] in self?.rebuildMain() }
         _ = m.view
         m.view.translatesAutoresizingMaskIntoConstraints = true
         m.view.autoresizingMask = [.width, .height]
@@ -498,5 +552,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(winItem)
 
         NSApp.mainMenu = main
+    }
+}
+
+
+extension AppDelegate {
+    /// 把一个 NSColor 在当前 appearance 下解析成 rgba 字符串。
+    /// 动态色（NSColor(name:)）光看名字看不出深浅，必须解析一次。
+    nonisolated static func describe(_ c: NSColor) -> String {
+        guard let x = c.usingColorSpace(.sRGB) else { return "?" }
+        return String(format: "#%02X%02X%02X a%.2f",
+                      Int(x.redComponent * 255), Int(x.greenComponent * 255),
+                      Int(x.blueComponent * 255), x.alphaComponent)
     }
 }

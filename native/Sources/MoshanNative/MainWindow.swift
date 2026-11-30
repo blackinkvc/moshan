@@ -15,6 +15,8 @@ final class MainViewController: NSViewController {
     private var railOpen = true
     /// 最底下的壁纸层（外观设置里的「背景」）
     private var wallpaper: WallpaperView?
+    /// 整窗重建（换深浅要重跑颜色表，光重绘不够）—— 由 AppDelegate 接上
+    var onReload: (() -> Void)?
 
     /// 左栏：整列 244 ↔ 图标条 64（网页版 `body.side-off` 那条路数）。
     /// 收起不是消失 —— 品牌位、功能图标、齿轮都还在，点左上那颗折叠按钮就展开。
@@ -154,6 +156,14 @@ final class MainViewController: NSViewController {
         board.onRefresh = { [weak self] in Task { await self?.hub.refresh() } }
         board.onToggleRail = { [weak self] in self?.toggleRail() }
         board.onSettings = { SettingsWindow.shared.show() }
+        board.onToggleDark = { [weak self] in
+            AppMode.toggle()
+            // 颜色表是静态的（见 `T.isDarkNow`），换深浅必须重算一遍再重建，
+            // 否则所有 layer 还举着上一套 CGColor 快照。
+            Appearance.shared.applyCached()
+            self?.onReload?()
+            SettingsWindow.shared.refreshLook()
+        }
         sidebar.onToggleCompact = { [weak self] in self?.toggleSidebar() }
         sidebar.onSettings = { SettingsWindow.shared.show() }
         board.needsRender = { [weak self] in self?.render() }
@@ -343,7 +353,11 @@ final class MainViewController: NSViewController {
 final class WallpaperView: NSView {
 
     private var key: String?
+    /// 原图（从服务端拉的、没调过饱和的）
+    private var raw: NSImage?
+    /// 调过饱和的成品。饱和滑杆一拖就要重算，所以缓存住当前这张
     private var image: NSImage?
+    private var tunedSat: CGFloat = -1
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -362,20 +376,55 @@ final class WallpaperView: NSView {
     func show(_ key: String?) {
         guard key != self.key else { return }
         self.key = key
+        tunedSat = -1
         guard let key else {
-            image = nil
+            raw = nil; image = nil
             needsDisplay = true
             return
         }
-        image = WallCache.shared.cached(key)
-        needsDisplay = true
-        if image == nil {
+        raw = WallCache.shared.cached(key)
+        retune()
+        if raw == nil {
             WallCache.shared.image(key) { [weak self] img in
                 guard let self, self.key == key else { return }
-                self.image = img
-                self.needsDisplay = true
+                self.raw = img
+                self.tunedSat = -1
+                self.retune()
             }
         }
+    }
+
+    /// 换皮肤 / 拖饱和滑杆之后要重调一遍。两个值都没变就只重画。
+    func refresh() {
+        if abs(T.glass.sat - tunedSat) > 0.001 { tunedSat = -1 }
+        retune()
+    }
+
+    /// 饱和度作用在**壁纸**上，不是卡片上。
+    ///
+    /// 语义上这就是「背景的颜色有多浓」—— 毛玻璃后面透出来的正是它。
+    /// 不用 `layer.filters`（macOS 的 layer-backed view 上那个基本不生效），
+    /// 而是在 CoreImage 里把图本身调一遍，结果缓存住。
+    private func retune() {
+        let sat = T.glass.sat
+        if let raw, abs(sat - tunedSat) > 0.001 {
+            tunedSat = sat
+            image = sat > 1.01 || sat < 0.99 ? Self.saturate(raw, sat) : raw
+        } else if raw == nil {
+            image = nil
+        }
+        needsDisplay = true
+    }
+
+    private static func saturate(_ img: NSImage, _ sat: CGFloat) -> NSImage {
+        guard let tiff = img.tiffRepresentation,
+              let ci = CIImage(data: tiff),
+              let f = CIFilter(name: "CIColorControls") else { return img }
+        f.setValue(ci, forKey: kCIInputImageKey)
+        f.setValue(sat, forKey: kCIInputSaturationKey)
+        guard let out = f.outputImage,
+              let cg = CIContext().createCGImage(out, from: out.extent) else { return img }
+        return NSImage(cgImage: cg, size: img.size)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -390,9 +439,12 @@ final class WallpaperView: NSView {
         let w = s.width * scale, h = s.height * scale
         img.draw(in: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h))
 
+        // 暗罩：皮肤自己带（`T.veil`）就按它的来，否则按深浅给默认
+        // ——「白纱」和「暗罩」是两件事：浅色压白让画变淡，深色压黑让它退到后面去
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        (dark ? NSColor(srgbRed: 0.024, green: 0.039, blue: 0.071, alpha: 0.46)
-              : NSColor(white: 1, alpha: 0.20)).setFill()
+        let a: CGFloat = T.veil > 0.001 ? T.veil : (dark ? 0.46 : 0.20)
+        (dark ? NSColor(srgbRed: 0.024, green: 0.039, blue: 0.071, alpha: a)
+              : NSColor(white: 1, alpha: a)).setFill()
         bounds.fill()
     }
 }

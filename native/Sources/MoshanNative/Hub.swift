@@ -53,7 +53,12 @@ final class Hub {
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
+                // 在线时 60 秒一轮（省电、也没必要更勤）；**掉线时 5 秒一轮**。
+                // 后者是必需的不是优化：App 重启时中台还在冷启（或刚被上一个实例收走），
+                // 第一轮 ping 必然失败 —— 按 60 秒算的话，卡片会空白整整一分钟，
+                // 看着就像「中台没起来」。
+                let wait: UInt64 = (self?.status.isOnline ?? false) ? 60 : 5
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             }
         }
     }

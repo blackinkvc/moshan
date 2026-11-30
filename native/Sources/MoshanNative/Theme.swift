@@ -28,9 +28,30 @@ enum T {
     static var priSoft = hex(0xeef0fe, 0x1c1b31)
     static var priLine = hex(0xdcdcfb, 0x2d2b4c)
 
-    static let ok = hex(0x0d9f6e, 0x35c48f)
-    static let warn = hex(0xc07908, 0xe0a33a)
-    static let bad = hex(0xdc2626, 0xf07070)
+    static var ok = hex(0x0d9f6e, 0x35c48f)
+    static var warn = hex(0xc07908, 0xe0a33a)
+    static var bad = hex(0xdc2626, 0xf07070)
+
+    /// 材质皮肤的第二个主色（机甲的琥珀、岩石的砂岩、深渊的紫、吸血鬼的铜、奇幻的符文青）。
+    /// 网页版叫 `--pri2`，原生只用在渐变和少量装饰上。
+    static var pri2 = hex(0x7c72f2, 0xc3befd)
+
+    // MARK: - 材质（皮肤带的「那一层东西」）
+
+    /// 当前皮肤的材质。`plain` 就是什么都没有；其余由 `SurfaceOverlay` 画在卡片底上。
+    /// 当前皮肤 id（classic / g1 / g2 / g3 / mecha / stone / cthulhu / vampire / fantasy）
+    static var skin = "classic"
+    static var surface: Surface = .plain
+    /// 颗粒强度 0–0.22（岩石 .11 / 深渊 .13 / 吸血鬼 .06 / 奇幻 .04 / 机甲 .045）
+    static var grain: CGFloat = 0
+    /// 壁纸暗罩 0–1；0 表示「按深浅给默认」（浅色白纱 .20 / 暗色暗罩 .46）
+    static var veil: CGFloat = 0
+    /// 标题字体形态：机甲/深渊用等宽大写，吸血鬼/奇幻用衬线
+    static var titleMono = false
+    static var titleSerif = false
+    static var titleSpacing: CGFloat = 0
+    /// 毛玻璃四参数（只有 g2 读它，但全局只留一份，省得设置面板到处找）
+    static var glass = GlassParams()
 
     // 旧名字保留，免得十几处调用一起改（内部都指到新表）
     static var accent: NSColor { pri }
@@ -59,28 +80,52 @@ enum T {
         NSFont.systemFont(ofSize: size, weight: weight)
     }
 
+    /// 卡片标题的字。材质皮肤里有两套换了字体族：
+    /// 机甲/深渊走等宽（HUD 读数感），吸血鬼/奇幻走衬线（书页感）。
+    /// 其余都是系统字，跟网页版一致。
+    static func titleFont(_ size: CGFloat, _ weight: NSFont.Weight = .semibold) -> NSFont {
+        if titleMono {
+            return NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        }
+        if titleSerif {
+            let f = NSFont(name: "Georgia-Bold", size: size)
+                ?? NSFont(name: "Times-Bold", size: size)
+            if let f { return f }
+        }
+        return NSFont.systemFont(ofSize: size, weight: weight)
+    }
+
     static func mono(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
         NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
     }
 
     // MARK: - 动态色
 
-    /// 深浅两套写死的十六进制；`NSColor(name:)` 让它跟着 appearance 走，
-    /// 又不用碰系统强调色（这台机器的强调色是石墨灰，一用整个界面就灰）。
+    /// 当前的深浅。**必须是一个静态值，不能每次现问。**
+    ///
+    /// 这里踩了个大坑：原来用的是 `NSColor(name:) { appearance in ... }` 动态色，
+    /// 看着优雅 —— 系统一换深色自己就变。实际跑起来却是「按钮白底 + 浅灰图标」：
+    /// 因为动态色被解析成具体 RGB 的时机不止一处，
+    ///   · `layer.backgroundColor = fill.cgColor` 走 CGColor 快照
+    ///   · `NSImageView.contentTintColor` 又走另一条路
+    /// 两条路拿到的 `NSAppearance.current` 未必一样，于是同一个 token
+    /// 一半解成浅色、一半解成深色，界面就成了「白底上看不见的白图标」。
+    ///
+    /// 改成静态色之后全表只在一个时刻解析（`applySkin`），所有路径看到的是同一个 RGB。
+    /// 代价是切深浅要重跑一次 applySkin + 重建界面 —— 点一颗按钮的事，值。
+    static var isDarkNow: Bool = {
+        let a = NSApp?.effectiveAppearance ?? NSAppearance(named: .aqua)!
+        return a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }()
+
     static func hex(_ light: UInt32, _ dark: UInt32) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return rgb(isDark ? dark : light)
-        }
+        rgb(isDarkNow ? dark : light)
     }
 
     /// 带透明度的版本（液态玻璃的卡片、白边都靠它）
     static func hex(_ light: UInt32, _ lightAlpha: CGFloat,
                     _ dark: UInt32, _ darkAlpha: CGFloat) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return rgb(isDark ? dark : light, isDark ? darkAlpha : lightAlpha)
-        }
+        isDarkNow ? rgb(dark, darkAlpha) : rgb(light, lightAlpha)
     }
 
     private static func rgb(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
@@ -99,6 +144,15 @@ enum T {
     ///   g3 液态玻璃 = 大圆角 + 半透明卡片 + 白边。
     /// 强调色只在非经典皮肤下生效 —— 这一条跟 `appearance.py` 的口径一致。
     static func applySkin(_ skin: String, accentHex: String) {
+        T.skin = skin
+        T.isDarkNow = AppMode.isDark
+        // 先复位：材质、颗粒、暗罩、字体形态都是"皮肤带的"，上一套的不能漏到下一套
+        surface = .plain
+        grain = 0
+        veil = 0
+        titleMono = false
+        titleSerif = false
+        titleSpacing = 0
         switch skin {
         case "g1":
             page = hex(0xded9c9, 0x1a1713)
@@ -113,12 +167,16 @@ enum T {
             text3 = hex(0x8a8272, 0x8b8271)
             radius = 12
             radiusSm = 9
+            applyAccent(accentHex)
 
         case "g2":
             page = hex(0xd9e2ef, 0x0b0e14)
             side = hex(0xf4f8fd, 0x161b23)
-            cardBg = hex(0xffffff, 0x1c212a)
-            card2 = hex(0xf5f8fd, 0x242a34)
+            // 卡片底色跟着「不透明度」滑杆走：底下一层是真模糊（NSVisualEffectView），
+            // 这层白/黑只是压在玻璃上的那层纱，所以它得是半透明的。
+            let ga = min(max(glass.alpha, 0.12), 0.92)
+            cardBg = hex(0xffffff, ga, 0x1c212a, ga)
+            card2 = hex(0xf5f8fd, ga * 0.86, 0x242a34, ga * 0.82)
             line = hex(0xeceef3, 0x262b34)        // rgba(16,24,40,.055) 压在底色上
             lineSoft = hex(0xf2f4f9, 0x1f242c)
             chip = hex(0xeceef3, 0x252a33)
@@ -127,6 +185,7 @@ enum T {
             text3 = hex(0x7b8291, 0x7c8496)
             radius = 18
             radiusSm = 12
+            applyAccent(accentHex)
 
         case "g3":
             page = hex(0xdde5f2, 0x080d15)
@@ -141,6 +200,135 @@ enum T {
             text3 = hex(0x565e6d, 0x848fa1)
             radius = 24
             radiusSm = 16
+            applyAccent(accentHex)
+
+        // MARK: 五套材质皮肤
+        //
+        // 跟 g1/g2/g3 的区别：它们不吃强调色。机甲那圈青 HUD、岩石的苔绿、
+        // 深渊的荧绿、吸血鬼的血红、奇幻的金 —— 主色是材质本身的一部分，
+        // 换成系统蓝那身壳就散了。所以这里直接把 pri 钉死（设置面板里强调色会置灰）。
+
+        case "mecha":
+            // 透明聚碳酸酯壳 + 拉丝金属边 + 青色 HUD
+            page = hex(0x080b10, 0x080b10)
+            side = hex(0x0b1119, 0.72, 0x0b1119, 0.72)
+            cardBg = hex(0xb0d6ff, 0.07, 0xb0d6ff, 0.07)
+            card2 = hex(0xb0d6ff, 0.05, 0xb0d6ff, 0.05)
+            line = hex(0x8cc8ff, 0.20, 0x8cc8ff, 0.20)
+            lineSoft = hex(0x8cc8ff, 0.10, 0x8cc8ff, 0.10)
+            chip = hex(0x8cc8ff, 0.09, 0x8cc8ff, 0.09)
+            text = hex(0xe2ecf6, 0xe2ecf6)
+            text2 = hex(0x93a8bd, 0x93a8bd)
+            text3 = hex(0x5f7387, 0x5f7387)
+            ok = hex(0x3fe0b0, 0x3fe0b0)
+            warn = hex(0xffb340, 0xffb340)
+            bad = hex(0xff6b7a, 0xff6b7a)
+            radius = 9
+            radiusSm = 6
+            surface = .mecha
+            grain = 0.045
+            veil = 0.42
+            titleMono = true
+            titleSpacing = 0.5
+            applyAccent("#38e1ff")
+            pri2 = hex(0xffb340, 0xffb340)
+
+        case "stone":
+            // 哑光砂砾 + 凹陷内阴影 + 苔绿
+            page = hex(0x191817, 0x191817)
+            side = hex(0x221f1c, 0x221f1c)
+            cardBg = hex(0x2a2724, 0x2a2724)
+            card2 = hex(0x332f2a, 0x332f2a)
+            line = hex(0x3e3931, 0x3e3931)
+            lineSoft = hex(0x332e27, 0x332e27)
+            chip = hex(0x332f2a, 0x332f2a)
+            text = hex(0xefe8dc, 0xefe8dc)
+            text2 = hex(0xb2a795, 0xb2a795)
+            text3 = hex(0x8a8071, 0x8a8071)
+            ok = hex(0x8fae6a, 0x8fae6a)
+            warn = hex(0xc9b98a, 0xc9b98a)
+            bad = hex(0xc9705f, 0xc9705f)
+            radius = 7
+            radiusSm = 5
+            surface = .stone
+            grain = 0.11
+            applyAccent("#8fae6a")
+            pri2 = hex(0xc9b98a, 0xc9b98a)
+
+        case "cthulhu":
+            // 墨绿深水 + 油膜虹彩边 + 有机半径
+            page = hex(0x050d0c, 0x050d0c)
+            side = hex(0x07120f, 0.86, 0x07120f, 0.86)
+            cardBg = hex(0x0a1c18, 0.80, 0x0a1c18, 0.80)
+            card2 = hex(0x0e2620, 0.70, 0x0e2620, 0.70)
+            line = hex(0x6ee7a8, 0.16, 0x6ee7a8, 0.16)
+            lineSoft = hex(0x6ee7a8, 0.08, 0x6ee7a8, 0.08)
+            chip = hex(0x4fe0a0, 0.10, 0x4fe0a0, 0.10)
+            text = hex(0xd7f2e5, 0xd7f2e5)
+            text2 = hex(0x82a99a, 0x82a99a)
+            text3 = hex(0x5c8272, 0x5c8272)
+            ok = hex(0x4fe0a0, 0x4fe0a0)
+            warn = hex(0xd8c46a, 0xd8c46a)
+            bad = hex(0xe06a8a, 0xe06a8a)
+            radius = 22
+            radiusSm = 14
+            surface = .cthulhu
+            grain = 0.13
+            veil = 0.50
+            titleMono = true
+            titleSpacing = 0.4
+            applyAccent("#4fe0a0")
+            pri2 = hex(0x8b5cf6, 0x8b5cf6)
+
+        case "vampire":
+            // 黑红丝绒 + 铜线 + 衬线 + 锐角
+            page = hex(0x0b0507, 0x0b0507)
+            side = hex(0x120709, 0.86, 0x120709, 0.86)
+            cardBg = hex(0x1a0b10, 0.86, 0x1a0b10, 0.86)
+            card2 = hex(0x221016, 0x221016)
+            line = hex(0x37151f, 0x37151f)
+            lineSoft = hex(0x2a1019, 0x2a1019)
+            chip = hex(0x2a121a, 0x2a121a)
+            text = hex(0xecdfd2, 0xecdfd2)
+            text2 = hex(0xb09a8c, 0xb09a8c)
+            text3 = hex(0x8a7364, 0x8a7364)
+            ok = hex(0x7fae8a, 0x7fae8a)
+            warn = hex(0x9a7440, 0x9a7440)
+            bad = hex(0xc31f43, 0xc31f43)
+            radius = 5
+            radiusSm = 4
+            surface = .vampire
+            grain = 0.06
+            veil = 0.62
+            titleSerif = true
+            titleSpacing = 0.2
+            applyAccent("#c31f43")
+            pri2 = hex(0x9a7440, 0x9a7440)
+
+        case "fantasy":
+            // 暮紫 + 金线双描边 + 四角符点 + 符文青
+            page = hex(0x120e26, 0x120e26)
+            side = hex(0x18123a, 0.92, 0x18123a, 0.92)
+            cardBg = hex(0x20193e, 0.90, 0x20193e, 0.90)
+            card2 = hex(0x28204a, 0.80, 0x28204a, 0.80)
+            line = hex(0xd8b25a, 0.26, 0xd8b25a, 0.26)
+            lineSoft = hex(0xd8b25a, 0.13, 0xd8b25a, 0.13)
+            chip = hex(0xd8b25a, 0.10, 0xd8b25a, 0.10)
+            text = hex(0xece6ff, 0xece6ff)
+            text2 = hex(0xa9a3cd, 0xa9a3cd)
+            text3 = hex(0x7d77a3, 0x7d77a3)
+            ok = hex(0x7ad0a8, 0x7ad0a8)
+            warn = hex(0xd8b25a, 0xd8b25a)
+            bad = hex(0xe07a9a, 0xe07a9a)
+            radius = 14
+            radiusSm = 8
+            surface = .fantasy
+            grain = 0.04
+            veil = 0.52
+            titleSerif = true
+            titleSpacing = 0.2
+            applyAccent("#d8b25a")
+            pri2 = hex(0x7ad0ff, 0x7ad0ff)
 
         default:
             page = hex(0xf3f4f8, 0x0a0d13)
@@ -155,8 +343,9 @@ enum T {
             text3 = hex(0x7c8698, 0x8d97a9)
             radius = 16
             radiusSm = 10
+            applyAccent("#4f46e5")
+            pri2 = hex(0x7c72f2, 0xc3befd)
         }
-        applyAccent(skin == "classic" ? "#4f46e5" : accentHex)
     }
 
     /// 强调色 → 主色四件套。服务端那边是 python 算明度，这里只做线性混色：
@@ -210,6 +399,25 @@ func tx(_ string: String,
     if lines == 1 {
         l.setContentHuggingPriority(.defaultHigh, for: .horizontal)
     }
+    return l
+}
+
+/// 卡片标题。材质皮肤里有两套换了字体族 —— 机甲/深渊等宽大写（HUD 读数感），
+/// 吸血鬼/奇幻衬线（书页感）。其余就是系统字的标题，跟网页版一致。
+func skinTitle(_ string: String, size: CGFloat = 13) -> NSTextField {
+    let body = T.titleMono ? string.uppercased() : string
+    let pt: CGFloat = T.titleMono ? size - 2.5 : size
+    let l = NSTextField(labelWithString: body)
+    l.maximumNumberOfLines = 1
+    l.lineBreakMode = .byTruncatingTail
+    l.attributedStringValue = NSAttributedString(string: body, attributes: [
+        .font: T.titleFont(pt),
+        .foregroundColor: T.text,
+        .kern: T.titleSpacing
+    ])
+    // 顶栏/卡头都会挤，标题不能被压成 0 宽
+    l.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+    l.setContentHuggingPriority(.defaultHigh, for: .horizontal)
     return l
 }
 
@@ -282,12 +490,45 @@ func hairline(_ color: NSColor = T.lineSoft) -> NSView {
 class PanelView: NSView {
     var fill: NSColor = T.cardBg { didSet { repaint() } }
     var border: NSColor? = T.line { didSet { repaint() } }
-    var radius: CGFloat = T.radius { didSet { repaint(); needsLayout = true } }
+    var radius: CGFloat = T.radius {
+        didSet {
+            repaint(); needsLayout = true
+            texture.radius = radius
+            frost?.radius = radius
+        }
+    }
     var dropShadow = false { didSet { repaint() } }
+
+    /// 材质（只有五套材质皮肤不是 `.plain`）。卡片由 `cardShell` 显式设成 `T.surface`，
+    /// 顶栏胶囊 / 图标按钮保持 plain —— 32×32 的方寸塞不下四角角标。
+    var surface: Surface = .plain {
+        didSet {
+            texture.spec = surface
+            texture.grain = surface == .plain ? 0 : T.grain
+            texture.isHidden = surface == .plain && !frosty
+        }
+    }
+
+    /// 毛玻璃：底下垫一层 `NSVisualEffectView` 做**真**模糊。
+    /// 这是唯一能拿到系统级背景模糊的办法 —— CALayer 的 `backgroundFilters` 在 macOS 上
+    /// 早就形同虚设，`NSVisualEffectView` 才是官方给的。模糊半径不可调，只能选 material，
+    /// 所以设置里的「模糊」滑杆映射成三档（见 `GlassMaterial`）。
+    var frosty = false { didSet { applyFrost() } }
+
+    private let texture = SurfaceOverlay()
+    private var frost: GlassBackdrop?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        texture.isHidden = true
+        addSubview(texture)
+        NSLayoutConstraint.activate([
+            texture.leadingAnchor.constraint(equalTo: leadingAnchor),
+            texture.trailingAnchor.constraint(equalTo: trailingAnchor),
+            texture.topAnchor.constraint(equalTo: topAnchor),
+            texture.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
         repaint()
     }
 
@@ -304,10 +545,41 @@ class PanelView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         repaint()
+        needsDisplay = true
+    }
+
+    private func applyFrost() {
+        if frosty {
+            if frost == nil {
+                let v = GlassBackdrop()
+                v.translatesAutoresizingMaskIntoConstraints = false
+                // 垫在材质层下面：先有模糊，再压材质，最上面才是内容
+                addSubview(v, positioned: .below, relativeTo: texture)
+                NSLayoutConstraint.activate([
+                    v.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    v.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    v.topAnchor.constraint(equalTo: topAnchor),
+                    v.bottomAnchor.constraint(equalTo: bottomAnchor)
+                ])
+                frost = v
+            }
+            frost?.radius = radius
+            texture.frosty = true
+            texture.isHidden = false
+            repaint()
+        } else {
+            frost?.removeFromSuperview()
+            frost = nil
+            texture.frosty = false
+            texture.isHidden = surface == .plain
+            repaint()
+        }
     }
 
     private func repaint() {
-        layer?.backgroundColor = fill.cgColor
+        // 上了玻璃就交给 GlassBackdrop 画（它自己会叠一层同样的纱），
+        // layer 背景留着会在最底下再压一道，卡片会比该有的暗一档
+        layer?.backgroundColor = (frosty ? NSColor.clear : fill).cgColor
         layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
         layer?.borderWidth = border == nil ? 0 : 1
@@ -319,6 +591,8 @@ class PanelView: NSView {
         layer?.shadowRadius = 5
     }
 }
+
+
 
 /// 卡片头那个 26×26 的软底图标（CSS `.card-h .ci`：pri-soft 底 + 主色图标 + 圆角 8）。
 /// 之前是裸的灰色 SF Symbol，卡片头因此看着"散"——网页版这个紫色底托是关键的一笔。
