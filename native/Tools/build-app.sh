@@ -54,6 +54,16 @@ for f in dash.html ui.html hostwork_ui.html; do
     if [ -f "$c" ]; then cp "$c" "${APP}/Contents/Resources/assets/${f}"; break; fi
   done
 done
+# Python 侧车：文章链路（`/api/article/fetch|classify`）由中台起子进程跑 article.py，
+# 服务端按 `app_dir/article.py` 定位 —— 而 app_dir 就是 assets/。
+# 少了它，「存文章 / 纯文章」一按就回「article.py 或 cuntu 的 .venv 不存在」
+# （2026-11-30 踩过：换成原生 App 后只拷了三个 html，py 全漏了）。
+# 这几个模块只依赖标准库，跟 article.py 放同一层就能被它的 sys.path 找到。
+for f in article.py judge.py naming.py textfmt.py paths.py; do
+  if [ -f "${REPO}/moshan/${f}" ]; then
+    cp "${REPO}/moshan/${f}" "${APP}/Contents/Resources/assets/${f}"
+  fi
+done
 echo "==> assets: $(ls "${APP}/Contents/Resources/assets" | tr '\n' ' ')"
 
 # 装到固定路径：用户要在「系统设置 → 隐私与安全性 → 完全磁盘访问」里指认它，
@@ -87,3 +97,8 @@ else
 fi
 codesign --verify --strict "${DEST}" && echo "    verify ok"
 echo "==> done: ${DEST}"
+
+# 换完包一定要重启本体：还在跑的那个进程映射的是**旧**二进制，它的签名跟磁盘上的
+# 新包对不上，macOS 会把它当「身份无法核实」而拒绝外挂卷与文稿目录 —— 界面不报错，
+# 只是存图、阅读、收件箱、存文章全变成 0（2026-11-30 就是这么「挂」的，不是新包没生效）。
+echo "==> 下一步：pkill -x MoshanNative; open -a ${DEST}"
