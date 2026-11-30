@@ -42,10 +42,18 @@ jobs:
         run: |
           V="$(tr -d ' \t\r\n' < VERSION)"
           [ -n "$V" ] || { echo "::error::VERSION 是空的"; exit 1; }
-          if [ -n "${GITHUB_REF_NAME:-}" ] && [ "${GITHUB_REF_NAME#v}" != "$V" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION(${V}) 不一致 —— 先跑 bash scripts/bump-version.sh ${GITHUB_REF_NAME#v} 再打 tag"
-            exit 1
-          fi
+          # 只有真打 tag 才比对 tag 名。手动触发（workflow_dispatch）时 GITHUB_REF_NAME
+          # 是分支名，照比会必然判红 —— 手动跑正是用来在打 tag 之前先验流水线的。
+          case "${GITHUB_REF:-}" in
+            refs/tags/*)
+              [ "${GITHUB_REF_NAME#v}" = "$V" ] || {
+                echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION(${V}) 不一致 —— 先跑 bash scripts/bump-version.sh ${GITHUB_REF_NAME#v} 再打 tag"
+                exit 1
+              }
+              echo "tag 与 VERSION 一致：${GITHUB_REF_NAME}"
+              ;;
+            *) echo "非 tag 触发（${GITHUB_REF:-?}），跳过 tag 比对，只用 VERSION=${V}" ;;
+          esac
           grep -q "^VERSION = \"$V\"" moshan/version.py \
             || { echo "::error::VERSION($V) 与 moshan/version.py 不一致"; exit 1; }
           grep -q "^version = \"$V\"" rust/Cargo.toml \
