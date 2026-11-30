@@ -56,18 +56,34 @@ for f in dash.html ui.html hostwork_ui.html; do
 done
 echo "==> assets: $(ls "${APP}/Contents/Resources/assets" | tr '\n' ' ')"
 
-echo "==> codesign (ad-hoc)"
-# 仓库在 exFAT 上时，cp 会在每个文件旁撒一个 AppleDouble（._MoshanNative），
-# codesign 会把它当成「没签名的子组件」直接失败（code object is not signed at all）。
-# 进签名之前先清掉，不然在移动硬盘上永远打不出包。
-find "${APP}" -name "._*" -delete >/dev/null 2>&1 || true
-xattr -cr "${APP}" 2>/dev/null || true
-codesign --force --sign - --preserve-metadata=entitlements "${APP}" 2>/dev/null || codesign --force --sign - "${APP}"
-codesign --verify --strict "${APP}" && echo "verify ok"
-
 # 装到固定路径：用户要在「系统设置 → 隐私与安全性 → 完全磁盘访问」里指认它，
 # 路径每次都变的话，授权过一次也会丢。
+#
+# 顺序很重要：**先装、再签**。
+# 仓库在 exFAT 上，只要文件带 xattr（签名就会写），卷上就自动多出一个 AppleDouble
+# 伴生文件 `._xxx`。cp -R 过来以后，在 APFS 上它们成了真文件，codesign --verify --strict
+# 会报 `a sealed resource is missing: file added`。所以在最终位置清干净再签，封存就对得上。
 echo "==> install -> ${DEST}"
 rm -rf "${DEST}"
 cp -R "${APP}" "${DEST}"
+
+echo "==> codesign"
+find "${DEST}" -name "._*" -delete >/dev/null 2>&1 || true
+xattr -cr "${DEST}" 2>/dev/null || true
+
+# 用固定的本地自签证书签名，不要退回 ad-hoc。
+# ad-hoc 的「身份」就是二进制的 cdhash —— 每次重编都变，TCC 认为换了个新程序，
+# 之前点过的「允许访问文稿文件夹」全部作废，启动时再问一遍。
+# 换成固定证书后 TCC 认的是 (bundle id + 证书)，重编一百次也只问过一次。
+# 证书准备见 ~/Library/Application Support/Moshan/signing/（一次性，10 年有效）。
+SIGN_ID="${MOSHAN_SIGN_ID:-Moshan Local Code Signing}"
+if security find-identity -v -p codesigning 2>/dev/null | grep -qF "${SIGN_ID}"; then
+  echo "    sign: ${SIGN_ID}"
+  codesign --force --sign "${SIGN_ID}" --timestamp=none --preserve-metadata=entitlements "${DEST}" 2>/dev/null \
+    || codesign --force --sign "${SIGN_ID}" --timestamp=none "${DEST}"
+else
+  echo "    ⚠ 找不到证书「${SIGN_ID}」，退回 ad-hoc —— TCC 授权每次重编都会丢"
+  codesign --force --sign - --preserve-metadata=entitlements "${DEST}" 2>/dev/null || codesign --force --sign - "${DEST}"
+fi
+codesign --verify --strict "${DEST}" && echo "    verify ok"
 echo "==> done: ${DEST}"
