@@ -440,3 +440,219 @@
 :root[data-skin="g3"] .logo{
   box-shadow:inset 0 1px 0 rgba(255,255,255,.8), 0 8px 20px -10px color-mix(in srgb,var(--pri) 70%,transparent);
 }
+
+/* ==========================================================================
+   材质皮肤五套（2026-11-30）
+   --------------------------------------------------------------------------
+   跟前三套的区别：它们不只是换色板，还各自带一层「材质」——
+   金属反光、砂砾颗粒、油膜虹彩、丝绒、金线。token 只管色，材质靠伪元素。
+   原生端（native/）是自绘同样几笔，两端看起来才对得上：
+     ::after  四角角标 / 符点 / 铜线     ::before  渐变光 / 虹彩边
+   五套都是暗场皮肤（岩石、深海、夜色、暗紫、机舱），浅色模式下不变亮 ——
+   亮起来就不像那个东西了。
+   ========================================================================== */
+
+/* ---------- 太空机甲：透明聚碳酸酯壳 + 拉丝金属边 + 青色 HUD ---------- */
+:root[data-skin="mecha"]{
+  color-scheme:dark;
+  --bg:#080b10;  --card:rgba(176,214,255,.07);  --card2:rgba(176,214,255,.05);
+  --line:rgba(140,200,255,.20);  --line2:rgba(140,200,255,.10);
+  --tx:#e2ecf6;  --tx2:#93a8bd;  --tx3:#5f7387;
+  --chip:rgba(140,200,255,.09);  --ring:rgba(140,200,255,.22);
+  --ok:#3fe0b0;  --ok-soft:rgba(63,224,176,.12);
+  --warn:#ffb340; --warn-soft:rgba(255,179,64,.12);
+  --bad:#ff6b7a;  --bad-soft:rgba(255,107,122,.12);
+  --pri:#38e1ff; --pri2:#ffb340;
+  --r-lg:12px; --r:9px; --r-sm:6px; --r-xs:4px;
+  --sh1:inset 0 1px 0 rgba(210,240,255,.32), 0 10px 24px -14px rgba(0,0,0,.85);
+  --sh2:inset 0 1px 0 rgba(210,240,255,.40), 0 16px 34px -16px rgba(0,0,0,.9);
+}
+:root[data-skin="mecha"] body{
+  background-image:
+    var(--wall, none),
+    radial-gradient(900px 520px at 12% -8%, rgba(56,225,255,.10), transparent 66%),
+    radial-gradient(760px 440px at 92% 4%, rgba(255,179,64,.06), transparent 62%),
+    linear-gradient(180deg,#080b10 0%,#0b1119 60%,#080b10 100%);
+  background-size:cover;background-position:center;background-attachment:fixed;
+}
+:root[data-skin="mecha"] .card,
+:root[data-skin="mecha"] .side{
+  backdrop-filter:blur(18px) saturate(1.25);
+  -webkit-backdrop-filter:blur(18px) saturate(1.25);
+  background-image:linear-gradient(155deg,rgba(210,235,255,.13),rgba(10,16,24,.30) 58%,rgba(210,235,255,.06));
+}
+/* 四角括号：不是描一圈边，只在两个对角各画一条「L」—— 机舱读数框的语法 */
+:root[data-skin="mecha"] .card::after{
+  content:"";position:absolute;inset:5px;pointer-events:none;border-radius:4px;
+  background:
+    linear-gradient(var(--pri),var(--pri)) left top/9px 1px no-repeat,
+    linear-gradient(var(--pri),var(--pri)) left top/1px 9px no-repeat,
+    linear-gradient(var(--pri),var(--pri)) right bottom/9px 1px no-repeat,
+    linear-gradient(var(--pri),var(--pri)) right bottom/1px 9px no-repeat;
+  opacity:.5;
+}
+:root[data-skin="mecha"] .card-h b,
+:root[data-skin="mecha"] .side-cap{
+  font-family:ui-monospace,Menlo,monospace;font-size:9.5px;
+  text-transform:uppercase;letter-spacing:.1em;
+}
+
+/* ---------- 岩石：哑光砂砾、凹陷内阴影、苔绿 ---------- */
+:root[data-skin="stone"]{
+  color-scheme:dark;
+  --bg:#191817;  --card:#2a2724;  --card2:#332f2a;
+  --line:#3e3931;  --line2:#332e27;
+  --tx:#efe8dc;  --tx2:#b2a795;  --tx3:#8a8071;
+  --chip:#332f2a;  --ring:#463f36;
+  --ok:#8fae6a;  --ok-soft:rgba(143,174,106,.14);
+  --warn:#c9b98a; --warn-soft:rgba(201,185,138,.12);
+  --bad:#c9705f;  --bad-soft:rgba(201,112,95,.12);
+  --pri:#8fae6a; --pri2:#c9b98a;
+  --r-lg:10px; --r:7px; --r-sm:5px; --r-xs:4px;
+  --sh1:inset 0 1px 0 rgba(255,255,255,.08), inset 0 -2px 7px rgba(0,0,0,.45), 0 1px 0 rgba(0,0,0,.5);
+  --sh2:inset 0 1px 0 rgba(255,255,255,.10), inset 0 -3px 10px rgba(0,0,0,.5), 0 1px 0 rgba(0,0,0,.55);
+}
+:root[data-skin="stone"] body{
+  background-image:
+    radial-gradient(820px 460px at 16% -10%, rgba(201,185,138,.10), transparent 64%),
+    radial-gradient(700px 420px at 88% 6%, rgba(143,174,106,.07), transparent 60%),
+    linear-gradient(180deg,#1d1b19 0%,#191817 55%,#141312 100%);
+  background-size:cover;background-position:center;background-attachment:fixed;
+}
+/* 哑光的关键：没有高光反射，只有「凹进去」的暗边 —— 所以是 inset 一上一下配对 */
+:root[data-skin="stone"] .card,
+:root[data-skin="stone"] .side{
+  background-image:linear-gradient(168deg,rgba(255,255,255,.05),rgba(0,0,0,.18));
+}
+:root[data-skin="stone"] .card-h b{letter-spacing:.06em}
+/* 砂砾颗粒：一层高频噪点，overlay 混合让它在明暗都咬得住 */
+:root[data-skin="stone"] .card::before,
+:root[data-skin="mecha"] .card::before,
+:root[data-skin="cthulhu"] .card::before,
+:root[data-skin="vampire"] .card::before,
+:root[data-skin="fantasy"] .card::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/></filter><rect width='140' height='140' filter='url(%23n)'/></svg>");
+  background-size:140px 140px;
+  mix-blend-mode:overlay;
+}
+:root[data-skin="stone"] .card::before{opacity:.11}
+:root[data-skin="mecha"] .card::before{opacity:.045}
+:root[data-skin="cthulhu"] .card::before{opacity:.13}
+:root[data-skin="vampire"] .card::before{opacity:.06}
+:root[data-skin="fantasy"] .card::before{opacity:.04}
+
+/* ---------- 深渊（克苏鲁）：墨绿深水、油膜虹彩边、有机半径 ---------- */
+:root[data-skin="cthulhu"]{
+  color-scheme:dark;
+  --bg:#050d0c;  --card:rgba(10,28,24,.80);  --card2:rgba(14,38,32,.70);
+  --line:rgba(110,231,168,.16);  --line2:rgba(110,231,168,.08);
+  --tx:#d7f2e5;  --tx2:#82a99a;  --tx3:#5c8272;
+  --chip:rgba(79,224,160,.10);  --ring:rgba(110,231,168,.20);
+  --ok:#4fe0a0;  --ok-soft:rgba(79,224,160,.13);
+  --warn:#d8c46a; --warn-soft:rgba(216,196,106,.12);
+  --bad:#e06a8a;  --bad-soft:rgba(224,106,138,.12);
+  --pri:#4fe0a0; --pri2:#8b5cf6;
+  --r-lg:26px; --r:22px; --r-sm:14px; --r-xs:10px;
+  --sh1:inset 0 0 0 1px rgba(110,231,168,.10), inset 0 0 22px rgba(79,224,160,.06), 0 14px 30px -20px rgba(0,0,0,.9);
+  --sh2:inset 0 0 0 1px rgba(110,231,168,.14), inset 0 0 26px rgba(79,224,160,.09), 0 18px 36px -20px rgba(0,0,0,.95);
+}
+:root[data-skin="cthulhu"] body{
+  background-image:
+    var(--wall, none),
+    radial-gradient(880px 520px at 18% -12%, rgba(79,224,160,.11), transparent 62%),
+    radial-gradient(760px 460px at 90% 8%, rgba(139,92,246,.13), transparent 62%),
+    linear-gradient(180deg,#07120f 0%,#050d0c 58%,#04090a 100%);
+  background-size:cover;background-position:center;background-attachment:fixed;
+}
+/* 有机半径：四个角不一样大，卡片的「边」在走 —— 这是它最像活着的生物的地方 */
+:root[data-skin="cthulhu"] .card{
+  border-radius:26px 14px 24px 16px;
+  background-image:
+    radial-gradient(120% 90% at 20% 0%,rgba(79,224,160,.11),transparent 60%),
+    radial-gradient(90% 80% at 90% 100%,rgba(139,92,246,.15),transparent 62%);
+}
+/* 虹彩描边：conic 渐变 + mask 抠出 1px 环（油膜在光下转色的那种） */
+:root[data-skin="cthulhu"] .card::after{
+  content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;pointer-events:none;
+  background:conic-gradient(from 140deg,rgba(79,224,160,.5),rgba(139,92,246,.42),rgba(56,180,255,.32),rgba(79,224,160,.5));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;opacity:.5;
+}
+
+/* ---------- 吸血鬼：天鹅绒黑红、铜线、衬线标题、锐角 ---------- */
+:root[data-skin="vampire"]{
+  color-scheme:dark;
+  --bg:#0b0507;  --card:rgba(26,11,16,.86);  --card2:#221016;
+  --line:#37151f;  --line2:#2a1019;
+  --tx:#ecdfd2;  --tx2:#b09a8c;  --tx3:#8a7364;
+  --chip:#2a121a;  --ring:#43202b;
+  --ok:#7fae8a;  --ok-soft:rgba(127,174,138,.12);
+  --warn:#9a7440; --warn-soft:rgba(154,116,64,.14);
+  --bad:#c31f43;  --bad-soft:rgba(195,31,67,.16);
+  --pri:#c31f43; --pri2:#9a7440;
+  --r-lg:7px; --r:5px; --r-sm:4px; --r-xs:3px;
+  --sh1:inset 0 0 0 1px rgba(154,116,64,.24), inset 0 0 30px rgba(0,0,0,.55), 0 12px 26px -18px rgba(0,0,0,.95);
+  --sh2:inset 0 0 0 1px rgba(154,116,64,.30), inset 0 0 34px rgba(0,0,0,.6), 0 16px 32px -18px rgba(0,0,0,1);
+}
+:root[data-skin="vampire"] body{
+  background-image:
+    radial-gradient(760px 460px at 50% -18%, rgba(195,31,67,.16), transparent 62%),
+    radial-gradient(900px 520px at 12% 100%, rgba(154,116,64,.07), transparent 66%),
+    linear-gradient(180deg,#0e0609 0%,#0b0507 60%,#070304 100%);
+  background-size:cover;background-position:center;background-attachment:fixed;
+}
+:root[data-skin="vampire"] .card,
+:root[data-skin="vampire"] .side{
+  background-image:radial-gradient(120% 100% at 50% -20%,rgba(195,31,67,.12),transparent 62%);
+}
+/* 衬线 + 字距收一点：这套的贵气全在字上 */
+:root[data-skin="vampire"] .card-h b,
+:root[data-skin="vampire"] h1,
+:root[data-skin="vampire"] .page-title{
+  font-family:Georgia,"Songti SC","Times New Roman",serif;
+  letter-spacing:.02em;
+}
+
+/* ---------- 奇幻：暮紫、金线双描边、四角符点、符文青 ---------- */
+:root[data-skin="fantasy"]{
+  color-scheme:dark;
+  --bg:#120e26;  --card:rgba(32,25,62,.90);  --card2:rgba(40,32,74,.80);
+  --line:rgba(216,178,90,.26);  --line2:rgba(216,178,90,.13);
+  --tx:#ece6ff;  --tx2:#a9a3cd;  --tx3:#7d77a3;
+  --chip:rgba(216,178,90,.10);  --ring:rgba(216,178,90,.24);
+  --ok:#7ad0a8;  --ok-soft:rgba(122,208,168,.12);
+  --warn:#d8b25a; --warn-soft:rgba(216,178,90,.14);
+  --bad:#e07a9a;  --bad-soft:rgba(224,122,154,.13);
+  --pri:#d8b25a; --pri2:#7ad0ff;
+  --r-lg:18px; --r:14px; --r-sm:8px; --r-xs:6px;
+  --sh1:inset 0 0 0 1px rgba(216,178,90,.11), inset 0 0 0 4px rgba(216,178,90,.05), 0 14px 34px -22px rgba(0,0,0,.9);
+  --sh2:inset 0 0 0 1px rgba(216,178,90,.16), inset 0 0 0 4px rgba(216,178,90,.07), 0 18px 38px -22px rgba(0,0,0,.95);
+}
+:root[data-skin="fantasy"] body{
+  background-image:
+    var(--wall, none),
+    radial-gradient(900px 520px at 50% -14%, rgba(122,208,255,.13), transparent 62%),
+    radial-gradient(800px 480px at 86% 90%, rgba(216,178,90,.10), transparent 64%),
+    linear-gradient(180deg,#171233 0%,#120e26 56%,#0d0a1c 100%);
+  background-size:cover;background-position:center;background-attachment:fixed;
+}
+:root[data-skin="fantasy"] .card,
+:root[data-skin="fantasy"] .side{
+  background-image:radial-gradient(110% 80% at 50% 0%,rgba(122,208,255,.08),transparent 58%);
+}
+/* 四角符点：四枚金点钉住版面，像书页上的角饰 */
+:root[data-skin="fantasy"] .card::after{
+  content:"";position:absolute;inset:7px;pointer-events:none;
+  background:
+    radial-gradient(circle at 0 0,var(--pri) 1.4px,transparent 1.6px),
+    radial-gradient(circle at 100% 0,var(--pri) 1.4px,transparent 1.6px),
+    radial-gradient(circle at 0 100%,var(--pri) 1.4px,transparent 1.6px),
+    radial-gradient(circle at 100% 100%,var(--pri) 1.4px,transparent 1.6px);
+  opacity:.55;
+}
+:root[data-skin="fantasy"] .card-h b,
+:root[data-skin="fantasy"] h1,
+:root[data-skin="fantasy"] .page-title{
+  font-family:Georgia,"Songti SC",serif;letter-spacing:.02em;
+}

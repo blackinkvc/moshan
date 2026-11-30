@@ -25,28 +25,46 @@ final class BlockButton: NSButton {
     @objc private func fire() { block() }
 }
 
-/// 卡片外壳：标题行 + 内容区，返回两个栈供调用方往里塞东西
+/// 卡片外壳：标题行 + 内容区，返回两个栈供调用方往里塞东西。
+/// 尺寸照抄网页版 `.card-h` 12px 15px / 26×26 图标托 / 一条 line2 分隔线 / `.card-b` 13px 15px。
 @MainActor
 func cardShell(_ title: String, icon: String, trailing: NSView? = nil) -> (PanelView, NSStackView) {
     let panel = PanelView()
-    let headViews: [NSView] = [iconView(icon), tx(title, size: 12.5, weight: .semibold, color: T.tx2),
+    panel.dropShadow = true
+    // 材质与玻璃：五套材质皮肤在卡片上自绘那一层（金属/砂砾/虹彩/铜线/金线），
+    // 毛玻璃（g2）再多垫一层 NSVisualEffectView 做真模糊。
+    // 其余皮肤 surface 是 .plain，等于什么都没加。
+    panel.surface = T.surface
+    panel.frosty = (T.skin == "g2")
+
+    let headViews: [NSView] = [IconChip(icon),
+                               skinTitle(title),
                                spacer()] + (trailing.map { [$0] } ?? [])
-    let head = hstack(headViews, spacing: 7)
-    let body = vstack([], spacing: 6)
+    let head = hstack(headViews, spacing: 9)
+    let headLine = hairline(T.lineSoft)
+    let body = VStackFill([], spacing: 6)
     body.translatesAutoresizingMaskIntoConstraints = false
     head.translatesAutoresizingMaskIntoConstraints = false
+    headLine.translatesAutoresizingMaskIntoConstraints = false
     head.setContentHuggingPriority(.defaultHigh, for: .vertical)
     panel.addSubview(head)
+    panel.addSubview(headLine)
     panel.addSubview(body)
     NSLayoutConstraint.activate([
-        head.topAnchor.constraint(equalTo: panel.topAnchor, constant: 13),
-        head.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
-        head.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
+        head.topAnchor.constraint(equalTo: panel.topAnchor, constant: 12),
+        head.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 15),
+        head.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -15),
 
-        body.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 9),
-        body.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
-        body.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
-        body.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -13)
+        headLine.topAnchor.constraint(equalTo: head.bottomAnchor, constant: 12),
+        headLine.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
+        headLine.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
+
+        body.topAnchor.constraint(equalTo: headLine.bottomAnchor, constant: 13),
+        body.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 15),
+        body.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -15),
+        // 这里是 `<=` 而不是 `==`：卡高可以被外部（拖拽手柄 / 尺寸档位）拉高，
+        // 拉高之后内容留在顶部、下面留白，而不是报约束冲突（等号会把面板高度钉死在内容高度上）。
+        body.bottomAnchor.constraint(lessThanOrEqualTo: panel.bottomAnchor, constant: -13)
     ])
     return (panel, body)
 }
@@ -187,6 +205,11 @@ private func makeMediaCard(_ hub: Hub) -> NSView {
         statBlock("影音", "\(m?.titles ?? 0)", "部", (m?.up ?? false) ? "服务在线" : "服务没开")
     ], spacing: 16)
     row.distribution = .fillEqually
+    // 库读不到时上面三个数全是 0，得说一句是「读不到」而不是「没了」。
+    if hub.dash?.library?.blocked == true {
+        body.addArrangedSubview(tx("资料库读不到 · 数字按 0 显示（看外挂卷 / 隐私授权）",
+                                   size: 10.5, color: T.bad))
+    }
     body.addArrangedSubview(row)
     return panel
 }
@@ -246,12 +269,19 @@ private func metricBlock(_ k: String, _ v: String) -> NSView {
 @MainActor
 private func makePlaceholder(_ id: String) -> NSView {
     let (panel, body) = cardShell(CardCatalog.title(id), icon: CardCatalog.icon(id))
-    body.addArrangedSubview(tx("这张卡还没搬成 AppKit 原生，网页版里是能用的。",
-                               size: 11.5, color: T.tx3, lines: 2))
-    let btn = BlockButton("在浏览器打开网页版") {
+    // 原来这里写「这张卡还没搬成 AppKit 原生，网页版里是能用的」+ 一个大蓝链接，
+    // 一屏八张卡有五张长这样，整页像报错清单。现在收成一行灰字 + 一个小入口。
+    let btn = BlockButton("去看看 ↗", size: 11.5) {
         if let url = MoshanConfig.load().dashURL { NSWorkspace.shared.open(url) }
     }
-    body.addArrangedSubview(btn)
+    // 卡头右侧的次要入口（网页版 .card-h .hl 是 11px、tx3）。原来用的是主色，
+    // 一屏五张占位卡全是蓝色链接，整页像一堆待办提醒。
+    btn.contentTintColor = T.text3
+    body.addArrangedSubview(hstack([
+        tx("还在网页版里跑", size: 12, color: T.text3),
+        spacer(),
+        btn
+    ], spacing: 8))
     return panel
 }
 

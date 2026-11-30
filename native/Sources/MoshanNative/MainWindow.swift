@@ -1,6 +1,6 @@
 import AppKit
 
-/// 主界面装配：左栏 + 主区，一本 Hub 一份 BoardStore，数据变了就重画。
+/// 主界面装配：左栏 + 主区 + 右栏（卡片抽屉），一本 Hub 一份 BoardStore，数据变了就重画。
 /// 注意：**这里没有任何 WebView** —— P0 那个壳里嵌的网页已经拿掉了。
 @MainActor
 final class MainViewController: NSViewController {
@@ -9,15 +9,33 @@ final class MainViewController: NSViewController {
     private let store = BoardStore()
     private let sidebar = SidebarView()
     private let board = BoardArea()
+    private let rail = CardRail()
+    private var railDivider = NSView()
+    private var railWidth: NSLayoutConstraint!
+    private var railOpen = true
+    /// 最底下的壁纸层（外观设置里的「背景」）
+    private var wallpaper: WallpaperView?
+    /// 整窗重建（换深浅要重跑颜色表，光重绘不够）—— 由 AppDelegate 接上
+    var onReload: (() -> Void)?
+
+    /// 左栏：整列 244 ↔ 图标条 64（网页版 `body.side-off` 那条路数）。
+    /// 收起不是消失 —— 品牌位、功能图标、齿轮都还在，点左上那颗折叠按钮就展开。
+    private var sidebarWidth: NSLayoutConstraint!
+    private var sidebarCompact = UserDefaults.standard.bool(forKey: MainViewController.sideCompactKey)
+    static let sideCompactKey = "moshan.sideCompact"
 
     /// 托盘要跟着「连上没连上」变色，这里把状态透出去
     var onHubChange: ((Bool) -> Void)?
     var isHubOnline: Bool { hub.status.isOnline }
 
     override func loadView() {
-        let root = NSView()
+        // 根视图必须带初始尺寸：`contentViewController` 会拿它的 frame 定窗口大小，
+        // 给个 zero 的话窗口会被 Auto Layout 的 fittingSize 缩成 720 宽（三栏挤成一团）。
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1360, height: 880))
         root.wantsLayer = true
-        root.layer?.backgroundColor = T.page.cgColor
+        // 底色交给最底下的壁纸层（WallpaperView）：它没图时自己填 T.page。
+        // 这里再铺一层不透明色，壁纸就永远看不见了。
+        root.layer?.backgroundColor = NSColor.clear.cgColor
         view = root
     }
 
@@ -35,15 +53,37 @@ final class MainViewController: NSViewController {
         divider.layer?.backgroundColor = T.line.cgColor
         divider.translatesAutoresizingMaskIntoConstraints = false
 
-        for v in [sidebar, divider, board] as [NSView] {
+        railDivider.wantsLayer = true
+        railDivider.layer?.backgroundColor = T.line.cgColor
+        railDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        for v in [sidebar, divider, board, railDivider, rail] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
+
+        // 壁纸层最后加、再沉到最底：卡片区是透明的，图从缝里透出来（网页版就是这个层次）
+        let wall = WallpaperView()
+        wall.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(wall, positioned: .below, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            wall.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            wall.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            wall.topAnchor.constraint(equalTo: view.topAnchor),
+            wall.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        wall.show(Appearance.shared.effectiveBg)
+        self.wallpaper = wall
+
+        railWidth = rail.widthAnchor.constraint(equalToConstant: T.railWidth)
+        sidebarWidth = sidebar.widthAnchor.constraint(
+            equalToConstant: sidebarCompact ? T.sideCompactWidth : T.sidebarWidth)
+
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: view.topAnchor),
             sidebar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: T.sidebarWidth),
+            sidebarWidth,
 
             divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
             divider.topAnchor.constraint(equalTo: view.topAnchor),
@@ -51,10 +91,30 @@ final class MainViewController: NSViewController {
             divider.widthAnchor.constraint(equalToConstant: 1),
 
             board.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            board.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             board.topAnchor.constraint(equalTo: view.topAnchor),
-            board.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            board.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            railDivider.leadingAnchor.constraint(equalTo: board.trailingAnchor),
+            railDivider.topAnchor.constraint(equalTo: view.topAnchor),
+            railDivider.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            railDivider.widthAnchor.constraint(equalToConstant: 1),
+
+            rail.leadingAnchor.constraint(equalTo: railDivider.trailingAnchor),
+            rail.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            rail.topAnchor.constraint(equalTo: view.topAnchor),
+            rail.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            railWidth,
+
+            // 下面这两条是「窗口自己缩成一团」的解药：AppKit 会按约束把窗口
+            // 缩到能撑住内容的最小尺寸（实测一路 1360 → 919 → 716），
+            // 而我们的约束全是下限，等于没有下限。把主区的最小尺寸写死，
+            // 它就只能缩到这里为止 —— 也顺便成了窗口的合理最小尺寸。
+            board.widthAnchor.constraint(greaterThanOrEqualToConstant: 900),
+            board.heightAnchor.constraint(greaterThanOrEqualToConstant: 800)
         ])
+
+        // 上次退出时是收起的，这次照样收着起来（不带动画）
+        if sidebarCompact { sidebar.setCompact(true) }
     }
 
     private func wire() {
@@ -72,21 +132,112 @@ final class MainViewController: NSViewController {
             guard let self, self.store.boards.count > 1 else { return }
             self.store.delete(b.id)
         }
-        sidebar.onOpenApp = { app in Self.open(app) }
-        sidebar.onWebMode = {
-            if let url = MoshanConfig.load().dashURL { NSWorkspace.shared.open(url) }
+        sidebar.onOpenApp = { [weak self] app in
+            guard let self else { return }
+            // 掉线的插件要先让中台拉起来；起来之后刷一次，左栏的灰点才会变绿
+            AppLauncher.open(app, in: self.view.window) { [weak self] in
+                Task { await self?.hub.refresh() }
+            }
+        }
+        sidebar.onStopApp = { [weak self] app in
+            guard let self else { return }
+            AppLauncher.stop(app, in: self.view.window) { [weak self] in
+                Task { await self?.hub.refresh() }
+            }
+        }
+        sidebar.onUninstallApp = { [weak self] app in
+            guard let self else { return }
+            AppLauncher.uninstall(app, in: self.view.window) { [weak self] in
+                Task { await self?.hub.refresh() }
+            }
         }
 
         board.onAddCards = { [weak self] in self?.presentAddCards() }
-        board.onRefresh = { [weak self] in
-            Task { await self?.hub.refresh() }
+        board.onRefresh = { [weak self] in Task { await self?.hub.refresh() } }
+        board.onToggleRail = { [weak self] in self?.toggleRail() }
+        board.onSettings = { SettingsWindow.shared.show() }
+        board.onToggleDark = { [weak self] in
+            AppMode.toggle()
+            // 颜色表是静态的（见 `T.isDarkNow`），换深浅必须重算一遍再重建，
+            // 否则所有 layer 还举着上一套 CGColor 快照。
+            Appearance.shared.applyCached()
+            self?.onReload?()
+            SettingsWindow.shared.refreshLook()
         }
+        sidebar.onToggleCompact = { [weak self] in self?.toggleSidebar() }
+        sidebar.onSettings = { SettingsWindow.shared.show() }
         board.needsRender = { [weak self] in self?.render() }
+
+        rail.onAdd = { [weak self] id in
+            guard let self else { return }
+            self.store.add(id, to: self.store.active)
+        }
+        rail.onRemove = { [weak self] id in
+            guard let self else { return }
+            self.store.remove(id, from: self.store.active)
+        }
+    }
+
+    // MARK: - 左栏开合
+
+    /// 244 ↔ 64 的宽度动画。内容换形态（文字隐/现）跟宽度是分开的：
+    /// 收起先换形态再滑窄（不然文字在 0.22 秒里被一路挤扁）；
+    /// 展开反过来，等宽度到位才长回文字。
+    private func toggleSidebar() {
+        sidebarCompact.toggle()
+        UserDefaults.standard.set(sidebarCompact, forKey: Self.sideCompactKey)
+        let toCompact = sidebarCompact
+        if toCompact { sidebar.setCompact(true) }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            sidebarWidth.animator().constant = toCompact ? T.sideCompactWidth : T.sidebarWidth
+            view.layoutSubtreeIfNeeded()
+        }, completionHandler: { [weak self] in
+            guard let self, !self.sidebarCompact else { return }
+            self.sidebar.setCompact(false)
+        })
+    }
+
+    // MARK: - 右栏开合
+
+    /// 宽度约束动画：200ms 里把 208 滑成 0，主区自己跟着变宽
+    /// （BoardArea.layout 里会看到列数跨过断点，再重排一次网格）。
+    private func toggleRail() {
+        railOpen.toggle()
+        let open = railOpen
+        if open { rail.alphaValue = 0; railDivider.alphaValue = 0 }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            railWidth.animator().constant = open ? T.railWidth : 0
+            rail.animator().alphaValue = open ? 1 : 0
+            railDivider.animator().alphaValue = open ? 1 : 0
+            view.layoutSubtreeIfNeeded()
+        }
     }
 
     func refreshFromMenu() {
         Task { await hub.refresh() }
     }
+
+    /// 自测用：进调整模式（验证手柄是否常显）
+    func selfTestAdjust() { board.toggleAdjust() }
+
+    /// 自测用：每张卡的手柄可见度
+    func selfTestReport() -> String { board.debugGripReport() }
+
+    /// 自测用：左栏拖动排序 / 右栏 ✕ 命中
+    func selfTestSideDrag() -> String { sidebar.selfTestDrag() }
+    func selfTestRailHit() -> String { rail.selfTestHit() }
+
+    /// 自测用：左栏收成图标条 / 展开回整列
+    func selfTestSidebarFold() { toggleSidebar() }
+
+    /// 自测用：把手全点亮 / 弹尺寸气泡
+    func selfTestShowHandles() { board.selfTestShowHandles() }
+    func selfTestTip() { board.selfTestTip() }
+    func selfTestDrag() { board.selfTestDrag() }
 
     private func render() {
         sidebar.render(boards: store.boards,
@@ -95,21 +246,22 @@ final class MainViewController: NSViewController {
                        status: hub.status,
                        lastRefresh: hub.lastRefresh)
         board.render(hub: hub, store: store)
+        rail.render(store: store)
         onHubChange?(hub.status.isOnline)
     }
 
     // MARK: - 打开插件
 
-    private static func open(_ app: AppEntry) {
-        var target: URL?
-        if let host = app.host, !host.isEmpty, let port = app.port {
-            target = URL(string: "http://\(host):\(port)")
-        } else if let port = app.port, port > 0 {
-            var path = app.url ?? "/"
-            if !path.hasPrefix("/") { path = "/" + path }
-            target = URL(string: "http://127.0.0.1:\(port)\(path)")
+    /// 自检入口（见 AppDelegate 的 `--probe`），只在命令行验证时用
+    func probeOpen(_ id: String) {
+        let all = hub.builtin + hub.custom
+        guard let app = all.first(where: { $0.id == id }) else {
+            try? "没有这个插件：\(id)".write(toFile: "/tmp/probe.log", atomically: true, encoding: .utf8)
+            return
         }
-        if let target { NSWorkspace.shared.open(target) }
+        let line = "\(app.name) up=\(app.up ?? false) url=\(app.url ?? "") port=\(app.port.map(String.init) ?? "-") target=\(AppLauncher.address(app)?.absoluteString ?? "nil")"
+        try? line.write(toFile: "/tmp/probe.log", atomically: true, encoding: .utf8)
+        AppLauncher.open(app, in: view.window) {}
     }
 
     // MARK: - 加卡片
@@ -184,5 +336,115 @@ final class MainViewController: NSViewController {
         if alert.runModal() == .alertFirstButtonReturn {
             store.rename(b.id, to: field.stringValue)
         }
+    }
+}
+
+// MARK: - 背景壁纸
+
+/// 主窗口最底下一层：壁纸 + 罩子。
+///
+/// 外观设置里那七张「背景」就落在这儿。图从服务端 `/__wall/<key>.jpg` 拉，
+/// 铺满裁切（cover），上面压一层薄膜 —— 浅色给白纱、暗色给暗罩，
+/// 跟 `appearance.py` 里 VEIL_LIGHT / VEIL_DARK 是一个意思：
+/// 壁纸太抢会把卡片的字压下去，压一层就服帖了。
+///
+/// 没有壁纸时（经典皮肤 + 跟随皮肤）自己填 `T.page`，
+/// 所以主窗口的底色其实是这一层在管，root 和 BoardArea 都得是透明的。
+final class WallpaperView: NSView {
+
+    private var key: String?
+    /// 原图（从服务端拉的、没调过饱和的）
+    private var raw: NSImage?
+    /// 调过饱和的成品。饱和滑杆一拖就要重算，所以缓存住当前这张
+    private var image: NSImage?
+    private var tunedSat: CGFloat = -1
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.needsDisplayOnBoundsChange = true
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true       // 换窗口大小时重新算 cover 裁切
+    }
+
+    override var isFlipped: Bool { true }
+
+    func show(_ key: String?) {
+        guard key != self.key else { return }
+        self.key = key
+        tunedSat = -1
+        guard let key else {
+            raw = nil; image = nil
+            needsDisplay = true
+            return
+        }
+        raw = WallCache.shared.cached(key)
+        retune()
+        if raw == nil {
+            WallCache.shared.image(key) { [weak self] img in
+                guard let self, self.key == key else { return }
+                self.raw = img
+                self.tunedSat = -1
+                self.retune()
+            }
+        }
+    }
+
+    /// 换皮肤 / 拖饱和滑杆之后要重调一遍。两个值都没变就只重画。
+    func refresh() {
+        if abs(T.glass.sat - tunedSat) > 0.001 { tunedSat = -1 }
+        retune()
+    }
+
+    /// 饱和度作用在**壁纸**上，不是卡片上。
+    ///
+    /// 语义上这就是「背景的颜色有多浓」—— 毛玻璃后面透出来的正是它。
+    /// 不用 `layer.filters`（macOS 的 layer-backed view 上那个基本不生效），
+    /// 而是在 CoreImage 里把图本身调一遍，结果缓存住。
+    private func retune() {
+        let sat = T.glass.sat
+        if let raw, abs(sat - tunedSat) > 0.001 {
+            tunedSat = sat
+            image = sat > 1.01 || sat < 0.99 ? Self.saturate(raw, sat) : raw
+        } else if raw == nil {
+            image = nil
+        }
+        needsDisplay = true
+    }
+
+    private static func saturate(_ img: NSImage, _ sat: CGFloat) -> NSImage {
+        guard let tiff = img.tiffRepresentation,
+              let ci = CIImage(data: tiff),
+              let f = CIFilter(name: "CIColorControls") else { return img }
+        f.setValue(ci, forKey: kCIInputImageKey)
+        f.setValue(sat, forKey: kCIInputSaturationKey)
+        guard let out = f.outputImage,
+              let cg = CIContext().createCGImage(out, from: out.extent) else { return img }
+        return NSImage(cgImage: cg, size: img.size)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let img = image, img.size.width > 0, img.size.height > 0 else {
+            T.page.setFill()
+            bounds.fill()
+            return
+        }
+        // cover：按比例放大到铺满，多出来的裁掉
+        let s = img.size
+        let scale = max(bounds.width / s.width, bounds.height / s.height)
+        let w = s.width * scale, h = s.height * scale
+        img.draw(in: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h))
+
+        // 暗罩：皮肤自己带（`T.veil`）就按它的来，否则按深浅给默认
+        // ——「白纱」和「暗罩」是两件事：浅色压白让画变淡，深色压黑让它退到后面去
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let a: CGFloat = T.veil > 0.001 ? T.veil : (dark ? 0.46 : 0.20)
+        (dark ? NSColor(srgbRed: 0.024, green: 0.039, blue: 0.071, alpha: a)
+              : NSColor(white: 1, alpha: a)).setFill()
+        bounds.fill()
     }
 }

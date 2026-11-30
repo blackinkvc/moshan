@@ -417,38 +417,49 @@ pub fn library_state() -> &'static str {
 fn probe_now(root: &Path) -> bool {
     use std::io::Read;
 
-    fn touchable(p: &Path) -> bool {
+    /// `None` = 这台机器上还没有这个文件（新装/清空过），不算故障；
+    /// `Some(false)` = 文件在那儿却读不了（权限被拒、卷没挂、软链断）。
+    fn touch(p: &Path) -> Option<bool> {
         match std::fs::File::open(p) {
             Ok(mut f) => {
                 let mut b = [0u8; 1];
                 let _ = f.read(&mut b);
-                true
+                Some(true)
             }
-            Err(_) => false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(false),
         }
     }
 
-    // 先探「真会用到的两个文件」：存图索引与工作台底稿。这两份读不了，
-    // 首页的图集/工作台就是空的 —— 这才是要判的东西。
+    // ① 先判「04-存图 的索引」——它是「真有数据」的判据，顺序必须排在运行目录
+    //    那份底稿前面。2026-11-30 踩过的坑：外挂卷被系统拒绝时，这个文件
+    //    `is_file()` 也返回 false（stat 就被挡了），旧代码当成「这台机器没这个目录」
+    //    跳过去，接着拿 `~/MoshanRT` 里的 notes.json 判成「可用」——
+    //    于是存图 240 篇 / 阅读 24 篇全显示 0，一个字错误都不报。
+    let gallery = root.join("04-存图");
+    match touch(&gallery.join("_索引.json")) {
+        Some(true) => {}
+        Some(false) => return false,
+        None => {
+            // 索引还没生成，但要区分两种情况：
+            //   · 04-存图 是个真目录 → 新装的空库，正常；
+            //   · 04-存图 是软链而目标打不开 → 卷没挂上（外挂卷很常见），判死。
+            if let Ok(md) = std::fs::symlink_metadata(&gallery) {
+                if md.file_type().is_symlink() && std::fs::read_dir(&gallery).is_err() {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // ② 再探工作台底稿：它落在运行目录，卷挂了它也还能读 —— 所以只能当
+    //    「整机都读不了盘」的证据，不能当「库可用」的证据。
+    if let Some(ok) = touch(&root.join("09-个人工作台").join("notes.json")) {
+        return ok;
+    }
+
+    // ③ 兜底：随便翻几个文件试。这两份都没有（全新机器）时，目录能列就算通。
     let mut tried = 0usize;
-    for rel in ["04-存图/_索引.json", "09-个人工作台/notes.json"] {
-        let p = root.join(rel);
-        if !p.is_file() {
-            continue;
-        }
-        tried += 1;
-        if touchable(&p) {
-            return true;
-        }
-        // 点名要读的文件打不开就**当场判死**，不再往下捞别的文件：
-        // 媒体根里 `04-存图` 常是软链到外挂卷，内网盘上的文件读得动、外挂卷上的读不动，
-        // 「捞到一个能读的」就会把不可用判成可用，接着 `/api/dash` 照样挂死（2026-11-27 踩过）。
-        return false;
-    }
-
-    // 再退一步：随便翻几个文件试。
-    // **不能「第一个打不开就判死」**：目录里有个权限 000 的残留文件很常见，
-    // 那会把整块媒体判成不可用（2026-11-27 踩过）。这里逐个试，有一个能读就算通。
     let Ok(rd) = std::fs::read_dir(root) else {
         return false;
     };
@@ -456,7 +467,7 @@ fn probe_now(root: &Path) -> bool {
         let p = e.path();
         if p.is_file() {
             tried += 1;
-            if touchable(&p) {
+            if touch(&p) == Some(true) {
                 return true;
             }
             continue;
@@ -466,7 +477,7 @@ fn probe_now(root: &Path) -> bool {
             let q = e2.path();
             if q.is_file() {
                 tried += 1;
-                if touchable(&q) {
+                if touch(&q) == Some(true) {
                     return true;
                 }
             }
@@ -580,4 +591,31 @@ pub fn spawn_library_probe(root: PathBuf) {
             );
         })
         .ok();
+}
+
+#[cfg(all(test, unix))]
+mod probe_tests {
+    use super::*;
+
+    /// 2026-11-30 的现场：外挂卷读不到时，`04-存图/_索引.json` 连 `is_file()` 都是 false，
+    /// 旧代码把它当「这台机器没这个目录」跳过，再拿运行目录里的 notes.json 判成可用 ——
+    /// 于是存图 240 篇 / 阅读 24 篇全显示 0，还一个字不报。
+    #[test]
+    fn unreadable_media_root_is_not_ok() {
+        let root = std::env::temp_dir().join(format!("moshan-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("09-个人工作台")).unwrap();
+        std::fs::write(root.join("09-个人工作台").join("notes.json"), "{}").unwrap();
+
+        // ① 软链指向不存在的卷 = 外挂卷没挂上
+        std::os::unix::fs::symlink("/nonexistent-vol/04-存图", root.join("04-存图")).unwrap();
+        assert!(!probe_now(&root), "卷没挂上却判成了可用");
+
+        // ② 换成「真目录 + 空库」= 新装的机器，应当算可用
+        std::fs::remove_file(root.join("04-存图")).unwrap();
+        std::fs::create_dir_all(root.join("04-存图")).unwrap();
+        assert!(probe_now(&root), "空库（还没生成索引）被判成了不可用");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

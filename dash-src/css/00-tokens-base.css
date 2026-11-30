@@ -1133,3 +1133,26 @@ body.editing .topzone.is-empty{
   .wl-bar{gap:7px;padding:8px 11px}
   .wl-find{order:9;flex:1 1 100%}
 }
+
+/* —— 资料库不可用横幅（2026-11-30）——
+   外挂卷没挂上、或系统隐私授权被拒时，服务端会把 `library.blocked` 置真，
+   所有读库的块（存图 / 阅读 / 收件箱）都会静默变 0。以前这种情况一个字都不提示，
+   用户只看到「数据全没了」。这条横幅是唯一会说话的地方，别改没了。 */
+.libwarn{
+  max-width:1240px;margin:14px auto 0;padding:10px 14px;box-sizing:border-box;
+  display:flex;gap:9px;align-items:flex-start;
+  border:1px solid color-mix(in srgb,var(--bad) 38%,var(--line));
+  background:var(--bad-soft);color:var(--tx);
+  border-radius:var(--r-sm);font-size:12.5px;line-height:1.5;position:relative;z-index:2;
+}
+.libwarn .ic{flex:0 0 auto;font-size:13px;line-height:1.45;color:var(--bad)}
+.libwarn .bd{flex:1;min-width:0}
+.libwarn b{color:var(--bad);font-weight:600}
+.libwarn .sub{color:var(--tx2)}
+.libwarn .p{color:var(--tx3);font-size:11.5px;margin-top:3px;word-break:break-all}
+.libwarn .x{
+  flex:0 0 auto;border:0;background:transparent;color:var(--tx3);
+  font-size:14px;line-height:1;padding:2px 4px;cursor:pointer;border-radius:6px;
+}
+.libwarn .x:hover{background:color-mix(in srgb,var(--bad) 10%,transparent);color:var(--bad)}
+body[data-libhidden="1"] .libwarn{display:none}

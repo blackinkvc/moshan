@@ -8,18 +8,29 @@ use crate::jsonio;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-pub const SKINS: [&str; 4] = ["classic", "g1", "g2", "g3"];
+/// 九套皮肤：四套老皮肤 + 五套材质皮肤（机甲 / 岩石 / 深渊 / 吸血鬼 / 奇幻）。
+/// 材质皮肤跟老四套一样只换 token —— 金属边、砂砾、虹彩是**客户端**画的
+/// （原生自绘、网页版走 CSS 伪元素），服务端只负责色板，这样两端就不会走形。
+pub const SKINS: [&str; 9] = [
+    "classic", "g1", "g2", "g3", "mecha", "stone", "cthulhu", "vampire", "fantasy",
+];
 pub const DEFAULT_ACCENT: &str = "#0a84ff";
-pub const BG_KEYS: [&str; 12] = [
+pub const BG_KEYS: [&str; 18] = [
     "dawn", "mist", "glass", "dusk", "moss", "graphite", // 原有六张
     "clay", "sakura", "olive", "ember", "linen", // 暖色五张（无蓝）
+    "lilies", "bridge", "poppies", "sunrise", "haystack", "snow", // 莫奈六张
     "custom",
 ];
-pub const SKIN_DEFAULT_BG: [(&str, &str); 4] = [
+pub const SKIN_DEFAULT_BG: [(&str, &str); 9] = [
     ("classic", ""),
     ("g1", "dawn"),
     ("g2", "mist"),
     ("g3", "glass"),
+    ("mecha", "sunrise"),   // 晨雾海港 + HUD，透明壳背后得有层次
+    ("stone", ""),          // 哑光岩石不吃壁纸，压上一层就成塑料
+    ("cthulhu", "lilies"),  // 深水睡莲，配深渊绿
+    ("vampire", ""),        // 红黑丝绒压不住彩色的画
+    ("fantasy", "bridge"),  // 幽绿拱桥，奇幻的「门」
 ];
 
 const VEIL_LIGHT: &str = "linear-gradient(180deg, rgba(255,255,255,.24), \
@@ -63,10 +74,28 @@ const ACCENT_TPL: &str = r#"
 }
 "#;
 
+/// 毛玻璃四参数。以前是写死在皮肤里的常数，现在由用户调 ——
+/// 原生端拿它去设 `NSVisualEffectView` + 噪声层，网页版拿它写 CSS 变量。
+/// 默认值就是老「扁平毛玻璃」的手感，不动它不会发现跟以前有差别。
+#[derive(Clone, Copy)]
+pub struct Glass {
+    pub alpha: f64, // 卡片底色不透明度 0.12–0.92
+    pub blur: f64,  // 背景模糊 0–48
+    pub grain: f64, // 颗粒 0–0.22
+    pub sat: f64,   // 背景饱和 0.6–1.8
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Glass { alpha: 0.58, blur: 18.0, grain: 0.06, sat: 1.15 }
+    }
+}
+
 pub struct Settings {
     pub skin: String,
     pub accent: String,
     pub bg: String,
+    pub glass: Glass,
 }
 
 fn root(cfg: &Value) -> PathBuf {
@@ -145,6 +174,7 @@ pub fn load(cfg: &Value) -> Settings {
         skin: "classic".to_string(),
         accent: DEFAULT_ACCENT.to_string(),
         bg: "auto".to_string(),
+        glass: Glass::default(),
     };
     let data = jsonio::read_json(&json_path(cfg)).unwrap_or(Value::Null);
     if let Some(d) = data.as_object() {
@@ -159,6 +189,26 @@ pub fn load(cfg: &Value) -> Settings {
         let bg = d.get("bg").and_then(|v| v.as_str()).unwrap_or("").to_string();
         if bg == "auto" || BG_KEYS.contains(&bg.as_str()) {
             out.bg = bg;
+        }
+        // 四参数各自夹到合法区间：坏值只影响它自己，别把整块设置作废
+        if let Some(g) = d.get("glass").and_then(|v| v.as_object()) {
+            let num = |k: &str, lo: f64, hi: f64| -> Option<f64> {
+                g.get(k)
+                    .and_then(|v| v.as_f64())
+                    .map(|x| x.max(lo).min(hi))
+            };
+            if let Some(v) = num("alpha", 0.12, 0.92) {
+                out.glass.alpha = v;
+            }
+            if let Some(v) = num("blur", 0.0, 48.0) {
+                out.glass.blur = v;
+            }
+            if let Some(v) = num("grain", 0.0, 0.22) {
+                out.glass.grain = v;
+            }
+            if let Some(v) = num("sat", 0.6, 1.8) {
+                out.glass.sat = v;
+            }
         }
     }
     out
@@ -219,12 +269,37 @@ pub fn save(cfg: &Value, patch: &Value) -> Settings {
                 cur.bg = bg;
             }
         }
+        if let Some(g) = p.get("glass").and_then(|v| v.as_object()) {
+            let num = |k: &str, lo: f64, hi: f64| -> Option<f64> {
+                g.get(k)
+                    .and_then(|v| v.as_f64())
+                    .map(|x| x.max(lo).min(hi))
+            };
+            if let Some(v) = num("alpha", 0.12, 0.92) {
+                cur.glass.alpha = v;
+            }
+            if let Some(v) = num("blur", 0.0, 48.0) {
+                cur.glass.blur = v;
+            }
+            if let Some(v) = num("grain", 0.0, 0.22) {
+                cur.glass.grain = v;
+            }
+            if let Some(v) = num("sat", 0.6, 1.8) {
+                cur.glass.sat = v;
+            }
+        }
     }
     let body = serde_json::json!({
         "skin": cur.skin.clone(),
         "accent": cur.accent.clone(),
         "bg": cur.bg.clone(),
-        "v": 2,
+        "glass": {
+            "alpha": cur.glass.alpha,
+            "blur": cur.glass.blur,
+            "grain": cur.glass.grain,
+            "sat": cur.glass.sat,
+        },
+        "v": 3,
     });
     let p = json_path(cfg);
     if let Some(d) = p.parent() {
@@ -252,7 +327,7 @@ pub fn state(cfg: &Value) -> Value {
         ("玫红", "#cc2e76"),
         ("石墨", "#3b4252"),
     ];
-    let preset_bgs: [(&str, &str, &str); 11] = [
+    let preset_bgs: [(&str, &str, &str); 17] = [
         ("dawn", "晨光", "暖米金主光，拟物默认"),
         ("mist", "冷雾", "冷蓝紫雾，毛玻璃默认"),
         ("glass", "玻璃", "冷色折射，液态玻璃默认"),
@@ -264,6 +339,12 @@ pub fn state(cfg: &Value) -> Value {
         ("olive", "橄榄", "黄绿低饱和，比苔原更暖"),
         ("ember", "余烬", "深橙褐，暗色模式压得住"),
         ("linen", "亚麻", "暖米灰，比石墨暖一档"),
+        ("lilies", "睡莲", "莫奈：浮在水面的紫与青"),
+        ("bridge", "日本桥", "莫奈：幽绿拱影，奇幻默认"),
+        ("poppies", "罂粟田", "莫奈：绿野里的一串红"),
+        ("sunrise", "日出·印象", "莫奈：雾港里的一枚橘点，机甲默认"),
+        ("haystack", "干草堆", "莫奈：金色夕照与长影"),
+        ("snow", "雪村", "莫奈：蓝白雪道，冷而安静"),
     ];
 
     let mut bgs: Vec<Value> = preset_bgs
@@ -284,18 +365,31 @@ pub fn state(cfg: &Value) -> Value {
         "skin": a.skin,
         "accent": a.accent,
         "bg": a.bg,
-        "v": 2,
+        "glass": {
+            "alpha": a.glass.alpha,
+            "blur": a.glass.blur,
+            "grain": a.glass.grain,
+            "sat": a.glass.sat,
+        },
+        "v": 3,
         "skins": [
             { "id": "classic", "name": "经典", "note": "工作台原本的靛紫 + 中性 slate" },
             { "id": "g1", "name": "拟物", "note": "Aqua / iOS 6：亚麻底、斜面高光、小圆角" },
             { "id": "g2", "name": "扁平毛玻璃", "note": "iOS 7–18：色块 + vibrancy，密度最高" },
             { "id": "g3", "name": "液态玻璃", "note": "iOS 26：镜面白边、大圆角、字重更粗" },
+            { "id": "mecha", "name": "太空机甲", "note": "透明聚碳酸酯壳 + 拉丝金属边 + 青色 HUD 角标" },
+            { "id": "stone", "name": "岩石", "note": "哑光砂砾、凹陷内阴影、苔绿" },
+            { "id": "cthulhu", "name": "深渊", "note": "克苏鲁：墨绿深水、油膜虹彩边、有机半径" },
+            { "id": "vampire", "name": "吸血鬼", "note": "黑红丝绒、铜线描边、衬线标题、锐角" },
+            { "id": "fantasy", "name": "奇幻", "note": "暮紫底、金线双描边、四角符点" },
         ],
         "presets": presets.iter().map(|(n, h)| json!({"name": n, "hex": h})).collect::<Vec<_>>(),
         "bgs": bgs,
         "bg_eff": effective_bg(cfg),
         "skin_bg": {
-            "classic": "", "g1": "dawn", "g2": "mist", "g3": "glass"
+            "classic": "", "g1": "dawn", "g2": "mist", "g3": "glass",
+            "mecha": "sunrise", "stone": "", "cthulhu": "lilies",
+            "vampire": "", "fantasy": "bridge"
         },
     })
 }
@@ -466,6 +560,47 @@ fn accent_block(light: &str, dark: &str) -> String {
     ACCENT_TPL.replace("@@LIGHT@@", light).replace("@@DARK@@", dark)
 }
 
+/// 毛玻璃四参数 → CSS 变量，只在 `g2` 生效。
+///
+/// 为什么要单独一段：四个值是可调的，不能写死在 `appearance_skins.css` 里。
+/// 卡片底色用 `--glass-alpha` 覆盖掉 g2 的 `--card`，模糊/饱和挂 backdrop-filter，
+/// 颗粒是一张 feTurbulence 生成的噪点图 —— 全是程序化的，换壁纸也跟得上。
+fn glass_block(a: &Settings) -> String {
+    format!(
+        r#"
+/* ===================== 毛玻璃四参数（g2） ===================== */
+:root{{
+  --glass-alpha:{alpha}; --glass-blur:{blur}px;
+  --glass-grain:{grain}; --glass-sat:{sat};
+}}
+:root[data-skin="g2"]{{
+  --card:rgb(255 255 255 / var(--glass-alpha));
+  --card2:rgb(255 255 255 / calc(var(--glass-alpha) * .86));
+}}
+:root[data-skin="g2"][data-theme="dark"]{{
+  --card:rgb(28 33 42 / var(--glass-alpha));
+  --card2:rgb(36 42 52 / calc(var(--glass-alpha) * .82));
+}}
+:root[data-skin="g2"] .card,
+:root[data-skin="g2"] .side,
+:root[data-skin="g2"] .pill{{
+  position:relative;
+  backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+}}
+:root[data-skin="g2"] .card::after{{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/></filter><rect width='140' height='140' filter='url(%23n)'/></svg>");
+  background-size:140px 140px;mix-blend-mode:overlay;opacity:var(--glass-grain);
+}}
+"#,
+        alpha = format!("{:.3}", a.glass.alpha),
+        blur = format!("{:.1}", a.glass.blur),
+        grain = format!("{:.3}", a.glass.grain),
+        sat = format!("{:.2}", a.glass.sat),
+    )
+}
+
 pub fn css(cfg: &Value) -> String {
     let a = load(cfg);
     let eff = effective_bg(cfg);
@@ -482,8 +617,9 @@ pub fn css(cfg: &Value) -> String {
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
     );
     format!(
-        "{head}{SKINS_CSS}{}{}",
+        "{head}{SKINS_CSS}{}{}{}",
         wall_block(cfg),
+        glass_block(&a),
         accent_block(&tune(&a.accent, false), &tune(&a.accent, true))
     )
 }

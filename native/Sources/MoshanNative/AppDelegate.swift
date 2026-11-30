@@ -16,9 +16,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var tray: Tray!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.applyStoredAppearance()      // 先把外观定下来，第一帧就是对的
         buildMenu()
+        // 皮肤/强调色先按上次缓存的画一遍，再开窗 —— 否则第一眼是白卡靛紫，
+        // 等接口回来才换成你的皮肤，那一下很跳。
+        Appearance.shared.applyCached()
         buildWindow()
         buildTray()
+        SettingsWindow.shared.onAppearanceChange = { [weak self] in self?.rebuildMain() }
+        Appearance.shared.onChange = { [weak self] in
+            self?.rebuildMain()
+            SettingsWindow.shared.refreshLook()
+        }
 
         host = ServiceHost()
         host.onChange = { [weak self] state in
@@ -34,8 +43,240 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
+
         host.bootUp()
         Hub.log("启动本体：AppKit 界面 + 服务托管（\(host.state.short)）")
+
+        // 中台可能已经起来了；读一次服务端那一份（换机器 / 网页版改过也能同步过来）
+        Appearance.shared.refresh()
+
+        // 这里曾经有一块「屏幕录制权限引导」：没授权就弹面板、每启动查一次。
+        // 已经全部拿掉 —— 墨山**不使用屏幕录制**，任何抓别人窗口的功能都不做。
+        // 插件预览只走 CDP（Electron 自己的渲染管线，不需要系统权限），取不到就不显示画面。
+
+        // 自测口子：MOSHAN_SELFTEST=1 时进调整模式 + 弹设置面板，各抓一张图后退出。
+        // 只在这个环境变量下跑，正常启动什么都不做。
+        // 调手感用的口子：MOSHAN_ADJUST=1 直接进调整模式、不退出，
+        // 好让外面的合成鼠标去真实地拖一把（自测那套会自己退，拖不动）
+        if ProcessInfo.processInfo.environment["MOSHAN_ADJUST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.main.selfTestAdjust()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+                try? self?.main.selfTestReport().write(toFile: "/tmp/handles-rects.txt", atomically: true, encoding: .utf8)
+            }
+            // MOSHAN_DRAG=1：自己模拟一次「正拖在第一张卡右边中间」，
+            // 好截到导轨线 + 尺寸气泡 + 别的卡让位的画面（合成鼠标在这台机器上不稳）
+            if ProcessInfo.processInfo.environment["MOSHAN_DRAG"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) { [weak self] in
+                    self?.main.selfTestDrag()
+                }
+            }
+        }
+
+        // 测试窗口要置顶：主窗口平时被「墨山装配台」和编辑器窗口压着，
+        // 合成鼠标的点击会落到别人身上（这台机器的老毛病）
+        if ProcessInfo.processInfo.environment["MOSHAN_TOPMOST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.window?.level = .floating
+            }
+        }
+
+        // 左栏拖动排序 / 右栏 ✕ 命中的逻辑自测（合成鼠标在这台机器上发不出 HID 事件，
+        // 只能走「直接调 hitTest / 直接走拖动回调」这条纯逻辑的路）
+        if ProcessInfo.processInfo.environment["MOSHAN_SIDETEST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                guard let self else { return }
+                var out = "--- rail hit ---\n" + self.main.selfTestRailHit() + "\n"
+                out += "--- side drag ---\n" + self.main.selfTestSideDrag() + "\n"
+                try? out.write(toFile: "/tmp/sidetest.txt", atomically: true, encoding: .utf8)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    if let w = self.window {
+                        self.snap(w, "/tmp/side-after.png")
+                    }
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+
+        // 外观自测：MOSHAN_APTEST=g1 / g3 / classic —— 启动后切到那套皮肤，截图，退出。
+        // 注意它会真的 POST 到服务端（改 appearance.json），跑完记得改回去。
+        if let ap = ProcessInfo.processInfo.environment["MOSHAN_APTEST"], !ap.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                Appearance.shared.save(skin: ap)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.6) { [weak self] in
+                self?.snap(self?.window, "/tmp/ap-\(ap).png")
+            }
+            // 默认不退出：外面还要用全屏截图抓真实像素（`snap` 走 cacheDisplay，
+            // 拿不到 layer 背景，看不出材质对不对）。要退出就设 MOSHAN_APTEST_EXIT=1。
+            if ProcessInfo.processInfo.environment["MOSHAN_APTEST_EXIT"] == "1" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.4) { NSApp.terminate(nil) }
+            }
+        }
+
+        // 设置窗口探针：开窗后连采几次状态，判断「闪一下就没」到底是关了、还是被主窗口盖了
+        if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] != nil {
+            var log = ""
+            func note(_ tag: String) {
+                let w = SettingsWindow.shared.debugWindow
+                let f = w?.frame ?? .zero
+                // 顺序里越靠前离用户越近；设置面板不在第一位就说明被盖了
+                let z = w.flatMap { ws in NSApp.orderedWindows.firstIndex(of: ws) } ?? -1
+                log += "\(tag) vis=\(w?.isVisible ?? false) key=\(w?.isKeyWindow ?? false) "
+                log += "z=\(z)/\(NSApp.orderedWindows.count) f=\(Int(f.width))x\(Int(f.height))\n"
+                try? log.write(toFile: "/tmp/settings-probe.txt", atomically: true, encoding: .utf8)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                note("before ")
+                SettingsWindow.shared.show()
+                note("after  ")
+            }
+            // MOSHAN_SETTINGS_PROBE=steal：模拟旧版「mouseDown 开窗、紧接着 mouseUp
+            // 把主窗口提到最前」那一下（这是「闪一下就没了」的复现口子）
+            if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] == "steal" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.25) { [weak self] in
+                    self?.window?.makeKeyAndOrderFront(nil)
+                    note("steal  ")
+                }
+            }
+            // MOSHAN_SETTINGS_PROBE=skin：面板开着的时候切一套皮肤，
+            // 验证「换肤 → 面板整页重搭」不会把窗口弄没
+            if ProcessInfo.processInfo.environment["MOSHAN_SETTINGS_PROBE"] == "skin" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.4) {
+                    Appearance.shared.save(skin: "g3")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.2) { [weak self] in
+                    note("skinned")
+                    self?.snap(SettingsWindow.shared.debugWindow, "/tmp/probe-skin.png")
+                }
+            }
+            for t in [3.4, 4.0, 5.0, 7.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { note("t+\(t) ") }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) {
+                self.snap(SettingsWindow.shared.debugWindow, "/tmp/probe-settings.png")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.6) { NSApp.terminate(nil) }
+        }
+
+        // 左栏收起（64px 图标条）自测：收起 → 截图 → 展开 → 截图 → 退出
+        if ProcessInfo.processInfo.environment["MOSHAN_SIDEFOLD"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self else { return }
+                self.main.selfTestSidebarFold()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    self.snap(self.window, "/tmp/fold-compact.png")
+                    self.main.selfTestSidebarFold()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        self.snap(self.window, "/tmp/fold-open.png")
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+
+        // 自截：`MOSHAN_SHOT=1` 用 App 自己（NSView 渲染）截一张主窗口。
+        // 不走系统抓屏：那是录屏权限的地盘，墨山不碰；NSView 自己画自己，颜色也不失真。
+        if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+                let path = ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!.isEmpty
+                    ? "/tmp/self-shot.png" : ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!
+                self?.snap(self?.window, path)
+                NSApp.terminate(nil)
+            }
+        }
+
+        // 视图树探针：`MOSHAN_DUMP=1` 把窗口里 y>760 的那一带（顶栏）打出来。
+        // 「图标看不见」这类问题肉眼只能看到"白块"，得知道树里到底有没有那个 NSImageView。
+        if ProcessInfo.processInfo.environment["MOSHAN_DUMP"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let root = self?.window?.contentView else { NSApp.terminate(nil); return }
+                var out = "window=\(root.bounds) appEff=\(NSApp.effectiveAppearance.name.rawValue) "
+                    + "appSet=\(NSApp.appearance?.name.rawValue ?? "nil") "
+                    + "isDarkNow=\(T.isDarkNow) mode=\(AppMode.current) "
+                    + "skin=\(T.skin) surface=\(T.surface) grain=\(T.grain) veil=\(T.veil) "
+                    + "model=\(Appearance.shared.skin) bg=\(Appearance.shared.bg) "
+                    + "effBg=\(Appearance.shared.effectiveBg ?? "nil") radius=\(T.radius) "
+                    + "page=\(Self.describe(T.page)) card=\(Self.describe(T.cardBg))\n"
+                func walk(_ v: NSView, _ depth: Int) {
+                    let f = v.convert(v.bounds, to: nil)
+                    guard f.maxY > 760 else { return }
+                    let pad = String(repeating: "  ", count: depth)
+                    out += "\(pad)\(type(of: v)) y=\(Int(f.minY)) h=\(Int(f.height)) x=\(Int(f.minX)) w=\(Int(f.width)) hid=\(v.isHidden ? 1 : 0) appr=\(v.effectiveAppearance.name.rawValue.hasSuffix("Dark") ? "D" : "L")\n"
+                    if let t = v as? NSTextField {
+                        out += "\(pad)  txt=\(t.stringValue.prefix(14)) col=\(t.textColor.map { Self.describe($0) } ?? "-")\n"
+                    }
+                    if let bg = v.layer?.backgroundColor, let c = NSColor(cgColor: bg) {
+                        out += "\(pad)  bg=\(Self.describe(c))\n"
+                    }
+                    if let i = v as? NSImageView {
+                        out += "\(pad)  img=\(i.image != nil) sz=\(i.image?.size ?? .zero) tint=\(i.contentTintColor.map { Self.describe($0) } ?? "-")\n"
+                    }
+                    for s in v.subviews { walk(s, depth + 1) }
+                }
+                walk(root, 0)
+                try? out.write(toFile: "/tmp/uireport.txt", atomically: true, encoding: .utf8)
+                // 只出报告不退：这样还能对同一个实例截图，否则两次跑的不是一个身体
+                if ProcessInfo.processInfo.environment["MOSHAN_DUMP_EXIT"] == "1" {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+
+        if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self else { return }
+                self.main.selfTestAdjust()
+                // 把手平时是隐身的（照网页版，悬停才浮出来），自测时手动点亮，
+                // 否则截出来一片干净，看不出四边四角长什么样。
+                // 时序上必须等 toggleAdjust 里那一下「闪一下」收完（0.6 + 0.35），
+                // 否则点到一半又被它淡回 0 —— 上一版就是这样，图里一个把手都没有。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+                    self.main.selfTestShowHandles()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    self.snap(self.window, "/tmp/self-board.png")
+                    try? self.main.selfTestReport().write(toFile: "/tmp/self-grips.txt", atomically: true, encoding: .utf8)
+                    self.main.selfTestTip()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        self.snap(self.window, "/tmp/self-tip.png")
+                        SettingsWindow.shared.show()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        self.snap(SettingsWindow.shared.debugWindow, "/tmp/self-settings.png")
+                        if let sw = SettingsWindow.shared.debugWindow, let cv = sw.contentView {
+                            let s = "window=\(sw.frame)\ncontent=\(cv.frame)\nmin=\(sw.minSize)\n"
+                            try? s.write(toFile: "/tmp/self-size.txt", atomically: true, encoding: .utf8)
+                        }
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+
+        // 自检探针：直接执行二进制带参数（`open --args` 在这台机器上传不进来，实测 argv 只有可执行路径）：
+        //   ~/Applications/MoshanNative.app/Contents/MacOS/MoshanNative --probe reader
+        // 用来验证「点插件」整条链路 —— 合成点击事件拿不到辅助功能权限，只能这样走一遍。
+        // 只认命令行参数，正常双击/开机自启时零副作用。
+        let args = CommandLine.arguments
+        var probe: String?
+        if let i = args.firstIndex(of: "--probe"), i + 1 < args.count { probe = args[i + 1] }
+        if let env = ProcessInfo.processInfo.environment["MOSHAN_PROBE"], !env.isEmpty { probe = env }
+        if let probe {
+            // 等中台探活 + Hub 首拉完成再点，否则 builtin 列表还是空的（会报「没有这个插件」）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                self?.main.probeOpen(probe)
+            }
+            // 自检：`MOSHAN_PROBESHOT=/tmp/x.png` 截下刚打开的那扇窗再退出。
+            // 走视图自绘（snap），不需要任何系统权限。
+            if let out = ProcessInfo.processInfo.environment["MOSHAN_PROBESHOT"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8.6) { [weak self] in
+                    self?.snap(RefinedPanel.shared.debugWindow, out)
+                    NSApp.terminate(nil)
+                }
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -61,33 +302,120 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func buildWindow() {
         let rect = NSRect(x: 0, y: 0, width: 1360, height: 880)
+        // fullSizeContentView：内容一直铺到窗口顶上，红绿灯浮在侧栏底色上。
+        // 不这么做的话，标题栏是一条独立的灰色带，跟下面的白界面硬切成两层 ——
+        // 网页版没有这条带，切回原生版第一眼就是「这不是原来那个东西」。
         window = NSWindow(
             contentRect: rect,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.title = "墨山"
-        window.titlebarAppearsTransparent = false
-        window.titleVisibility = .visible
+        // 窗口自己的外观显式对齐 —— 新建的窗口不会自动继承刚设好的 NSApp.appearance
+        window.appearance = NSApp.appearance
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
         window.delegate = self
-        window.minSize = NSSize(width: 920, height: 620)
+        // 1180 = 左栏 244 + 主区至少两列 + 右栏 208 + 两道分隔线。再窄就只能单列，
+        // 一列 385pt 的卡片连「待办」都排不下，不如不让拖到那么窄。
+        window.minSize = NSSize(width: 1180, height: 680)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         main = MainViewController()
-        window.contentViewController = main
-        if !window.setFrameUsingName("MoshanNativeMain") {
+        // 用 contentView 而不是 contentViewController：后者会自动把自己的
+        // fittingSize 当成 preferredContentSize，窗口被一路拉回到「约束能撑住的最小宽度」
+        // （实测 1360 → 925 → 716，三栏挤成一团）。挂 contentView 就不会有这套自动尺寸。
+        _ = main.view          // 触发 loadView + viewDidLoad
+        window.contentView = main.view
+        // contentView 一旦开了 Auto Layout（translates = false），窗口就会跟着「约束能撑住的最小尺寸」
+        // 自己缩，minSize 也拦不住。这里明确关掉，让窗口的 frame 说话。
+        window.contentView?.translatesAutoresizingMaskIntoConstraints = true
+        window.contentView?.autoresizingMask = [.width, .height]
+        // 存档名带个版本号：旧版存过 721 宽的尺寸，而 `setFrameAutosaveName` 的恢复是
+        // 延迟到窗口首次上屏时做的，会把后面所有的兜底纠正都盖掉（现场就是「怎么调都还是窄的」）。
+        // 换一个新名字 = 干净的起点；往后有 minSize 兜着，用户也拖不到那么窄。
+        window.setFrameAutosaveName("MoshanNativeMain2")
+        if !window.setFrameUsingName("MoshanNativeMain2") {
             window.center()
         }
-        window.setFrameAutosaveName("MoshanNativeMain")
+        // 恢复的窗口如果比两列门槛还窄、或者跑到屏幕外，就重摆一次。
+        // 用户把窗口拖窄过一次之后，autosave 会一直记着那个尺寸 —— 下次打开就只剩一列，
+        // 看着像「右边的内容没了」，其实是窗口太窄被降级成单列。
+        if let screen = window.screen ?? NSScreen.main {
+            let vis = screen.visibleFrame
+            var f = window.frame
+            var moved = false
+            if f.width < 1180 { f.size.width = min(1360, vis.width - 40); moved = true }
+            if f.height < 700 { f.size.height = min(880, vis.height - 40); moved = true }
+            if !vis.contains(f) {
+                f.origin = NSPoint(x: vis.midX - f.width / 2, y: vis.midY - f.height / 2)
+                moved = true
+            }
+            if moved { window.setFrame(f, display: false) }
+        }
     }
 
     private func showWindow() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+
+        // 挂 contentViewController 之后，AppKit 会拿 view 的 fittingSize 反过来缩窗口
+        // （单列布局的固有宽度只有 700 出头，重启后窗口就一直是那么窄）。
+        // 显示完再钉一次尺寸，之后 autosave 记的就是这个宽度。
+        if window.frame.width < 1180 || window.frame.height < 700 {
+            var f = window.frame
+            f.size.width = max(f.width, 1360)
+            f.size.height = max(f.height, 880)
+            window.setFrame(f, display: true)
+        }
     }
 
     // MARK: - 菜单栏
+
+    /// 启动时按存档套外观。逻辑只有一份，在 `AppMode` 里。
+    /// 注意用 `syncAppearance` 而不是 `apply(current)`：暗场皮肤（机甲/岩石/深渊/
+    /// 血族/奇幻）要盖掉用户选的浅色，`apply` 只认那个偏好值。
+    private static func applyStoredAppearance() {
+        AppMode.syncAppearance()
+    }
+
+    @objc private func openSettings() {
+        SettingsWindow.shared.show()
+    }
+
+    /// 自测用：把某个窗口的内容渲染成 PNG。
+    /// 用 `cacheDisplay(in:to:)` 让视图**自己画自己**，完全不碰 CGWindowList / ScreenCaptureKit ——
+    /// 那些是「抓屏」API，要屏幕录制权限；墨山不申请这个权限，一行都不调。
+    private func snap(_ win: NSWindow?, _ path: String) {
+        guard let win, let view = win.contentView else { return }
+        let rect = view.bounds
+        guard rect.width > 1, rect.height > 1,
+              let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return }
+        view.cacheDisplay(in: rect, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return }
+        try? data.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// 外观切换后整块重建主界面。
+    /// 各处 `layer.backgroundColor = T.page.cgColor` 存的是 CGColor 快照，不会跟着 appearance 变，
+    /// 只让 PanelView 自己 repaint 的话，会出现「卡片变深、窗口底还是浅的」这种半截状态。
+    /// 状态都在 UserDefaults 和 Hub 里，重建一遍代价很小。
+    private func rebuildMain() {
+        guard window != nil else { return }
+        let m = MainViewController()
+        m.onHubChange = { [weak self] online in
+            guard let self else { return }
+            self.tray.update(service: self.host.state, online: online)
+            if !online { self.host.recoverIfNeeded() }
+        }
+        m.onReload = { [weak self] in self?.rebuildMain() }
+        _ = m.view
+        m.view.translatesAutoresizingMaskIntoConstraints = true
+        m.view.autoresizingMask = [.width, .height]
+        main = m
+        window.contentView = m.view
+    }
 
     private func buildTray() {
         tray = Tray()
@@ -184,6 +512,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "关于墨山", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let settingsItem = appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settingsItem.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏墨山", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -236,5 +566,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(winItem)
 
         NSApp.mainMenu = main
+    }
+}
+
+
+extension AppDelegate {
+    /// 把一个 NSColor 在当前 appearance 下解析成 rgba 字符串。
+    /// 动态色（NSColor(name:)）光看名字看不出深浅，必须解析一次。
+    nonisolated static func describe(_ c: NSColor) -> String {
+        guard let x = c.usingColorSpace(.sRGB) else { return "?" }
+        return String(format: "#%02X%02X%02X a%.2f",
+                      Int(x.redComponent * 255), Int(x.greenComponent * 255),
+                      Int(x.blueComponent * 255), x.alphaComponent)
     }
 }
