@@ -49,15 +49,18 @@ enum AppLauncher {
 
     // MARK: - 打开
     //
-    // 目标形态（2026-11-30 定）：插件本体是用装配台的 Swift 模板做的原生进程，
-    // 它按约定给出 `/api/cards` 与 `/api/items`；墨山这边读 JSON、用 AppKit 画，
-    // **不装浏览器引擎**（WKWebView 那条路已否掉，别再往回加）。
-    //
-    // 现在还没到那一步：老插件（看图 / 阅读 / 影音 / 巡检…）只有网页，没有 cards 出口。
-    // 所以这里先是过渡口 —— 一律交给系统浏览器，并且提示里写明「临时」。
-    // 等第一批插件按新契约重做完，这里换成一个 `PluginsPanel`（AppKit 画卡片与列表），
-    // 系统浏览器那两行就删掉。
+    // 两类插件走两条路：
+    //   · 炼化插件（id 以 `-refined` 结尾，装配台 transmute 出来的）→ `RefinedPanel`：
+    //     拉 `/api/cards` 与 `/api/items`，**AppKit 自己画**，不装引擎、不碰录屏。
+    //   · 其余（看图 / 阅读 / 影音 / 巡检…）→ 仍然是网页，暂时交给系统浏览器（有提示）。
+    // 后者会一个个按 cards/items 契约重做完，重做完就自动落进第一条路。
     static func present(_ app: AppEntry, _ url: URL, in window: NSWindow?) {
+        // 炼化插件（装配台 transmute 出来的，id 以 `-refined` 结尾）：界面由墨山自己画。
+        // 它只给 `/api/cards` 与 `/api/items` 两段 JSON，不装浏览器引擎、不跳浏览器。
+        if RefinedPanel.handles(app) {
+            RefinedPanel.shared.show(app: app, base: url)
+            return
+        }
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == "http" || scheme == "https" {
             Toast.show("「\(app.name)」还是网页版，临时用浏览器打开", in: window)

@@ -264,8 +264,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let i = args.firstIndex(of: "--probe"), i + 1 < args.count { probe = args[i + 1] }
         if let env = ProcessInfo.processInfo.environment["MOSHAN_PROBE"], !env.isEmpty { probe = env }
         if let probe {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            // 等中台探活 + Hub 首拉完成再点，否则 builtin 列表还是空的（会报「没有这个插件」）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
                 self?.main.probeOpen(probe)
+            }
+            // 自检：`MOSHAN_PROBESHOT=/tmp/x.png` 截下刚打开的那扇窗再退出。
+            // 走视图自绘（snap），不需要任何系统权限。
+            if let out = ProcessInfo.processInfo.environment["MOSHAN_PROBESHOT"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8.6) { [weak self] in
+                    self?.snap(RefinedPanel.shared.debugWindow, out)
+                    NSApp.terminate(nil)
+                }
             }
         }
     }
