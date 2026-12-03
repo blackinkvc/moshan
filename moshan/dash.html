@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-03a1">
+<meta name="moshan-page" content="2026-12-03a2">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -13435,6 +13435,9 @@ function renderHWProc() {
       + '<em title="' + esc(a.path || a.name) + '">' + esc(a.name)
       + (own && own.toLowerCase() !== String(a.name).toLowerCase()
         ? '<span class="hw-own">' + esc(own) + '</span>' : '')
+      // 合并了几个进程也标出来：活动监视器是一行一个进程，这里一行一个应用，
+      // 不写清楚的话「6.5GB」会比活动监视器里最大的那行大，又像错了
+      + ((a.pids || 0) > 1 ? '<span class="hw-own">' + a.pids + ' 个进程</span>' : '')
       + (TOKM[a.name] ? '<span class="hw-own tok" title="' + esc(rlTok(d)) + '里这个客户端烧的 token">'
         + hwTokN(TOKM[a.name]) + ' tok</span>' : '') + '</em>'
       + '<span class="bar"><u style="width:' + w.toFixed(1) + '%"></u></span>'
