@@ -296,11 +296,13 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
             if let det = h.detail, !det.isEmpty, det != h.task { sub.append(det) }
             let tok = h.tokens?.total ?? 0
             if tok > 0 { sub.append(mNum(tok) + " token") }
+            let who = h.client ?? ""
             return AgentLogView.Row(time: clock(h.start), dur: dur(h),
                                     tone: statusTone(h.status),
                                     title: h.task ?? h.detail ?? "—",
                                     sub: sub.joined(separator: " · "),
-                                    who: h.client ?? "")
+                                    who: who,
+                                    whoTint: who.isEmpty ? nil : Who.color(who))
         }
     }
 
@@ -315,15 +317,18 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         }
         for c in clients {
             let n = Double(c.n ?? 0)
+            let nm = c.name ?? "—"
             out.append(AgentLogView.Row(time: "",
                                         dur: maxN > 0 ? String(format: "%.0f%%", n / maxN * 100) : "",
-                                        tone: nil, title: c.name ?? "—",
-                                        sub: "\(Int(n)) 次调用", who: ""))
+                                        tone: nil, title: nm,
+                                        sub: "\(Int(n)) 次调用", who: "",
+                                        titleTint: Who.color(nm)))
         }
         if !byModel.isEmpty {
             for (k, v) in byModel.sorted(by: { $0.value > $1.value }).prefix(6) {
                 out.append(AgentLogView.Row(time: "", dur: "", tone: nil,
-                                            title: k, sub: "跑过 \(v) 个会话", who: "模型"))
+                                            title: k, sub: "跑过 \(v) 个会话", who: "模型",
+                                            titleTint: Who.color(k)))
             }
         }
         return out
@@ -342,7 +347,8 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
                     title: (t["name"] as? String) ?? "—",
                     sub: "\((t["asks"] as? NSNumber)?.intValue ?? 0) 轮 · "
                         + ((t["source"] as? String) ?? ""),
-                    who: agent))
+                    who: agent,
+                    whoTint: Who.color(agent)))
             }
         }
         return out
@@ -367,12 +373,15 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         }
     }
 
-    let clientChips = MChips(items: [("all", "全部 \(all.count)")]
-                             + clients.compactMap { c -> (String, String)? in
-                                 guard let nm = c.name, !nm.isEmpty else { return nil }
-                                 return (nm, "\(nm) \(c.n ?? 0)")
-                             },
-                             current: "all")
+    let clientItems: [(String, String)] = [("all", "全部 \(all.count)")]
+        + clients.compactMap { c -> (String, String)? in
+            guard let nm = c.name, !nm.isEmpty else { return nil }
+            return (nm, "\(nm) \(c.n ?? 0)")
+        }
+    // 芯片上的点和行上的点必须是同一套色 —— 点哪颗，列表里就是那一串同色的行
+    var clientDots: [String: NSColor] = [:]
+    for it in clientItems where it.0 != "all" { clientDots[it.0] = Who.color(it.0) }
+    let clientChips = MChips(items: clientItems, current: "all", dots: clientDots)
     clientChips.setContentHuggingPriority(.defaultLow, for: .horizontal)
     clientChips.onPick = { k in
         client = k
@@ -412,6 +421,11 @@ final class AgentLogView: NSView {
         var title: String
         var sub: String
         var who: String
+        /// 客户端那一列的身份色（`Who`）。有值就画一颗小点，并且名字染成同色系 ——
+        /// 原来整张卡只有一个强调色，四行 WorkBuddy 看着一模一样，得逐行读字。
+        var whoTint: NSColor? = nil
+        /// 标题本身就是「谁」的时候（谁在干活那一档）用它上色。
+        var titleTint: NSColor? = nil
     }
     var rows: [Row] = []
     var rowH: CGFloat = 40
@@ -448,15 +462,26 @@ final class AgentLogView: NSView {
                 NSBezierPath(ovalIn: NSRect(x: x, y: y + 9, width: 6, height: 6)).fill()
                 x += 11
             }
-            // 客户端靠右：名字短，挤不坏标题
+            // 客户端靠右：名字短，挤不坏标题。有身份色就先画点再写字，
+            // 点比染色更不吵，两者一起用才一眼分得清四个客户端。
             let ws = r.who as NSString
-            let ww = ws.size(withAttributes: whoAttr).width
+            var wAttr = whoAttr
+            if r.whoTint != nil { wAttr[.foregroundColor] = Who.text(r.who) }
+            let ww = ws.size(withAttributes: wAttr).width
+            var whoLead: CGFloat = 0
             if ww > 0 {
-                ws.draw(at: NSPoint(x: bounds.width - ww, y: y + 4), withAttributes: whoAttr)
+                if let tint = r.whoTint {
+                    tint.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: bounds.width - ww - 10, y: y + 9,
+                                                width: 6, height: 6)).fill()
+                    whoLead = 10
+                }
+                ws.draw(at: NSPoint(x: bounds.width - ww, y: y + 4), withAttributes: wAttr)
             }
-            let maxW = max(20, bounds.width - x - ww - 12)
+            let maxW = max(20, bounds.width - x - ww - whoLead - 12)
             (r.title as NSString).draw(in: NSRect(x: x, y: y + 3, width: maxW, height: 15),
-                withAttributes: [.font: T.font(12), .foregroundColor: T.text,
+                withAttributes: [.font: T.font(12),
+                                 .foregroundColor: r.titleTint ?? T.text,
                                  .paragraphStyle: para])
             (r.sub as NSString).draw(in: NSRect(x: x, y: y + 21, width: maxW, height: 13),
                 withAttributes: [.font: T.font(9.5), .foregroundColor: T.text3,

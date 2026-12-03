@@ -126,7 +126,8 @@ func mLine(_ name: String, right: String = "", dot: Bool? = nil,
 /// 带名字的细条（进程榜 / 耗时榜用）
 @MainActor
 func mBarRow(_ name: String, _ value: Double, _ maxV: Double,
-                     right: String, tint: NSColor = T.pri) -> NSView {
+                     right: String, tint: NSColor = T.pri,
+                     nameColor: NSColor? = nil) -> NSView {
     let track = NSView()
     track.wantsLayer = true
     track.layer?.backgroundColor = T.lineSoft.cgColor
@@ -146,12 +147,21 @@ func mBarRow(_ name: String, _ value: Double, _ maxV: Double,
         fill.bottomAnchor.constraint(equalTo: track.bottomAnchor),
         fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: k),
     ])
-    let nm = tx(name, size: 11, color: T.text2)
+    let nm = tx(name, size: 11, color: nameColor ?? T.text2)
     nm.widthAnchor.constraint(equalToConstant: 104).isActive = true
     let vv = tx(right, size: 10.5, color: T.text3, mono: true)
     vv.widthAnchor.constraint(equalToConstant: 94).isActive = true
     vv.alignment = .right
     return hstack([nm, track, vv], spacing: 8)
+}
+
+/// 一行「谁 · 条 · 数」。跟 `mBarRow` 的差别只有一条：颜色由**名字**决定
+/// （`Who`），不由调用点拍脑袋 —— 同一个客户端在进程榜、分 agent、屏幕时间里
+/// 必须是同一个色，否则「颜色」就只是装饰，不能拿来认人。
+@MainActor
+func mWhoRow(_ name: String, _ value: Double, _ maxV: Double, right: String) -> NSView {
+    mBarRow(name, value, maxV, right: right,
+            tint: Who.color(name), nameColor: Who.text(name))
 }
 
 /// 灰底空状态的一句话
@@ -191,9 +201,14 @@ final class HeatGrid: NSView {
     }
 }
 
-/// 24 根柱（分小时 / 内存曲线）
+/// 一根一根的柱（分小时 / 按天 / 提示词分时）。
+///
+/// 2026-12-04 修：原来柱宽 = 可用宽 / 根数，没有上限。7 天数据摆进一张 1000pt 的卡，
+/// 就是 7 块 141pt 宽的大色块；那些「值为 0」的天还按 2pt 高画，一整排 2pt 高、
+/// 141pt 宽的淡色片连成一条灰带 —— 远看像图渲染坏了。现在照网页版：柱宽封顶 46，
+/// 居中摆，没数据的那天只留一道基线，不画柱。
 final class HourBars: NSView {
-    /// (标签, 值) —— 值为 nil 的那根画成浅色
+    /// (标签, 值)
     var values: [(String, Double)] = []
     var tint: NSColor = T.pri
     var showLabels = true
@@ -208,21 +223,29 @@ final class HourBars: NSView {
         guard !values.isEmpty else { return }
         let maxV = max(values.map { $0.1 }.max() ?? 0, 0.0001)
         let n = values.count
-        let gap: CGFloat = 2
-        let w = max(2, (bounds.width - gap * CGFloat(n - 1)) / CGFloat(n))
+        let step = bounds.width / CGFloat(n)
+        let w = min(46, max(2, step * 0.56))
         let base = bounds.height - (showLabels ? 13 : 2)
+        // 基线：没有这根线，0 值那几天就是「什么都没有」，看不出是 0 还是没画
+        T.line.setFill()
+        NSRect(x: 0, y: base - 0.5, width: bounds.width, height: 1).fill()
+        let every = max(1, Int(ceil(Double(n) / 6.0)))
         for (i, it) in values.enumerated() {
-            let h = CGFloat(it.1 / maxV) * max(1, base - 4)
-            let x = CGFloat(i) * (w + gap)
-            let r = NSRect(x: x, y: base - max(h, 2), width: w, height: max(h, 2))
-            tint.withAlphaComponent(it.1 > 0 ? 0.85 : 0.14).setFill()
-            NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
-            if showLabels, i % 4 == 0 {
+            let x = step * CGFloat(i) + (step - w) / 2
+            if it.1 > 0 {
+                let h = CGFloat(it.1 / maxV) * max(1, base - 4)
+                let r = NSRect(x: x, y: base - max(h, 2), width: w, height: max(h, 2))
+                tint.withAlphaComponent(0.88).setFill()
+                NSBezierPath(roundedRect: r, xRadius: min(3, w / 2), yRadius: min(3, w / 2)).fill()
+            }
+            if showLabels, i % every == 0 {
                 let attr: [NSAttributedString.Key: Any] = [
                     .font: T.font(8.5), .foregroundColor: T.text3,
                 ]
-                NSAttributedString(string: it.0, attributes: attr)
-                    .draw(at: NSPoint(x: x, y: base + 1))
+                let s = NSAttributedString(string: it.0, attributes: attr)
+                let sw = s.size().width
+                s.draw(at: NSPoint(x: min(bounds.width - sw, max(0, x + (w - sw) / 2)),
+                                   y: base + 2))
             }
         }
     }
@@ -463,76 +486,112 @@ final class HwChips: NSView {
     }
 }
 
-/// 机器走势：磁盘 / 内存两条线，固定 0–100 纵轴。
-/// 网页版这张图有完整刻度，原生格子矮（46px 画区），只画 0 / 50 / 100 三条
-/// 参考线 + 首尾时间，读得出「趋势和量级」就够 —— 精确值在图例上。
+/// 机器走势：磁盘 / 内存两条线。
+///
+/// 2026-12-04（用户：「折线没有原来的好看」）。旧版三个毛病：
+///   1. 纵轴写死 0–100 —— 磁盘 74%、内存 76%，两条线全贴在顶上，下面 3/4 是空白；
+///   2. 面积填到 `chartH` 就断，卡片一拉高（或格子里有富余高度）就露出一条硬边，
+///      像贴了块色卡；
+///   3. 160 个点直连，一像素宽的线里塞三四个点，看着全是锯齿。
+/// 现在：纵轴贴着数据取整（至少 10 个百分点宽，窗口写进卡头）、面积渐变到 0、
+/// 单调三次平滑、点数超过半像素就按桶抽稀。两条线仍然是**同一个纵轴**，
+/// 所以「磁盘比内存高」这种比较依旧成立。
 final class DualLine: NSView {
     var a: [(String, Double)] = []
     var b: [(String, Double)] = []
     var ca: NSColor = T.pri
     var cb: NSColor = T.ok
-    var chartH: CGFloat = 68
-    private let labH: CGFloat = 13
+    var chartH: CGFloat = 92
+    private let labH: CGFloat = 14
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: chartH + labH)
     }
 
+    /// 纵轴窗口：向下/向上各留 1.5 个点，再取整到 5 的倍数；太窄就撑到 10 个点宽，
+    /// 否则 74.2 与 74.4 之间的抖动会被放大成「过山车」。
+    static func window(_ a: [(String, Double)], _ b: [(String, Double)]) -> (lo: Double, hi: Double) {
+        let vals = (a.map { $0.1 } + b.map { $0.1 }).filter { $0.isFinite }
+        guard let mn = vals.min(), let mx = vals.max() else { return (0, 100) }
+        var lo = max(0, min(100, ((mn - 1.5) / 5).rounded(.down) * 5))
+        var hi = max(0, min(100, ((mx + 1.5) / 5).rounded(.up) * 5))
+        if hi <= lo { hi = min(100, lo + 10) }
+        if hi - lo < 10 { hi = min(100, lo + 10); lo = max(0, hi - 10) }
+        return (lo, hi)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard a.count > 1 || b.count > 1 else { return }
-        let top: CGFloat = 4
-        let h = chartH - top
-        func py(_ v: Double) -> CGFloat { chartH - CGFloat(min(100, max(0, v)) / 100) * h }
-        // 参考线 0 / 50 / 100
-        T.text3.withAlphaComponent(0.16).setStroke()
-        for v in [0.0, 50.0, 100.0] {
-            let y = py(v)
-            let p = NSBezierPath()
-            p.lineWidth = 1
-            p.move(to: NSPoint(x: 0, y: y))
-            p.line(to: NSPoint(x: bounds.width, y: y))
-            p.stroke()
+        let win = Self.window(a, b)
+        let lo = win.lo, hi = win.hi
+        let top: CGFloat = 5
+        let base = bounds.height - labH
+        guard base > 14, bounds.width > 20 else { return }
+        func py(_ v: Double) -> CGFloat {
+            let k = (min(hi, max(lo, v)) - lo) / max(0.001, hi - lo)
+            return base - CGFloat(k) * (base - top)
         }
-        func drawLine(_ pts: [(String, Double)], _ color: NSColor, area: Bool) {
+
+        // 参考线只留一条基线 + 一条中点虚线：三条实线像表格，不是走势图
+        T.line.setFill()
+        NSRect(x: 0, y: base - 0.5, width: bounds.width, height: 1).fill()
+        let mid = NSBezierPath()
+        mid.lineWidth = 1
+        mid.setLineDash([2, 3], count: 2, phase: 0)
+        T.line.withAlphaComponent(0.85).setStroke()
+        mid.move(to: NSPoint(x: 0, y: py((lo + hi) / 2)))
+        mid.line(to: NSPoint(x: bounds.width, y: py((lo + hi) / 2)))
+        mid.stroke()
+
+        let maxPts = max(3, Int(bounds.width / 1.6))
+        // 右边留 4pt：末点圆点半径 2.6，贴着 bounds.width 画会被裁掉一半
+        let usable = max(20, bounds.width - 4)
+        func points(_ src: [(String, Double)]) -> [NSPoint] {
+            let vals = Curve.thin(src.map { $0.1 }, to: maxPts)
+            guard vals.count > 1 else { return [] }
+            let step = usable / CGFloat(vals.count - 1)
+            return vals.enumerated().map { NSPoint(x: CGFloat($0.offset) * step, y: py($0.element)) }
+        }
+
+        func paint(_ pts: [NSPoint], _ color: NSColor, area: Bool) {
             guard pts.count > 1 else { return }
-            let step = bounds.width / CGFloat(pts.count - 1)
-            let line = NSBezierPath()
-            line.lineWidth = 1.6
+            let line = Curve.path(pts)
+            line.lineWidth = 1.7
             line.lineJoinStyle = .round
-            var areaPath = NSBezierPath()
-            areaPath.move(to: NSPoint(x: 0, y: chartH))
-            for (i, p) in pts.enumerated() {
-                let pt = NSPoint(x: CGFloat(i) * step, y: py(p.1))
-                if i == 0 { line.move(to: pt) } else { line.line(to: pt) }
-                areaPath.line(to: pt)
-            }
-            areaPath.line(to: NSPoint(x: bounds.width, y: chartH))
-            areaPath.close()
-            if area, let g = NSGradient(starting: color.withAlphaComponent(0.16),
-                                        ending: color.withAlphaComponent(0.0)) {
-                g.draw(in: areaPath, angle: -90)
+            line.lineCapStyle = .round
+            if area, let first = pts.first, let last = pts.last {
+                let fill = line.copy() as! NSBezierPath
+                fill.line(to: NSPoint(x: last.x, y: base))
+                fill.line(to: NSPoint(x: first.x, y: base))
+                fill.close()
+                let hi = pts.map { $0.y }.min() ?? top
+                Curve.fill(fill, from: hi, to: base, color: color, alpha: 0.13)
             }
             color.setStroke()
             line.stroke()
-            // 末点
+            // 末点：先一圈底色再一个实心点，压在网格线上也不糊
             if let last = pts.last {
-                let p = NSPoint(x: bounds.width - 1, y: py(last.1))
+                T.cardBg.setFill()
+                NSBezierPath(ovalIn: NSRect(x: last.x - 4.2, y: last.y - 4.2,
+                                            width: 8.4, height: 8.4)).fill()
                 color.setFill()
-                NSBezierPath(ovalIn: NSRect(x: p.x - 2.4, y: p.y - 2.4,
-                                            width: 4.8, height: 4.8)).fill()
+                NSBezierPath(ovalIn: NSRect(x: last.x - 2.6, y: last.y - 2.6,
+                                            width: 5.2, height: 5.2)).fill()
             }
         }
-        drawLine(a, ca, area: true)
-        drawLine(b, cb, area: false)
-        // 首尾时间（两个数据源的末点时间取靠后的那个）
-        let lab = (a.count > b.count ? a : b)
+        paint(points(a), ca, area: true)
+        paint(points(b), cb, area: false)
+
+        // 首尾时间（两个数据源取点数多的那个当刻度）
+        let lab = a.count >= b.count ? a : b
         guard let first = lab.first, let last = lab.last else { return }
-        let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
+        let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5),
+                                                   .foregroundColor: T.text3]
         NSAttributedString(string: first.0, attributes: attr)
-            .draw(at: NSPoint(x: 0, y: chartH + 1))
+            .draw(at: NSPoint(x: 0, y: base + 2))
         let s = NSAttributedString(string: last.0, attributes: attr)
-        s.draw(at: NSPoint(x: max(0, bounds.width - s.size().width), y: chartH + 1))
+        s.draw(at: NSPoint(x: max(0, bounds.width - s.size().width), y: base + 2))
     }
 }
 
@@ -752,10 +811,15 @@ func makeHwKpiCard(_ hub: Hub) -> NSView {
 
     // 机器走势：磁盘 / 内存双线
     if diskSeries.count > 2 || memSeries.count > 2 {
+        // 纵轴不再是 0–100：窗口贴数据走，所以必须把窗口写出来 ——
+        // 不然「线在卡中间」会被读成 50%，其实是 74%。
+        let win = DualLine.window(diskSeries, memSeries)
         let cap = hstack([
             tx("机器走势（磁盘 / 内存）", size: 10.5, weight: .medium, color: T.text3),
             spacer(),
-            tx("\(max(diskSeries.count, memSeries.count)) 点", size: 10, color: T.text3, mono: true),
+            tx("\(max(diskSeries.count, memSeries.count)) 点 · 纵轴 "
+               + String(format: "%.0f–%.0f%%", win.lo, win.hi),
+               size: 10, color: T.text3, mono: true),
         ], spacing: 6)
         body.addArrangedSubview(cap)
         func last(_ s: [(String, Double)]) -> Double { s.last?.1 ?? 0 }
@@ -1120,7 +1184,7 @@ func makeHwProcCard(_ hub: Hub) -> NSView {
             guard let top = list.first else { return ("", [mEmpty("今天还没有 token 账")]) }
             var rows: [NSView] = []
             for (name, v) in list.prefix(7) {
-                rows.append(mBarRow(name, v, top.value, right: mNum(v) + " token", tint: T.accent))
+                rows.append(mWhoRow(name, v, top.value, right: mNum(v) + " token"))
             }
             rows.append(tx("按客户端合；共 \(list.count) 个客户端今天发过请求。",
                            size: 9.5, color: T.text3))
@@ -1148,8 +1212,7 @@ func makeHwProcCard(_ hub: Hub) -> NSView {
         guard top > 0 else { return ("—", [mEmpty("这一档这一轮全是 0（采样间隔里没动）")]) }
         var rows: [NSView] = []
         for a in sorted.prefix(7) where val(a) > 0 {
-            rows.append(mBarRow(cjS(a, "name", "—"), val(a), top, right: txt(val(a)),
-                                tint: mode == "mem" ? T.ok : (mode == "pwr" ? T.warn : T.pri)))
+            rows.append(mWhoRow(cjS(a, "name", "—"), val(a), top, right: txt(val(a))))
         }
         return ("\(apps.count) 个进程", rows)
     }
@@ -1195,11 +1258,17 @@ func makeHwMemDayCard(_ hub: Hub) -> NSView {
             mKpi("均值", String(format: "%.0f%%", avg)),
             mKpi("最低", String(format: "%.0f%%", minV)),
         ])]
-        let bars = HourBars()
-        bars.values = slice.map { ($0.hh, $0.v) }
-        bars.tint = T.warn
-        rows.append(bars)
-        rows.append(tx("\(day) · 按小时采样；横轴是钟点。", size: 9.5, color: T.text3))
+        // 24 根柱子在这张卡里是「一样高的墙」：内存一天就在 66–76 之间，
+        // 从 0 起画看不出任何形状。换成贴数据窗口的曲线（这张卡本来就叫曲线）。
+        let line = PulseLine()
+        line.values = slice.map { ($0.hh, $0.v) }
+        line.tint = T.warn
+        line.fit = true
+        line.height = 74
+        rows.append(line)
+        rows.append(tx(String(format: "\(day) · 纵轴 %.0f–%.0f%% · 按小时采样；横轴是钟点。",
+                              minV, maxV),
+                       size: 9.5, color: T.text3))
         return (day, rows)
     }
 }
@@ -1362,6 +1431,13 @@ final class PulseLine: NSView {
     var values: [(String, Double)] = []
     var tint: NSColor = T.pri
     var height: CGFloat = 96
+    /// 纵轴贴不贴数据。`false`（默认）从 0 起 —— 次数 / 分钟这类「总量」必须从 0 看；
+    /// `true` 用于百分比：内存 66→76 在 0–100 里是四条几乎一样高的柱子，
+    /// 在 65–80 里才看得出「下午冲过一次」。
+    var fit = false
+
+    /// 实际用的纵轴窗口（调用方要把它写进脚注，否则「线在中间」会被读成 50%）
+    private(set) var range: (lo: Double, hi: Double) = (0, 1)
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
@@ -1371,32 +1447,35 @@ final class PulseLine: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard values.count > 0 else { return }
         let base = bounds.height - 12
-        let maxV = max(1, values.map { $0.1 }.max() ?? 0)
         let n = values.count
         let step: CGFloat = n > 1 ? bounds.width / CGFloat(n - 1) : 0
+        let vals = values.map { $0.1 }
+        var lo = 0.0, hi = max(1, vals.max() ?? 0)
+        if fit {
+            let mn = vals.min() ?? 0
+            lo = max(0, ((mn - 1) / 2).rounded(.down) * 2)
+            hi = min(100, ((hi + 1) / 2).rounded(.up) * 2)
+            if hi - lo < 4 { hi = min(100, lo + 4) }
+        }
+        range = (lo, hi)
         func pt(_ i: Int) -> NSPoint {
-            NSPoint(x: n > 1 ? CGFloat(i) * step : bounds.midX,
-                    y: base - CGFloat(values[i].1 / maxV) * (base - 6))
+            let k = (min(hi, max(lo, values[i].1)) - lo) / max(0.0001, hi - lo)
+            return NSPoint(x: n > 1 ? CGFloat(i) * step : bounds.midX,
+                           y: base - CGFloat(k) * (base - 6))
         }
-        // 面积：上浓下淡的渐变，比一层平铺的淡色更像「量」
-        let area = NSBezierPath()
-        area.move(to: NSPoint(x: pt(0).x, y: base))
-        for i in 0..<n { area.line(to: pt(i)) }
-        area.line(to: NSPoint(x: pt(n - 1).x, y: base))
-        area.close()
-        if let g = NSGradient(starting: tint.withAlphaComponent(0.26),
-                              ending: tint.withAlphaComponent(0.02)) {
-            g.draw(in: area, angle: -90)
-        } else {
-            tint.withAlphaComponent(0.16).setFill()
-            area.fill()
-        }
-        // 折线
-        let line = NSBezierPath()
-        line.lineWidth = 1.6
+        // 曲线先算出来，面积与描边共用同一条路径 —— 各画各的会在拐点处错开一像素
+        let pts = (0..<n).map { pt($0) }
+        let line = Curve.path(pts)
+        line.lineWidth = 1.7
         line.lineJoinStyle = .round
-        line.move(to: pt(0))
-        for i in 1..<n { line.line(to: pt(i)) }
+        line.lineCapStyle = .round
+        // 面积：上浓下淡的渐变，比一层平铺的淡色更像「量」
+        let area = line.copy() as! NSBezierPath
+        area.line(to: NSPoint(x: pts[pts.count - 1].x, y: base))
+        area.line(to: NSPoint(x: pts[0].x, y: base))
+        area.close()
+        let peakY = pts.map { $0.y }.min() ?? base
+        Curve.fill(area, from: peakY, to: base, color: tint, alpha: 0.22)
         tint.setStroke()
         line.stroke()
         // 峰值：点一个小圈，标上数字（网页版也在峰上标「峰值 … 分钟」）
@@ -2011,7 +2090,7 @@ func makeHwTaskCard(_ hub: Hub) -> NSView {
             }
             var rows: [NSView] = []
             for m in top where m.tok > 0 {
-                rows.append(mBarRow(m.name, m.tok, first.tok,
+                rows.append(mWhoRow(m.name, m.tok, first.tok,
                                     right: mNum(m.tok) + " · \(Int(m.asks)) 轮"))
             }
             rows.append(tx("按 token 总量（\(mNum(tokAll)) · \(Int(moms.reduce(0) { $0 + $1.asks })) 轮）",
@@ -2028,9 +2107,8 @@ func makeHwTaskCard(_ hub: Hub) -> NSView {
             let top = moms.prefix(8)
             guard let first = top.first else { return (stat, rows) }
             for m in top where m.tok > 0 {
-                rows.append(mBarRow(m.name, m.tok, first.tok,
-                                    right: String(format: "%@%.1f", cur, m.tok * rate),
-                                    tint: T.accent))
+                rows.append(mWhoRow(m.name, m.tok, first.tok,
+                                    right: String(format: "%@%.1f", cur, m.tok * rate)))
             }
             rows.append(hairline())
             // 僵尸：在办（state=working）但 7 天没动 —— 这不是「还在做」，是「忘了收尾」
@@ -2264,7 +2342,7 @@ func makeHwTokCard(_ hub: Hub) -> NSView {
             let top = rows0.sorted { cjN($0, "total") > cjN($1, "total") }.prefix(5)
             let maxV = cjN(top.first ?? [:], "total")
             for r in top {
-                rows.append(mBarRow(cjS(r, "model", "—"), cjN(r, "total"), maxV,
+                rows.append(mWhoRow(cjS(r, "model", "—"), cjN(r, "total"), maxV,
                                     right: String(format: "¥%.0f · %@", cjN(r, "cost"),
                                                   mNum(cjN(r, "total")))))
             }
@@ -2405,9 +2483,9 @@ func makeHwPsecCard(_ hub: Hub) -> NSView {
         body.addArrangedSubview(tx(label, size: 10.5, weight: .semibold, color: T.text3))
         let maxV = rows.map { cjN($0, "avg_sec") }.max() ?? 1
         for r in rows.prefix(3) {
-            body.addArrangedSubview(mBarRow(cjS(r, key, cjS(r, "name", "—")),
+            body.addArrangedSubview(mWhoRow(cjS(r, key, cjS(r, "name", "—")),
                                             cjN(r, "avg_sec"), maxV,
-                                            right: mDur(cjN(r, "avg_sec")), tint: T.warn))
+                                            right: mDur(cjN(r, "avg_sec"))))
         }
     }
     return panel
@@ -2446,8 +2524,7 @@ func makeHwAgentCard(_ hub: Hub) -> NSView {
             case "prompts": right = "\(Int(v)) 条"
             default: right = mNum(v) + " token"
             }
-            rows.append(mBarRow(cjS(a, "name", "—"), v, maxV, right: right,
-                                tint: mode == "secs" ? T.warn : T.pri))
+            rows.append(mWhoRow(cjS(a, "name", "—"), v, maxV, right: right))
         }
         return ("\(list.count) 个", rows)
     }
@@ -2779,7 +2856,7 @@ func makeHwScreenCard(_ hub: Hub) -> NSView {
     body.addArrangedSubview(tx("今天用了 \(mDur(total))", size: 12, weight: .medium))
     let maxV = apps.map { $0.1 }.max() ?? 1
     for (name, sec) in apps.prefix(8) {
-        body.addArrangedSubview(mBarRow(name, sec, maxV, right: mDur(sec), tint: T.pri))
+        body.addArrangedSubview(mWhoRow(name, sec, maxV, right: mDur(sec)))
     }
     return panel
 }
@@ -3074,8 +3151,7 @@ func makeHwIndexCard(_ hub: Hub) -> NSView {
             }
             let bars = StackBars()
             bars.days = rowsD
-            bars.colors = [T.warn.withAlphaComponent(0.72), T.pri,
-                           T.pri.withAlphaComponent(0.45), T.text3.withAlphaComponent(0.55)]
+            bars.colors = ActTone.bars
             var rows: [NSView] = [mKpiRow([
                 mKpi("动作合计", mNum(sm.ask + sm.wr + sm.rd + sm.rn)),
                 mKpi("问", "\(Int(sm.ask))", tone: T.warn),
@@ -3084,10 +3160,10 @@ func makeHwIndexCard(_ hub: Hub) -> NSView {
                 mKpi("跑", "\(Int(sm.rn))", tone: T.text3),
             ])]
             rows.append(bars)
-            rows.append(mDotLegend([("问 · 我敲的每一轮", T.warn),
-                                    ("写 · 真落文件", T.pri),
-                                    ("读 · 翻文件查网页", T.pri.withAlphaComponent(0.45)),
-                                    ("跑 · 命令/子代理/技能", T.text3)]))
+            rows.append(mDotLegend([("问 · 我敲的每一轮", ActTone.ask),
+                                    ("写 · 真落文件", ActTone.write),
+                                    ("读 · 翻文件查网页", ActTone.read),
+                                    ("跑 · 命令/子代理/技能", ActTone.run)]))
             rows.append(tx("每天的动作次数（问 + 写 + 读 + 跑）；不是 token，也不是「产出」。",
                            size: 9.5, color: T.text3, lines: 2))
             return ("", rows)
@@ -3103,8 +3179,9 @@ func makeHwIndexCard(_ hub: Hub) -> NSView {
             for k in dayKeys { for (nm, sec) in byDay[k] ?? [] { sum[nm, default: 0] += sec } }
             let top = sum.filter { !AppClass.isAI($0.key) }
                 .sorted { $0.value > $1.value }.prefix(4).map { $0.key }
-            let pal = strataPalette()
-            let colors = top.enumerated().map { pal[$0.offset % pal.count] } + [T.text3.withAlphaComponent(0.5)]
+            // 应用身份色（Who）：Safari 在哪张卡都是那个蓝，VS Code 都是那个蓝 ——
+            // 原来给的是主题调色板，同一台机器上「Safari」今天紫明天蓝，认不出来。
+            let colors = top.map { Who.color($0) } + [T.text3.withAlphaComponent(0.5)]
             let rowsD = dayKeys.map { k -> StackBars.Day in
                 var m: [String: Double] = [:]
                 var other = 0.0
