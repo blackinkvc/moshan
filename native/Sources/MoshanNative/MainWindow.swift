@@ -17,6 +17,9 @@ final class MainViewController: NSViewController {
     private var railOpen = true
     /// 「在中台里面打开」的那层网页（见 InHubWeb.swift）
     private var webHost: InHubWebView?
+    /// 正在内嵌的是中台自己的哪一页（`?v=ops` / `?v=host`）：右栏要按它列卡。
+    /// 60 秒轮询会走 `render()`，那边不看这个就会把右栏刷回当前板的 17 条。
+    private var webPage: (name: String, ids: [String])?
     /// 当前占着内容区的原生插件页（nil = 板 / 网页）。右栏与顶栏按钮按它分派。
     private weak var currentPlugin: PluginPage?
     /// 最底下的壁纸层（外观设置里的「背景」）
@@ -286,6 +289,7 @@ final class MainViewController: NSViewController {
         webHost = nil
         sidebar.setShowsBack(false)
         currentPlugin = nil
+        webPage = nil
         board.setPluginMode(false)
         rail.render(store: store)
     }
@@ -294,8 +298,26 @@ final class MainViewController: NSViewController {
         sidebar.setShowsBack(true)
         currentPlugin = nil
         board.setPluginMode(false)
-        rail.render(store: store)
+        // 中台自己的页面（?v=ops / ?v=host）现在也是网页了：右栏照样列这一页的卡，
+        // 不能退回「当前板的 17 条」（那会在巡检页里写着「待办 / 记账」）。
+        webPage = Self.pageCards(url)
+        if let w = webPage {
+            rail.render(page: w.ids, name: w.name)
+        } else {
+            rail.render(store: store)
+        }
         ensureWebHost().show(url, title: title)
+    }
+
+    /// `?v=ops` / `?v=host` → (这一页叫什么, 它铺哪些卡)。别的 URL 返回 nil。
+    private static func pageCards(_ url: URL) -> (String, [String])? {
+        let v = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "v" })?.value ?? ""
+        switch v {
+        case "host": return ("Agent 监控", HostworkPage.pageIDs)
+        case "ops":  return ("系统巡检", InspectPage.pageIDs)
+        default:     return nil
+        }
     }
 
     /// 原生面板走同一条通道：同一块内容区、同一条顶栏，只是舞台里换成 AppKit 视图。
@@ -324,6 +346,32 @@ final class MainViewController: NSViewController {
 
     /// 自测用：点顶栏那颗「＋插件」（看面板是否真的摊开）
     func selfTestPlugins() { openPluginManager() }
+
+    /// 自测用：直接进 Agent 监控页（看芯片与图例）
+    func selfTestHostPage() {
+        let page = HostworkPage()
+        presentNative(page, title: "Agent 监控", subtitle: "本机 · agent 账本 / 流水",
+                      webFallback: nil, reload: { [weak page] in page?.reload() })
+        page.reload()
+    }
+
+    /// 自测用：按下某一颗芯片（合成鼠标点不到这些小组件）。
+    /// 走的是真正的回调，所以也顺带验了「换档 → 重画正文」这条链。
+    @discardableResult
+    func selfTestTapChip(_ key: String) -> Bool {
+        guard let p = currentPlugin else { return false }
+        return Self.walk(p) { v in
+            guard let c = v as? MChip, c.key == key else { return false }
+            c.onTap?(c.key)
+            return true
+        }
+    }
+
+    private static func walk(_ v: NSView, _ f: (NSView) -> Bool) -> Bool {
+        if f(v) { return true }
+        for s in v.subviews where walk(s, f) { return true }
+        return false
+    }
 
     /// 自测用：每张卡的手柄可见度
     func selfTestReport() -> String { board.debugGripReport() }
@@ -371,7 +419,9 @@ final class MainViewController: NSViewController {
         board.render(hub: hub, store: store)
         // 右栏跟着页面走：插件页开着就列这一页的卡，否则列当前板的卡。
         // 一直挂着板的 17 条，就等于告诉用户「巡检页也有待办和记账」。
-        if let p = currentPlugin { rail.render(plugin: p) } else { rail.render(store: store) }
+        if let p = currentPlugin { rail.render(plugin: p) }
+        else if let w = webPage { rail.render(page: w.ids, name: w.name) }
+        else { rail.render(store: store) }
         onHubChange?(hub.status.isOnline)
     }
 

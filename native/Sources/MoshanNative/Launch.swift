@@ -70,8 +70,7 @@ enum AppLauncher {
     //     WKWebView，关窗回工作台。2026-12-02 之前这里是 `NSWorkspace.open`，一点就跳浏览器
     //     （页面上还留「还是网页版，临时用浏览器打开」的提示），用户明确不要那样。
     static func present(_ app: AppEntry, _ url: URL, in window: NSWindow?) {
-        // 巡检 / Agent 监控 / 智能设备：数据本来就是 JSON，界面自己画。
-        // 这三页以前是「主窗里塞一张网页」，现在换成一页 AppKit，顶栏与左栏不变。
+        // 智能设备：数据本来就是 JSON，界面自己画（8778 是独立服务，页面上没有中台那份卡）。
         if let page = nativePage(app) {
             let cfg = MoshanConfig.load()
             let back: URL? = app.id == "devices"
@@ -111,10 +110,17 @@ enum AppLauncher {
     }
 
     /// 已经原生化过的插件页。加新的只加一条 case —— 分流、顶栏、兜底都自动接上。
+    ///
+    /// 2026-12-03 巡检 / Agent 监控退回网页版（用户原话「跟网页版一样，包括壁纸和 ui 按钮」）：
+    ///   · 这两页的「内容」本来就是工作台的 12 / 17 张卡，原生版只能一张张复刻；
+    ///     网页那边每加一个视图（母任务、合表、甘特…）原生就少一块，永远追不平。
+    ///   · 原生页画在白底上，没有壁纸；而壁纸、皮肤、强调色是 appearance.css 管的，
+    ///     只有网页里那套才真正跟网页版一致。
+    /// 所以 `?v=ops` / `?v=host` 重新走 `InHubWeb`（embed=1：收掉网页自己的左栏顶栏，
+    /// 外面这层原生左栏 / 顶栏照常留着）。原生实现留在 `PluginPages.swift` 里不删 ——
+    /// 断网、网页起不来时还能当兜底，将来也还能再切回来。
     static func nativePage(_ app: AppEntry) -> PluginPage? {
         switch app.id {
-        case "inspect":  return InspectPage()
-        case "hostwork": return HostworkPage()
         case "devices":  return DevicesPage()
         default:         return nil
         }

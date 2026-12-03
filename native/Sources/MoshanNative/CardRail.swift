@@ -117,6 +117,24 @@ final class CardRail: NSView {
         fadeIn()
     }
 
+    /// 中台自己的页面（`?v=ops` / `?v=host`）走网页内嵌时，右栏照样要列**这一页**的卡。
+    ///
+    /// 2026-12-03：巡检 / Agent 监控退回网页版之后，`render(plugin:)` 就用不上了
+    /// （没有那个页面对象），但这一列不能退回「当前板的 17 条」—— 那等于说
+    /// 巡检页里有「待办 / 记账 / 备忘」。卡名从 `CardCatalog` 取，跟网页版同一套中文名。
+    func render(page ids: [String], name: String) {
+        self.store = nil
+        editing = false
+        editButton.isHidden = true
+        editButton.title = "编辑"
+        countLabel.stringValue = "\(ids.count) 张"
+        clearStack()
+
+        append(cap("这一页 · \(name)"))
+        for id in ids { append(row(id: id, added: true)) }
+        fadeIn()
+    }
+
     func render(store: BoardStore) {
         self.store = store
         editButton.isHidden = false

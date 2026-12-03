@@ -1,0 +1,101 @@
+import AppKit
+
+// 前台应用归类 + 按周并账（2026-12-03）
+//
+// 「知识地层 / 知识指数」的 AI / 全部 / 非AI 三档里，非AI 那两档看的是系统
+// 「屏幕使用时间」里的前台应用；「全部」档要把人机两条账叠在一起。要叠，
+// 先得回答一个问题：**哪些应用本身就是在跟 AI 干活**。否则 WorkBuddy 的 8 小时
+// 会被算成「我在本地应用里待了 8 小时」，同一段时间数两遍。
+
+enum AppClass {
+    /// 名字包含即算 AI 应用。这份名单宁可短：多列一个浏览器，「人」的时间就被
+    /// 记成 AI 的了，而模型算力那侧的 token 账本来就有单独一份，不需要这里凑。
+    static let aiNames = [
+        "WorkBuddy", "TRAE", "ChatGPT", "Claude", "Cursor", "Codex", "Copilot",
+        "Windsurf", "Kimi", "Cherry", "Chatbox", "Msty", "Perplexity",
+        "豆包", "通义", "元宝", "DeepSeek", "文心",
+    ]
+
+    static func isAI(_ name: String) -> Bool {
+        aiNames.contains { name.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// 系统壳子，不是「我在用的应用」。
+    /// `loginwindow` 尤其要命：锁屏期间它一直在前台，一天的 12 小时能被记成
+    /// 「loginwindow 用了 12 小时」，把非AI 档整张图吃成一根灰柱。
+    static let noise = ["loginwindow", "UserNotificationCenter", "Notification Center",
+                        "Dock", "ControlCenter", "SystemUIServer", "WindowServer",
+                        "ScreenSaverEngine", "Spotlight", "WallpaperAgent",
+                        "System Events", "Universal Control", "CoreServicesUIAgent"]
+
+    static func isNoise(_ name: String) -> Bool {
+        noise.contains { name.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// 显示名收一收：「Visual Studio Code.app」→「Visual Studio Code」
+    static func tidy(_ name: String) -> String {
+        var s = name
+        if s.hasSuffix(".app") { s = String(s.dropLast(4)) }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// 把「2026-12-03」折到那一周的周一，用来对齐 `/api/pulse` 的 `weeks[].w`
+/// （服务端给的就是周一，两边必须同一把尺子，否则按周聚合会错位一整周）。
+enum WeekKey {
+    private static let fmt: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .current
+        return f
+    }()
+
+    static func monday(_ ymd: String) -> String {
+        guard let d = fmt.date(from: ymd) else { return ymd }
+        var cal = Calendar(identifier: .iso8601)
+        cal.timeZone = .current
+        cal.firstWeekday = 2
+        let start = cal.dateInterval(of: .weekOfYear, for: d)?.start ?? d
+        return fmt.string(from: start)
+    }
+}
+
+/// 一行前台应用账：某天某应用在前台的秒数
+struct AppDay {
+    var day: String
+    var name: String
+    var secs: Double
+}
+
+extension Hub {
+    /// 把 `/api/workstat?apps=1` 的 rows 摊平成（天 × 应用）。
+    /// 缺 `apps` 字段的行直接跳过 —— 那是 11-25 以前没有前台样本的日子。
+    var appDays: [AppDay] {
+        var out: [AppDay] = []
+        for r in cjA(workstatRaw["rows"]) {
+            let d = cjS(r, "d")
+            guard !d.isEmpty else { continue }
+            for (name, v) in cjD(r["apps"]) {
+                let secs = (v as? NSNumber)?.doubleValue ?? 0
+                let nm = AppClass.tidy(name)
+                if secs > 0, !AppClass.isNoise(nm) {
+                    out.append(AppDay(day: d, name: nm, secs: secs))
+                }
+            }
+        }
+        return out
+    }
+
+    /// 有前台账的日子有几个 —— 卡片脚注要说清楚「非AI 那侧只有几天」，
+    /// 不然用户会以为 90 天窗口里空着是画错了。只有系统壳子的日子不算。
+    var screenDayCount: Int {
+        var s: Set<String> = []
+        for r in cjA(workstatRaw["rows"]) {
+            let d = cjS(r, "d")
+            guard !d.isEmpty else { continue }
+            if cjD(r["apps"]).keys.contains(where: { !AppClass.isNoise($0) }) { s.insert(d) }
+        }
+        return s.count
+    }
+}
