@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-04d">
+<meta name="moshan-page" content="2026-12-04e">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -12763,8 +12763,14 @@ function renderHWKpi() {
   const diskSp = se.disk || [], memSp = se.mem || [];
   const lastOf = arr => { const x = arr[arr.length - 1]; return Array.isArray(x) ? x[1] : x; };
   if (diskSp.length > 2 || memSp.length > 2) {
+    // 卡头那排 chip 换了范围，这条曲线常常看着没变 —— 磁盘水位本来就平。
+    // 把首尾时间写在右上角，换档时至少这个标签会动，人也才知道真的重拉过。
+    const dd = x => String((Array.isArray(x) ? x[0] : x) || '');
+    const spanTxt = diskSp.length > 1
+      ? dd(diskSp[0]).slice(0, 5) + ' → ' + dd(diskSp[diskSp.length - 1]).slice(0, 5) + ' · '
+      : '';
     html += '<div class="hw-chart"><div class="cap"><span>机器走势（磁盘 / 内存）</span>'
-      + '<span>' + diskSp.length + ' 点</span></div>'
+      + '<span>' + spanTxt + diskSp.length + ' 点</span></div>'
       + '<div class="hw-legend"><span style="color:var(--pri)"><i></i>磁盘 '
       + Math.round((lastOf(diskSp) || 0) * 10) / 10 + '%</span>'
       + '<span style="color:var(--ok)"><i></i>内存 '

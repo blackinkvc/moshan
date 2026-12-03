@@ -552,8 +552,9 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
         fnum(round_n(proc.get("total_rss").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1024.0, 2)),
     );
 
-    let series_days = if days != 0 { days.max(1) } else { 7 };
-    let series = machine::snapshots(&ctx.library_dir, series_days);
+    // days = 0 是「全部」：直接交下去，由 snapshots 走「不设起点」那一路。
+    // 以前这里兜成 7 —— 于是 chip 点「全部」画的是「7 天」，两张图一模一样。
+    let series = machine::snapshots(&ctx.library_dir, days);
 
     let apps_v = apps_with_icons(
         &ctx.runtime_dir.join("_本机工作").join("图标"),

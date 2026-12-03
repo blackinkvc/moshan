@@ -310,54 +310,112 @@ pub fn load() -> Vec<Value> {
     }
 }
 
-/// `snapshots(days)`
+/// 走势图最多给这么多点：两端（网页 `<svg>` / 原生 `DualLine`）都按像素宽画，
+/// 再密就是一条糊掉的黑带，相邻两点差多少谁也看不出来。
+const SERIES_MAX: usize = 160;
+
+/// 解析时的行数上限。快照按 2 分钟一行、一天 720 行地涨，一年就是 26 万行
+/// （~70MB）；「全部」那档每 25 秒读一次，不设上限迟早把 IO 拖死。先用行级
+/// 粗抽样把输入压到 2 万行（≈27 天），再分桶 —— 桶只有 160 个，粗抽样看不出来。
+const SERIES_SCAN_MAX: usize = 20_000;
+
+/// `snapshots(days)`：机器水位历史。`days <= 0` = 全部历史。
+///
+/// 输出是**分桶均值**，不是抽样点。以前用 `step_by(ceil(n/160))` 抽稀：
+/// 行间隔 ~2 分钟、桶宽 ~80 分钟，等于每 40 行取一行 —— 既丢峰，又会跟采样
+/// 周期撞车（alias），于是「换成 30 天」看着跟 7 天一模一样。取均值才说得清
+/// 「这段时间水位大概多少」，横轴也才是真的跨度。
 pub fn snapshots(library: &Path, days: i64) -> Value {
     let path = sys_dir(library).join("机器").join("快照.jsonl");
     if !path.exists() {
         return json!({"disk": [], "mem": [], "load": [], "cpu": []});
     }
-    let since = (chrono::Local::now() - chrono::Duration::days(days))
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
-    let mut rows: Vec<Value> = Vec::new();
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        for ln in text.lines() {
-            if !ln.contains("\"at\"") {
+    // days <= 0 = 全部：不设起点。以前这里被调用方兜成 7 天，
+    // 于是「全部」和「7 天」画的是同一段。
+    let since: Option<String> = if days > 0 {
+        Some(
+            (chrono::Local::now() - chrono::Duration::days(days))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string(),
+        )
+    } else {
+        None
+    };
+
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return json!({"disk": [], "mem": [], "load": [], "cpu": []});
+    };
+
+    // 先挑行不解析：行首固定是 `{"at": "YYYY-MM-DD HH:MM:SS"`，时间戳正好落在
+    // 第 8..27 字节（`{"at": "` 是 8 个 ASCII 字节），直接按字节比（字典序 = 时间序），
+    // 比 serde 解析便宜一个量级。别数错下标：写成 9..28 会永远把整文件滤空 —— 而且
+    // 只在「全部」那一档不触发，看着像「只有全部是对的」。
+    let mut cand: Vec<&str> = Vec::new();
+    for ln in text.lines() {
+        if !ln.contains("\"at\"") {
+            continue;
+        }
+        if let Some(s) = &since {
+            if ln.len() >= 27 && &ln[8..27] < &s[..19] {
                 continue;
             }
-            if let Ok(d) = serde_json::from_str::<Value>(ln) {
-                let at = super::util::str_or(d.get("at"));
-                if at.as_str() >= since.as_str() {
-                    rows.push(d);
+        }
+        cand.push(ln);
+    }
+
+    let scan_step = std::cmp::max(1, (cand.len() + SERIES_SCAN_MAX - 1) / SERIES_SCAN_MAX);
+    let mut rows: Vec<Value> = Vec::with_capacity(cand.len() / scan_step + 1);
+    for ln in cand.iter().step_by(scan_step) {
+        if let Ok(d) = serde_json::from_str::<Value>(ln) {
+            rows.push(d);
+        }
+    }
+
+    let n = rows.len();
+    let mut picked: Vec<Value> = Vec::with_capacity(n.min(SERIES_MAX));
+    if n > 0 {
+        let want = n.min(SERIES_MAX);
+        for b in 0..want {
+            let lo = b * n / want;
+            let hi = (((b + 1) * n) / want).max(lo + 1).min(n);
+            let slice = &rows[lo..hi];
+            let avg = |k: &str| -> Value {
+                let (mut sum, mut cnt) = (0.0f64, 0usize);
+                for r in slice {
+                    if let Some(v) = r.get(k).and_then(|x| x.as_f64()) {
+                        sum += v;
+                        cnt += 1;
+                    }
                 }
-            }
+                if cnt == 0 {
+                    Value::Null
+                } else {
+                    fnum(round2(sum / cnt as f64))
+                }
+            };
+            // 时间戳用桶内最后一个点：最右那一桶的末点就是「现在」，
+            // 不然图的右端会停在上一个采样点，看着像不更新。
+            let last = slice.last().expect("slice 非空");
+            picked.push(json!({
+                "at": at_slice(last),
+                "disk_pct": avg("disk_pct"),
+                "mem_pct": avg("mem_pct"),
+                "load1": avg("load1"),
+            }));
         }
     }
-    // ceil(len/160)
-    let step = std::cmp::max(1, ((rows.len() as i64 + 159) / 160) as usize);
-    let mut picked: Vec<Value> = rows.iter().step_by(step).cloned().collect();
-    if !rows.is_empty() {
-        if let Some(last) = rows.last() {
-            let same = picked
-                .last()
-                .map(|p| p.get("at") == last.get("at") && p.get("disk_pct") == last.get("disk_pct"))
-                .unwrap_or(false);
-            if !same {
-                picked.push(last.clone());
-            }
-        }
-    }
+
     let disk: Vec<Value> = picked
         .iter()
-        .map(|r| json!([at_slice(r), r.get("disk_pct").cloned().unwrap_or(Value::Null)]))
+        .map(|r| json!([r.get("at").cloned(), r.get("disk_pct").cloned()]))
         .collect();
     let mem: Vec<Value> = picked
         .iter()
-        .map(|r| json!([at_slice(r), r.get("mem_pct").cloned().unwrap_or(Value::Null)]))
+        .map(|r| json!([r.get("at").cloned(), r.get("mem_pct").cloned()]))
         .collect();
     let load: Vec<Value> = picked
         .iter()
-        .map(|r| json!([at_slice(r), r.get("load1").cloned().unwrap_or(Value::Null)]))
+        .map(|r| json!([r.get("at").cloned(), r.get("load1").cloned()]))
         .collect();
     let cpus = rows.last().and_then(|r| r.get("cpus").cloned()).unwrap_or(Value::Null);
     json!({"disk": disk, "mem": mem, "load": load, "cpus": cpus})
