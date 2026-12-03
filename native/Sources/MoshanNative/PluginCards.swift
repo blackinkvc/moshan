@@ -94,9 +94,15 @@ private func mDotLegend(_ items: [(String, NSColor)], spacing: CGFloat = 10) -> 
             d.widthAnchor.constraint(equalToConstant: 8),
             d.heightAnchor.constraint(equalToConstant: 8),
         ])
-        return hstack([d, tx(name, size: 9, color: T.text3)], spacing: 4)
+        let label = tx(name, size: 9, color: T.text3)
+        // NSTextField 默认横向可拉长，`NSStackView.fill` 会把多出来的宽度塞给
+        // 第一个标签 —— 看上去就是「问」孤零零在左、写读跑被甩到最右边。
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return hstack([d, label], spacing: 4)
     }
-    return hstack(dots, spacing: spacing)
+    // 尾部留一个弹簧，多出来的宽度由它吃掉，整排靠左
+    return hstack(dots + [spacer()], spacing: spacing)
 }
 
 /// 「名字 —— 值」一行，可带状态点
@@ -736,7 +742,7 @@ func makeHwMemDayCard(_ hub: Hub) -> NSView {
 final class PulseLine: NSView {
     var values: [(String, Double)] = []
     var tint: NSColor = T.pri
-    var height: CGFloat = 74
+    var height: CGFloat = 96
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
@@ -753,14 +759,19 @@ final class PulseLine: NSView {
             NSPoint(x: n > 1 ? CGFloat(i) * step : bounds.midX,
                     y: base - CGFloat(values[i].1 / maxV) * (base - 6))
         }
-        // 面积
+        // 面积：上浓下淡的渐变，比一层平铺的淡色更像「量」
         let area = NSBezierPath()
         area.move(to: NSPoint(x: pt(0).x, y: base))
         for i in 0..<n { area.line(to: pt(i)) }
         area.line(to: NSPoint(x: pt(n - 1).x, y: base))
         area.close()
-        tint.withAlphaComponent(0.16).setFill()
-        area.fill()
+        if let g = NSGradient(starting: tint.withAlphaComponent(0.26),
+                              ending: tint.withAlphaComponent(0.02)) {
+            g.draw(in: area, angle: -90)
+        } else {
+            tint.withAlphaComponent(0.16).setFill()
+            area.fill()
+        }
         // 折线
         let line = NSBezierPath()
         line.lineWidth = 1.6
@@ -769,6 +780,22 @@ final class PulseLine: NSView {
         for i in 1..<n { line.line(to: pt(i)) }
         tint.setStroke()
         line.stroke()
+        // 峰值：点一个小圈，标上数字（网页版也在峰上标「峰值 … 分钟」）
+        if let pi = values.indices.max(by: { values[$0].1 < values[$1].1 }), values[pi].1 > 0 {
+            let p = pt(pi)
+            tint.withAlphaComponent(0.18).setFill()
+            NSBezierPath(ovalIn: NSRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)).fill()
+            tint.setFill()
+            NSBezierPath(ovalIn: NSRect(x: p.x - 2.2, y: p.y - 2.2,
+                                        width: 4.4, height: 4.4)).fill()
+            let pa: [NSAttributedString.Key: Any] = [.font: T.font(8.5),
+                                                     .foregroundColor: T.text3]
+            let s = "峰值 \(mNum(values[pi].1))" as NSString
+            let w = s.size(withAttributes: pa).width
+            // 峰靠右就把字摆到点的左边，别被卡片边切掉
+            let lx = p.x + w + 14 > bounds.width ? p.x - w - 6 : p.x + 6
+            s.draw(at: NSPoint(x: lx, y: max(0, p.y - 11)), withAttributes: pa)
+        }
         // 末点
         let d = pt(n - 1)
         let dot = NSBezierPath(ovalIn: NSRect(x: d.x - 2.4, y: d.y - 2.4, width: 4.8, height: 4.8))
@@ -789,34 +816,59 @@ final class HourHeat: NSView {
     var tint: NSColor = T.pri
     private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
     private let rowH: CGFloat = 14
+    private let labelW: CGFloat = 15
+    private let gap: CGFloat = 1.5
+    /// 格子边长（正方形）。宽度决定它，高度 = 7 行 × 边长，两者一起走。
+    private var side: CGFloat = 10
+    private var wantH: CGFloat = 70
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: rowH * 7)
+        NSSize(width: NSView.noIntrinsicMetric, height: wantH)
+    }
+
+    override func layout() {
+        super.layout()
+        guard bounds.width > labelW + 40 else { return }
+        // 24 个钟点摊满卡宽：一格多宽，格子就多大（上限 20，再大就成色块墙了）
+        let s = min(20, max(6, (bounds.width - labelW - gap * 23) / 24))
+        let want = s * 7 + gap * 6
+        if abs(s - side) > 0.5 || abs(want - wantH) > 0.5 {
+            side = s
+            wantH = want
+            invalidateIntrinsicContentSize()
+            needsDisplay = true
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard values.count == 168 else { return }
         let maxV = max(1, values.max() ?? 0)
-        let labelW: CGFloat = 15
-        let gap: CGFloat = 1.5
-        let cw = max(2, (bounds.width - labelW - gap * 23) / 24)
+        // 列宽可能比格子宽（格子被上限卡住时）：居中摆，别让 24 列歪在左边
+        let span = CGFloat(24) * side + gap * 23
+        let x0 = labelW + max(0, (bounds.width - labelW - span) / 2)
         for w in 0..<7 {
-            let y = CGFloat(w) * (rowH - 1)
+            let y = CGFloat(w) * (side + gap)
             let attr: [NSAttributedString.Key: Any] = [
                 .font: T.font(8), .foregroundColor: T.text3,
             ]
             NSAttributedString(string: weekdays[w], attributes: attr)
-                .draw(at: NSPoint(x: 0, y: y + 2))
+                .draw(at: NSPoint(x: 0, y: y + (side - 9) / 2))
             for h in 0..<24 {
                 let v = values[w * 24 + h]
                 // 开方压过：不然最忙那格独亮，其余全是一片淡
                 let a: CGFloat = v <= 0 ? 0.06
                     : min(0.95, 0.14 + pow(CGFloat(v / maxV), 0.42) * 0.82)
                 tint.withAlphaComponent(a).setFill()
-                let r = NSRect(x: labelW + CGFloat(h) * (cw + gap), y: y,
-                               width: cw, height: rowH - 2.5)
-                NSBezierPath(roundedRect: r, xRadius: 1.5, yRadius: 1.5).fill()
+                let r = NSRect(x: x0 + CGFloat(h) * (side + gap), y: y,
+                               width: side, height: side)
+                NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
             }
         }
     }
@@ -1162,13 +1214,17 @@ final class DayMatrix: NSView {
     var today = ""
     var rowH: CGFloat = 16
     var showAxis = true
+    /// >0 时格子画**正方形**（边长就是这个值），横向按列宽居中。
+    /// 热图必须这样：整行宽摊 30 天，一格 30×13 看着像根横条，不像「一格一天」。
+    var square: CGFloat = 0
     private let nameW: CGFloat = 92
     private let totW: CGFloat = 44
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric,
-               height: 14 + CGFloat(max(1, rows.count)) * rowH)
+        let step = square > 0 ? square + 3 : rowH
+        return NSSize(width: NSView.noIntrinsicMetric,
+                      height: 14 + CGFloat(max(1, rows.count)) * step)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1179,6 +1235,10 @@ final class DayMatrix: NSView {
         let x0 = nameW
         let wAll = max(10, bounds.width - nameW - totW - 4)
         let cw = wAll / CGFloat(days.count)
+        // 正方形模式：格子边长固定，列宽可能比它宽（30 天摊满整行就是这样），
+        // 那就把格子摆在列中央 —— 日期对得上，也不会拉成条。
+        let side = square > 0 ? min(square, max(3, cw - 1)) : cw - 0.9
+        let stepH = square > 0 ? square + 3 : rowH
         if showAxis {
             let step = days.count <= 16 ? 1 : (days.count <= 40 ? 5 : 10)
             var i = 0
@@ -1195,11 +1255,11 @@ final class DayMatrix: NSView {
         let nmStyle = NSMutableParagraphStyle()
         nmStyle.lineBreakMode = .byTruncatingTail
         for (ri, r) in rows.enumerated() {
-            let y = 14 + CGFloat(ri) * rowH
+            let y = 14 + CGFloat(ri) * stepH
             let na: [NSAttributedString.Key: Any] = [
                 .font: T.font(9.5), .foregroundColor: T.text2, .paragraphStyle: nmStyle,
             ]
-            (r.name as NSString).draw(in: NSRect(x: 0, y: y + (rowH - 12) / 2,
+            (r.name as NSString).draw(in: NSRect(x: 0, y: y + (stepH - 12) / 2,
                                                  width: nameW - 8, height: 12),
                                       withAttributes: na)
             for (i, d) in days.enumerated() {
@@ -1212,20 +1272,20 @@ final class DayMatrix: NSView {
                     // 动过但没 token 账（TRAE 那种）：浅灰，不冒充精确的量
                     c = T.text3.withAlphaComponent(0.22)
                 }
-                let x = x0 + CGFloat(i) * cw
+                let cx = x0 + CGFloat(i) * cw + (cw - side) / 2
+                let cy = y + (stepH - side) / 2
                 if let c {
                     c.setFill()
-                    NSBezierPath(roundedRect: NSRect(x: x, y: y + 2,
-                                                     width: max(1, cw - 0.9),
-                                                     height: rowH - 6),
-                                 xRadius: 1.5, yRadius: 1.5).fill()
+                    NSBezierPath(roundedRect: NSRect(x: cx, y: cy, width: max(1, side),
+                                                     height: max(1, side)),
+                                 xRadius: 2, yRadius: 2).fill()
                 }
                 if d == today && (v > 0 || act > 0) {
                     T.text3.withAlphaComponent(0.55).setStroke()
-                    let p = NSBezierPath(roundedRect: NSRect(x: x + 0.5, y: y + 2.5,
-                                                             width: max(1, cw - 1.9),
-                                                             height: rowH - 7),
-                                         xRadius: 1.5, yRadius: 1.5)
+                    let p = NSBezierPath(roundedRect: NSRect(x: cx + 0.5, y: cy + 0.5,
+                                                             width: max(1, side - 1),
+                                                             height: max(1, side - 1)),
+                                         xRadius: 2, yRadius: 2)
                     p.lineWidth = 1
                     p.stroke()
                 }
@@ -1234,7 +1294,7 @@ final class DayMatrix: NSView {
                                                      .foregroundColor: T.text3]
             let s = (r.tok > 0 ? mNum(r.tok) : "—") as NSString
             let w = s.size(withAttributes: sa).width
-            s.draw(at: NSPoint(x: bounds.width - w, y: y + (rowH - 11) / 2),
+            s.draw(at: NSPoint(x: bounds.width - w, y: y + (stepH - 11) / 2),
                    withAttributes: sa)
         }
     }
@@ -1310,6 +1370,7 @@ func makeHwTaskCard(_ hub: Hub) -> NSView {
             m.days = dayList
             m.today = today
             m.rowH = 13
+            m.square = 13          // 一格一天，就该是方块；宽扁的条读不出「天」
             m.showAxis = false
             m.rows = moms.prefix(9).map {
                 DayMatrix.Row(name: $0.name, tok: $0.tok, tokDay: $0.tokDay, act: $0.act)
@@ -1937,12 +1998,18 @@ final class CalHeat: NSView {
         NSSize(width: NSView.noIntrinsicMetric, height: wantH)
     }
 
+    /// 格子边长：按卡宽把 26 周摊满，不再卡 16 —— 卡宽 660 时一周一格 25 点，
+    /// 7 行就是 180 高，一屏能看全 180 天，也才看得清「这周在忙还是空」。
+    private func sideFor(_ width: CGFloat, _ cols: Int) -> CGFloat {
+        let byW = (width - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        return max(4, min(byW, 26))
+    }
+
     override func layout() {
         super.layout()
         guard !cells.isEmpty, bounds.width > 40 else { return }
         let cols = max(1, (cells.count + 6) / rows + 1)
-        let byW = (bounds.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let side = max(4, min(byW, 16))          // 方格子，最大 16
+        let side = sideFor(bounds.width, cols)
         let want = side * CGFloat(rows) + gap * CGFloat(rows - 1)
         if abs(want - wantH) > 0.5 {
             wantH = want
@@ -1960,11 +2027,10 @@ final class CalHeat: NSView {
         }
         let n = lead + cells.count
         let cols = max(1, (n + rows - 1) / rows)
-        // 格子画成**方的**：按宽高两个方向算一遍，取小的那个。
-        // 只按宽度摊的话，26 周的格子会变成 25×6 的横条，整块看着像斑马线。
-        let byW = (bounds.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
-        let byH = (bounds.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
-        let side = max(3, min(byW, byH))
+        // 格子画成**方的**：边长由列宽定，高度跟着它走。
+        // 以前还要跟 `byH` 取小，结果卡片高一点矮一点就把格子压成横条 ——
+        // 现在高度是 `wantH` 反过来算出来的，格子永远是方的。
+        let side = sideFor(bounds.width, cols)
         let usedW = side * CGFloat(cols) + gap * CGFloat(cols - 1)
         let x0 = max(0, (bounds.width - usedW) / 2)
         let usedH = side * CGFloat(rows) + gap * CGFloat(rows - 1)
@@ -2135,7 +2201,7 @@ func makeHwTimeCard(_ hub: Hub) -> NSView {
         let line = PulseLine()
         line.values = win.map { (mShort(cjS($0, "d")), cjN($0, "act")) }
         rows.append(line)
-        rows.append(tx("柱状是每天的投入分钟；末点是今天。", size: 9.5, color: T.text3))
+        rows.append(tx("曲线是每天的投入分钟 · 圈起来的是峰值 · 最右的圆点是今天", size: 9.5, color: T.text3))
         return ("", rows)
     }
 }
@@ -2262,7 +2328,8 @@ func makeHwStratCard(_ hub: Hub) -> NSView {
             for (i, nm) in top.enumerated() { colorOf[nm] = palette[i % palette.count] }
             colorOf["其他"] = T.text3.withAlphaComponent(0.5)
             rowsV.colorOf = colorOf
-            rowsV.weeks = winW.map { w in
+            var built: [(String, Bool, [(String, Double)])] = []
+            for w in winW {
                 let k = cjS(w, "w")
                 var m: [String: Double] = [:]
                 var other = 0.0
@@ -2273,14 +2340,22 @@ func makeHwStratCard(_ hub: Hub) -> NSView {
                 if other > 0 { m["其他"] = other }
                 let mins = m.mapValues { $0 / 60 }
                 totalMin += mins.values.reduce(0, +)
-                return StrataRows.Week(label: mShort(k), now: k == nowW,
-                                       segs: mins.map { ($0.key, $0.value) })
+                built.append((k, k == nowW, mins.map { ($0.key, $0.value) }))
             }
+            // 系统「屏幕使用时间」只留四周，再往前是空的。空行留给用户看，比缺行
+            // 更容易被当成画坏了 —— 干脆只留有账的周，脚注说清留了几周。
+            let kept = built.filter { $0.2.reduce(0) { $0 + $1.1 } > 0 }
+            guard !kept.isEmpty else {
+                return ("", [mEmpty("这个窗口里没有前台应用账 —— 屏幕使用时间只留四周")])
+            }
+            rowsV.rowH = max(7, min(18, 170 / CGFloat(kept.count)))
+            rowsV.weeks = kept.map { StrataRows.Week(label: mShort($0.0), now: $0.1, segs: $0.2) }
             var rows: [NSView] = [rowsV]
             rows.append(mDotLegend(top.map { ($0, colorOf[$0] ?? T.pri) }
                                    + [("其他", colorOf["其他"] ?? T.text3)]))
-            rows.append(tx("合计 \(mDur(totalMin * 60)) 前台 · 前 4 个应用 + 其他 · "
-                           + "段长按 √分钟归一。\(screensBlockNote(screens))",
+            rows.append(tx("合计 \(mDur(totalMin * 60)) 前台 · 前 4 个应用 + 其他 · 段长按 √分钟归一。"
+                           + (kept.count < built.count ? "窗口内只有 \(kept.count) 周有账。" : "")
+                           + screensBlockNote(screens),
                            size: 9.5, color: T.text3, lines: 3))
             return ("", rows)
         }
@@ -2294,7 +2369,8 @@ func makeHwStratCard(_ hub: Hub) -> NSView {
         for (i, nm) in top3.enumerated() { colorOf[nm] = palette[(i + 1) % palette.count] }
         colorOf["其他"] = T.text3.withAlphaComponent(0.5)
         rowsV.colorOf = colorOf
-        rowsV.weeks = winW.map { w in
+        var built: [(String, Bool, [(String, Double)])] = []
+        for w in winW {
             let k = cjS(w, "w")
             var segs: [(String, Double)] = []
             let act = cjN(w, "act") / 60
@@ -2306,14 +2382,21 @@ func makeHwStratCard(_ hub: Hub) -> NSView {
             }
             if other > 0 { segs.append(("其他", other / 60)) }
             totalMin += segs.reduce(0) { $0 + $1.1 }
-            return StrataRows.Week(label: mShort(k), now: k == nowW, segs: segs)
+            built.append((k, k == nowW, segs))
         }
+        let kept = built.filter { $0.2.reduce(0) { $0 + $1.1 } > 0 }
+        guard !kept.isEmpty else {
+            return ("", [mEmpty("这个窗口里没有前台应用账 —— 屏幕使用时间只留四周")])
+        }
+        rowsV.rowH = max(7, min(18, 170 / CGFloat(kept.count)))
+        rowsV.weeks = kept.map { StrataRows.Week(label: mShort($0.0), now: $0.1, segs: $0.2) }
         var rows: [NSView] = [rowsV]
         rows.append(mDotLegend([("AI 活跃", T.pri)]
                                + top3.map { ($0, colorOf[$0] ?? T.pri) }
                                + [("其他", colorOf["其他"] ?? T.text3)]))
         rows.append(tx("合计 \(mDur(totalMin * 60)) · AI 活跃分钟 + 本地前台分钟。"
-                       + "\(screensBlockNote(screens))",
+                       + (kept.count < built.count ? "窗口内只有 \(kept.count) 周有前台账。" : "")
+                       + screensBlockNote(screens),
                        size: 9.5, color: T.text3, lines: 3))
         return ("", rows)
     }
@@ -2324,7 +2407,7 @@ private func screensBlockNote(_ screens: Int) -> String {
     if screens == 0 {
         return "前台账还没有：需要给 MoshanNative.app 开「完全磁盘访问」。"
     }
-    return "前台账只有 \(screens) 天，更早的补不到。"
+    return "前台账 \(screens) 天 —— 系统「屏幕使用时间」只留最近四周，更早的是本机采样补的。"
 }
 
 func strataPalette() -> [NSColor] {
