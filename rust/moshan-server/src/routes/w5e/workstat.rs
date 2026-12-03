@@ -1358,6 +1358,11 @@ fn with_screen(days_map: &mut Map<String, Value>, sc: &Value, since_day: &str) {
             let rec = day_rec(days_map, d);
             set_f(rec, "human", py_round1(total));
             rec.insert("has".into(), json!(1));
+            // 打个戳：这一天的前台数来自本次系统库读数。
+            // absorb 的 max_merge 会把历史上被采样器灌高的 human 永久固化
+            // （12-03 那天 64260 = 锁屏 13.9 小时，系统库真值只有 22268），
+            // 有戳的字段才允许被改写而不是取 max。
+            rec.insert("hs".into(), json!(1));
             let mut apps: Map<String, Value> = Map::new();
             if let Some(Value::Object(a)) = row.get("apps") {
                 for (b, secs) in a {
@@ -1550,7 +1555,19 @@ fn absorb(ctx: &Ctx, new_days: &Map<String, Value>, force: bool) -> Map<String, 
     }
     for (d, rec) in new_days.iter() {
         let merged = match arch.days.get(d) {
-            Some(old) if !force => max_merge(old, rec),
+            Some(old) if !force => {
+                let mut m = max_merge(old, rec);
+                if rec.get("hs").is_some() {
+                    if let Value::Object(map) = &mut m {
+                        for k in ["human", "apps", "hs"] {
+                            if let Some(v) = rec.get(k) {
+                                map.insert(k.to_string(), v.clone());
+                            }
+                        }
+                    }
+                }
+                m
+            }
             _ => rec.clone(),
         };
         arch.days.insert(d.clone(), merged);
