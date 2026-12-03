@@ -185,6 +185,10 @@ pub fn sample_once() -> Value {
 
     let mut cpu_now: HashMap<String, f64> = HashMap::new();
     let mut rss: HashMap<String, f64> = HashMap::new();
+    // 内存口径：phys_footprint（活动监视器「内存」列就是它），读不到才退回 RSS。
+    // 2026-12-03 实测 WorkBuddy Helper (Renderer) RSS 986MB / footprint 3402MB ——
+    // 拿 RSS 顶，卡片显示 986 而活动监视器显示 3.19GB，用户一眼看出不对。
+    let mut mem: HashMap<String, f64> = HashMap::new();
     let mut paths: HashMap<String, String> = HashMap::new();
     let mut owners: HashMap<String, Vec<&'static str>> = HashMap::new();
     let mut starts: HashMap<String, f64> = HashMap::new();
@@ -212,10 +216,16 @@ pub fn sample_once() -> Value {
         *pids_by.entry(key.clone()).or_insert(0) += 1;
         pid_group.insert(pid.to_string(), key.clone());
 
-        if let Some((r, w, e)) = platform::proc_rusage(*pid) {
+        if let Some((foot, r, w, e)) = platform::proc_rusage(*pid) {
             *io_r.entry(key.clone()).or_insert(0.0) += r as f64;
             *io_w.entry(key.clone()).or_insert(0.0) += w as f64;
             *nj.entry(key.clone()).or_insert(0.0) += e as f64;
+            // footprint 读得到就用它（含压缩页 / IOKit / 共享的 dirty 页）；
+            // 读不到或别的平台给了 0，退回 RSS —— 不拿 0 充数。
+            let fb = if foot > 0 { foot } else { rss_b };
+            *mem.entry(key.clone()).or_insert(0.0) += fb as f64;
+        } else {
+            *mem.entry(key.clone()).or_insert(0.0) += rss_b as f64;
         }
         if !path.is_empty() && !paths.contains_key(&key) {
             paths.insert(key.clone(), path.clone());
@@ -291,7 +301,7 @@ pub fn sample_once() -> Value {
         m.insert("cpu".into(), fnum(round_n(pct, 1)));
         m.insert("cpu_s".into(), fnum(round_n(*tot, 1)));
         m.insert("cores".into(), fnum(round_n(pct / 100.0, 2)));
-        m.insert("mem".into(), fnum(round_n(rss.get(key).copied().unwrap_or(0.0) / 1048576.0, 1)));
+        m.insert("mem".into(), fnum(round_n(mem.get(key).copied().unwrap_or(0.0) / 1048576.0, 1)));
         m.insert("dread".into(), fnum(round_n(dr, 1)));
         m.insert("dwrite".into(), fnum(round_n(dw, 1)));
         m.insert(
@@ -346,10 +356,9 @@ pub fn sample_once() -> Value {
         apps.iter().filter_map(|a| a.get("cpu").and_then(|v| v.as_f64())).sum::<f64>() / cpus,
         1,
     );
-    let total_rss = round_n(
-        apps.iter().filter_map(|a| a.get("mem").and_then(|v| v.as_f64())).sum::<f64>(),
-        1,
-    );
+    // 「进程占」这一栏仍用 RSS 相加：footprint 会把共享页在每个进程里各记一遍，
+    // 16GB 的机器能加出 22.9GB，比 0 更误导。逐进程排行才用 footprint。
+    let total_rss = round_n(rss.values().sum::<f64>() / 1048576.0, 1);
     let true_pct = cpu_true();
     let rec = PState {
         at: round_n(now, 1),
@@ -434,6 +443,11 @@ fn load_proc_history() {
             continue;
         }
         let Ok(d) = serde_json::from_str::<Value>(ln) else { continue };
+        // 口径切换（mv < 2）之前的行整条跳过：里面存的是 RSS，回灌到「内存」维度
+        // 会在切换点画出一个 2~3 倍的假台阶，看着像内存突然暴涨。
+        if d.get("mv").and_then(|v| v.as_i64()).unwrap_or(0) < 2 {
+            continue;
+        }
         let ts = match chrono::NaiveDateTime::parse_from_str(
             str_or(d.get("at")).get(..19).unwrap_or(""),
             "%Y-%m-%d %H:%M:%S",
@@ -542,6 +556,9 @@ fn dump_procs(rec: &PState) {
         serde_json::to_string(&json!({
             "at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             "cpu_pct": super::util::fnum(rec.cpu_pct),
+            // 内存口径版本：2 = phys_footprint（2026-12-03 起）。回灌时低于 2 的行
+            // 整条跳过 —— 老行存的是 RSS，混进曲线会在切换点画出一个假台阶。
+            "mv": 2,
             "top": top,
             "terms": terms,
         }))

@@ -980,12 +980,15 @@ def read_proc(pid: int) -> dict | None:
 # ---- 逐进程的磁盘读写 / 能耗：proc_pid_rusage ----
 # 活动监视器那几列（磁盘写入、能耗影响）用的就是这份数据，只是它没走 ps。
 # rusage_info_v6 的结构：uuid 占 16 字节，之后是 53 个 uint64，其中
+#   [6]  ri_resident_size（= RSS，跟 taskinfo 那个一样）
+#   [7]  ri_phys_footprint ← 活动监视器「内存」列用的就是它
 #   [16] diskio_bytesread  [17] diskio_byteswritten  [40] energy_nj
-# 三个都是**累计值**（进程出生到现在），"此刻多快"得采样线程自己差分。
-# 读不到（别人的进程 / 老系统）就整条返回 None，不填 0 假装「它没吃资源」。
+# 除 resident / footprint 外都是**累计值**（进程出生到现在），"此刻多快"得采样
+# 线程自己差分。读不到（别人的进程 / 老系统）就整条返回 None，不填 0 假装
+# 「它没吃资源」。
 _RUSAGE_V6 = 6
 _RUSAGE_BUF = ctypes.create_string_buffer(8192)
-_IO_READ, _IO_WRITE, _NJ = 16, 17, 40
+_FOOT, _IO_READ, _IO_WRITE, _NJ = 7, 16, 17, 40
 
 
 def proc_rusage(pid: int) -> dict | None:
@@ -997,7 +1000,8 @@ def proc_rusage(pid: int) -> dict | None:
         if lp.proc_pid_rusage(pid, _RUSAGE_V6, _RUSAGE_BUF) != 0:
             return None
         v = struct.unpack_from("<53Q", _RUSAGE_BUF.raw, 16)
-        return {"dread": v[_IO_READ], "dwrite": v[_IO_WRITE], "nj": v[_NJ]}
+        return {"foot": v[_FOOT], "dread": v[_IO_READ],
+                "dwrite": v[_IO_WRITE], "nj": v[_NJ]}
     except (OSError, AttributeError, ValueError):
         return None
 
@@ -1298,7 +1302,9 @@ def _sample_procs_win() -> dict:
             pass
         mi = info.get("memory_info")
         if mi is not None:
-            g["mem"] += float(getattr(mi, "rss", 0)) / 1048576.0
+            # Windows 任务管理器的「内存」是专用工作集（private），不是 rss；
+            # macOS 上 psutil 的 private 就是 phys_footprint。都优先它，缺了才退 rss。
+            g["mem"] += float(getattr(mi, "private", 0) or getattr(mi, "rss", 0)) / 1048576.0
         g["pids"] += 1
         if not g["path"] and exe:
             g["path"] = exe
@@ -1368,6 +1374,10 @@ def sample_procs() -> dict:
     pids = list_pids()
     cpu_now: dict[str, float] = {}
     rss: dict[str, float] = {}
+    # 内存口径：phys_footprint（活动监视器「内存」列就是它），读不到才退回 RSS。
+    # 2026-12-03 实测 WorkBuddy Helper (Renderer) RSS 986MB / footprint 3402MB ——
+    # 拿 RSS 顶，卡片显示 986 而活动监视器显示 3.19GB，用户一眼看出不对。
+    mem: dict[str, float] = {}
     paths: dict[str, str] = {}
     owners: dict[str, set[str]] = {}
     starts: dict[str, float] = {}
@@ -1389,6 +1399,10 @@ def sample_procs() -> dict:
             io_r[key] = io_r.get(key, 0.0) + ru["dread"]
             io_w[key] = io_w.get(key, 0.0) + ru["dwrite"]
             nj[key] = nj.get(key, 0.0) + ru["nj"]
+            # footprint 读得到（含压缩页 / IOKit / 共享的 dirty 页）；读不到退回 RSS
+            mem[key] = mem.get(key, 0.0) + (ru["foot"] or d["rss"])
+        else:
+            mem[key] = mem.get(key, 0.0) + d["rss"]
         if d["path"] and key not in paths:
             paths[key] = d["path"]
         hit = owners.setdefault(key, set())
@@ -1426,7 +1440,7 @@ def sample_procs() -> dict:
             "cpu": round(pct, 1),
             "cpu_s": round(tot, 1),
             "cores": round(pct / 100, 2),
-            "mem": round(rss.get(key, 0) / 1048576.0, 1),
+            "mem": round(mem.get(key, 0) / 1048576.0, 1),
             "dread": round(dr, 1),
             "dwrite": round(dw, 1),
             "net": round((nr[0] + nr[1]) if nr else 0.0, 1),
@@ -1449,7 +1463,9 @@ def sample_procs() -> dict:
     total_pct = round(sum(a["cpu"] for a in apps) / cpus, 1)     # 折算成整机百分比
     rec = {"at": round(now, 1), "apps": apps,
            "cpu_pct": total_pct, "cpu_true": cpu_true(), "cpu_ready": _cpu_ready,
-           "total_rss": round(sum(a["mem"] for a in apps), 1)}
+           # 「进程占」这一栏仍用 RSS 相加：footprint 会把共享页在每个进程里各记
+           # 一遍，16GB 的机器能加出 22.9GB，比 0 更误导。逐进程排行才用 footprint。
+           "total_rss": round(sum(rss.values()) / 1048576.0, 1)}
     with _proc_lock:
         _PROC.update(rec)
         # 每个进程一行六个数：[CPU%、内存MB、磁盘写Bps、磁盘读Bps、网络Bps、瓦]
