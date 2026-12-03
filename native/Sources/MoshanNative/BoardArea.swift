@@ -407,6 +407,10 @@ final class BoardArea: NSView {
         pluginMode = on
         row2View.isHidden = on
         addTile?.isHidden = on
+        // 卡片区收起来：插件页那一层现在是**透明**的（要露出主窗最底下的壁纸），
+        // 底下这排工作台卡片不藏起来就会从缝里透出来 —— 两层卡片叠在一起。
+        // 顶栏（问候 / 日期 / 那排图标）照旧留着，它是常驻的。
+        scroll.isHidden = on
         if on && adjusting { toggleAdjust() }
         sizeTile?.toolTip = on ? "调整这一页的卡片大小（拖四边四角）"
                                : "调整卡片大小（拖动卡片右下角）"

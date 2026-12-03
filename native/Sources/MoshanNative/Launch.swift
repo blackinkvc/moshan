@@ -111,16 +111,18 @@ enum AppLauncher {
 
     /// 已经原生化过的插件页。加新的只加一条 case —— 分流、顶栏、兜底都自动接上。
     ///
-    /// 2026-12-03 巡检 / Agent 监控退回网页版（用户原话「跟网页版一样，包括壁纸和 ui 按钮」）：
-    ///   · 这两页的「内容」本来就是工作台的 12 / 17 张卡，原生版只能一张张复刻；
-    ///     网页那边每加一个视图（母任务、合表、甘特…）原生就少一块，永远追不平。
-    ///   · 原生页画在白底上，没有壁纸；而壁纸、皮肤、强调色是 appearance.css 管的，
-    ///     只有网页里那套才真正跟网页版一致。
-    /// 所以 `?v=ops` / `?v=host` 重新走 `InHubWeb`（embed=1：收掉网页自己的左栏顶栏，
-    /// 外面这层原生左栏 / 顶栏照常留着）。原生实现留在 `PluginPages.swift` 里不删 ——
-    /// 断网、网页起不来时还能当兜底，将来也还能再切回来。
+    /// 2026-12-03 晚：巡检 / Agent 监控**回到原生**。
+    ///
+    /// 白天那次退回网页版，理由写的是「原生只能一张张复刻，网页每加一个视图就少一块」——
+    /// 这话是错的：甘特、热图、排行、成本、效率、合表这些视图，`PluginCards.swift` 里
+    /// 本来就是自己画的（`DayMatrix` 一天一格、`mSwitchCard` 六个视角），一张不缺。
+    /// 当时真正的差别只有一条：原生页底下铺的是 `T.page` 纯色，**壁纸被挡死了**。
+    /// 壁纸在主窗最底下（`WallpaperView`），把这一层壳改成透明就透出来了，
+    /// 不用为此把整页换成网页。
     static func nativePage(_ app: AppEntry) -> PluginPage? {
         switch app.id {
+        case "inspect":  return InspectPage()
+        case "hostwork": return HostworkPage()
         case "devices":  return DevicesPage()
         default:         return nil
         }

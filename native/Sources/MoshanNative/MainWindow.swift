@@ -297,7 +297,9 @@ final class MainViewController: NSViewController {
     func presentWeb(url: URL, title: String) {
         sidebar.setShowsBack(true)
         currentPlugin = nil
-        board.setPluginMode(false)
+        // 这一层壳现在是透明的（壁纸要透上来），底下那排工作台卡片必须收起来，
+        // 否则顶栏那 30px 会从缝里露出别人的卡。跟原生插件页同一个处理。
+        board.setPluginMode(true)
         // 中台自己的页面（?v=ops / ?v=host）现在也是网页了：右栏照样列这一页的卡，
         // 不能退回「当前板的 17 条」（那会在巡检页里写着「待办 / 记账」）。
         webPage = Self.pageCards(url)

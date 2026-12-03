@@ -30,6 +30,7 @@ pub mod heartbeat;
 pub mod hostwork;
 pub mod hourly;
 pub mod images;
+pub mod lifecycle;
 pub mod modeluse;
 pub mod platform;
 pub mod procs;
@@ -54,6 +55,11 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/sources", get(hostwork::sources_api))
         .route("/api/hourly", get(hourly::hourly_api))
         .route("/api/overview", get(hostwork::overview_api))
+        // —— 本体启停（读账 / 桌面壳补记）
+        .route(
+            "/api/lifecycle",
+            get(lifecycle::state).post(lifecycle::note),
+        )
         .route("/api/pulse", get(hostwork::pulse_api))
         .route("/api/tasks", get(hostwork::tasks_api))
         // —— AI 新闻

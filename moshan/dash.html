@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-03a2">
+<meta name="moshan-page" content="2026-12-04a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -5474,6 +5474,59 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   .mn-cell svg{width:20px;height:20px}
   .tm-big{font-size:22px}
 }
+
+/* ---- 本体启停（2026-12-04）----
+   四段：KPI 四格 → 30 天在线带 → 最近事件 → 脚注。
+   带子用竖条不画折线：这是「在不在」的账，不是连续量；断一天就该是一个缺口，
+   折线会把缺口连成一条平滑的下坡，看着像「在线时长在缓慢下降」——那是假的。 */
+.lc-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:2px 2px 10px}
+.lc-k{background:var(--card2);border:1px solid var(--line2);border-radius:var(--r-sm);
+  padding:8px 10px;min-width:0}
+.lc-k b{display:block;font:600 19px/1.15 ui-monospace,SFMono-Regular,Menlo,monospace;
+  letter-spacing:-.02em;color:var(--tx)}
+.lc-k b small{font-size:11px;font-weight:500;color:var(--tx3);margin-left:2px;letter-spacing:0}
+.lc-k span{display:block;font-size:10.5px;color:var(--tx3);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lc-k.bad b{color:var(--bad)}
+.lc-k.warn b{color:var(--warn)}
+.lc-k.ok b{color:var(--ok)}
+
+.lc-bandwrap{padding:0 2px 6px}
+.lc-bandh{display:flex;justify-content:space-between;align-items:baseline;
+  font-size:10.5px;color:var(--tx3);padding:0 0 5px}
+.lc-band{display:flex;align-items:flex-end;gap:2px;height:52px}
+.lc-b{flex:1 1 0;min-width:2px;border-radius:2px 2px 1px 1px;background:var(--line2);
+  position:relative;transition:height .25s ease}
+.lc-b i{display:block;width:100%;border-radius:2px 2px 1px 1px;background:var(--pri);
+  height:100%;opacity:.82}
+.lc-b.zero i{background:var(--line);opacity:1}
+.lc-b.crash i{background:var(--bad);opacity:.9}
+.lc-b.today i{box-shadow:inset 0 0 0 1.5px var(--pri-hi)}
+.lc-axis{display:flex;gap:2px;padding-top:3px}
+.lc-axis span{flex:1 1 0;font-size:8.5px;color:var(--tx3);text-align:center;
+  white-space:nowrap;overflow:hidden}
+
+.lc-list{margin-top:2px;border-top:1px solid var(--line2)}
+.lc-row{display:grid;grid-template-columns:64px 62px 1fr 54px;gap:8px;align-items:center;
+  padding:5px 2px;border-bottom:1px solid var(--line2);font-size:11.5px}
+.lc-row:last-child{border-bottom:0}
+.lc-t{font:400 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tx3);
+  white-space:nowrap}
+.lc-ev{display:inline-flex;align-items:center;gap:4px;font-size:10px;color:var(--tx2);
+  background:var(--chip);border-radius:20px;padding:2px 7px;white-space:nowrap;justify-self:start}
+.lc-ev.run{background:var(--ok-soft);color:var(--ok)}
+.lc-ev.crash{background:var(--bad-soft);color:var(--bad)}
+.lc-ev.app{background:var(--pri-soft);color:var(--pri)}
+.lc-row .lc-ver{font:400 10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--tx3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lc-row .lc-dur{font:400 10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:var(--tx2);text-align:right;white-space:nowrap}
+.lc-empty{font-size:11.5px;color:var(--tx3);padding:12px 2px;line-height:1.5}
+.lc-foot{font-size:10.5px;color:var(--tx3);padding:6px 2px 0;line-height:1.5}
+@container (max-width:460px){
+  .lc-kpi{grid-template-columns:repeat(2,1fr)}
+  .lc-row{grid-template-columns:52px 56px 1fr 46px;gap:6px}
+}
 </style>
 
 
@@ -5690,6 +5743,32 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
       <button type="button" class="wl-more" id="wlMore">展开全部</button>
     </div>
     <div class="hwb" id="hpkBody" hidden></div>
+  </section>
+
+  <!-- 本体启停（2026-12-04）：中台自己什么时候开、什么时候关、换过几次版本。
+       为什么要这张卡：运行时数据（会话 / token / 心跳）只记「干了什么」，
+       从来不记「机器什么时候不在」。出了问题第一句问的是「几点断的、断了多久、
+       是不是换了版本」—— 这三件从别处都推不出来：
+         · 心跳与会话按分钟聚合，短时间断线在里面根本看不出来；
+         · 版本号只留最后一次，换过几回不知道；
+         · 崩溃与正常关机的区别，只有下次启动回头看一眼才知道
+           （boot 后面没跟 quit 就又 boot 了 = 上一段没善终，见 Rust lifecycle.rs）。
+       数据来自 /api/dash 的 lifecycle 段，源头 _本机工作/本体事件.jsonl。
+       桌面壳（原生 app）的开关由 Swift 侧 POST /api/lifecycle 补记。 -->
+  <section class="card lc" data-card="lifecyc" data-hostonly="ops" data-title="本体启停" data-h="7">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v8"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0"/></svg></span>
+      本体启停
+      <span class="r"><span id="lcStat">—</span></span>
+    </div>
+    <div class="lc-kpi" id="lcKpi"></div>
+    <div class="lc-bandwrap">
+      <div class="lc-bandh"><span>每天在线（30 天）</span><span id="lcBandTip">—</span></div>
+      <div class="lc-band" id="lcBand"></div>
+      <div class="lc-axis" id="lcAxis"></div>
+    </div>
+    <div class="lc-list" id="lcList"></div>
+    <div class="lc-foot" id="lcFoot"></div>
   </section>
 
   <!-- 本机工作：这台电脑除了口袋还在干什么。
@@ -14944,6 +15023,115 @@ function setPKTab(v) {
   applyPKTab();
 }
 
+/* ---- 本体启停（2026-12-04）----
+   数据：S.lifecycle（/api/dash 的 lifecycle 段，源头 _本机工作/本体事件.jsonl）。
+   口径：boots = 窗口内服务启动次数；crashes = 上一段没跟 quit 就重启了（换版本的那种
+   断开不算）；uptime_avg = 已收尾会话的平均连续运行时长；running = 当前这一段。 */
+function lcDur(sec) {
+  const n = Math.max(0, Math.round(sec || 0));
+  if (n < 60) return n + ' 秒';
+  if (n < 3600) return Math.round(n / 60) + ' 分';
+  if (n < 86400) {
+    const h = Math.floor(n / 3600), m = Math.round((n % 3600) / 60);
+    return h + ' 时' + (m ? ' ' + m + ' 分' : '');
+  }
+  const d = Math.floor(n / 86400), h = Math.round((n % 86400) / 3600);
+  return d + ' 天' + (h ? ' ' + h + ' 时' : '');
+}
+function lcYmd(d) {
+  const p = n => (n < 10 ? '0' : '') + n;
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function renderLife() {
+  const L = (S && S.lifecycle) || null;
+  const kpi = $('lcKpi'), band = $('lcBand'), axis = $('lcAxis');
+  const list = $('lcList'), foot = $('lcFoot'), stat = $('lcStat'), tip = $('lcBandTip');
+  if (!kpi) return;
+  if (!L) {
+    kpi.innerHTML = '';
+    band.innerHTML = '<div class="lc-empty">本体还没记过启停（这张卡要有过一次启动之后才有账）</div>';
+    axis.innerHTML = ''; list.innerHTML = ''; foot.textContent = '';
+    if (stat) stat.textContent = '—';
+    return;
+  }
+  const run = L.running || null;
+  if (stat) {
+    stat.textContent = run
+      ? '在跑 ' + lcDur(run.secs) + ' · v' + (run.ver || L.ver || '')
+      : '未在跑 · v' + (L.ver || '');
+  }
+
+  // —— 四格 KPI：启动 / 崩溃 / 平均连续 / 换版本
+  const cells = [
+    { k: '启动', v: L.boots || 0, u: ' 次', s: '近 ' + (L.days || 30) + ' 天',
+      cls: '' },
+    { k: '崩溃', v: L.crashes || 0, u: ' 次', s: (L.crashes ? '没跟正常退出就重启了' : '一次没崩'),
+      cls: L.crashes > 2 ? 'bad' : (L.crashes ? 'warn' : 'ok') },
+    { k: '平均连续', v: lcDur(L.uptime_avg), u: '', s: '最长 ' + lcDur(L.uptime_max),
+      cls: '' },
+    { k: '换版本', v: L.updates || 0, u: ' 次', s: '现 v' + (L.ver || '—'),
+      cls: L.updates > 5 ? 'warn' : '' }
+  ];
+  kpi.innerHTML = cells.map(c =>
+    '<div class="lc-k ' + c.cls + '"><b>' + esc(c.v) + esc(c.u) + '</b>'
+    + '<span>' + esc(c.k) + ' · ' + esc(c.s) + '</span></div>').join('');
+
+  // —— 30 天在线带：按日历补齐（没启动的那天也得留个缺口，不能把日子挤掉）
+  const map = {};
+  (L.days_arr || []).forEach(d => { map[d.d] = d; });
+  const today = new Date();
+  const N = Math.min(60, Math.max(7, L.days || 30));
+  const bars = [];
+  for (let i = N - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = lcYmd(d);
+    const row = map[key] || { d: key, n: 0, mins: 0 };
+    bars.push({ key: key, n: row.n, mins: row.mins, today: i === 0 });
+  }
+  const maxMin = Math.max(60, ...bars.map(b => b.mins));
+  band.innerHTML = bars.map(b => {
+    // 有启动但几乎没在线（比如刚起来就换包）也要看得见：给个 6% 的底；
+    // 连启动都没有的那天才算「没在线」，画成 100% 高的灰底当缺口。
+    const on = b.mins > 0 || b.n > 0;
+    const h = on ? Math.max(6, Math.round(b.mins / maxMin * 100)) : 100;
+    const cls = on ? (b.today ? 'today' : '') : 'zero';
+    const t = b.key.slice(5) + ' · 启动 ' + b.n + ' 次 · 在线 ' + lcDur(b.mins * 60);
+    return '<div class="lc-b ' + cls + '" title="' + esc(t) + '" style="height:' + h + '%">'
+      + '<i style="opacity:' + (on ? Math.min(.95, .35 + b.mins / maxMin * .6).toFixed(2) : 1) + '"></i>'
+      + '</div>';
+  }).join('');
+  axis.innerHTML = bars.map((b, i) => '<span>' +
+    (i === 0 || i === bars.length - 1 || i === Math.floor(bars.length / 2) ? b.key.slice(5) : '') +
+    '</span>').join('');
+  if (tip) {
+    const off = bars.filter(b => b.mins === 0 && b.n === 0).length;
+    tip.textContent = off ? off + ' 天没在线' : '每天都开着';
+  }
+
+  // —— 最近事件：一条启动一段，`secs` 是这一段跑了多久
+  const evs = (L.events || []).slice(0, 9);
+  if (!evs.length) {
+    list.innerHTML = '<div class="lc-empty">还没有事件记录。</div>';
+  } else {
+    list.innerHTML = evs.map(e => {
+      const isApp = e.role === 'app';
+      const crash = !isApp && !e.ok && e.secs != null;
+      const badge = isApp ? '桌面壳' : (crash ? '崩了' : (e.ok ? '正常退出' : '在跑'));
+      const bcls = isApp ? 'app' : (crash ? 'crash' : (e.ok ? '' : 'run'));
+      const dur = e.secs == null ? '在跑' : (crash ? '跑了 ' : '') + lcDur(e.secs);
+      return '<div class="lc-row">'
+        + '<span class="lc-t">' + esc((e.t || '').slice(5, 16)) + '</span>'
+        + '<span class="lc-ev ' + bcls + '">' + esc(badge) + '</span>'
+        + '<span class="lc-ver">' + esc(e.ver ? 'v' + e.ver : '') + '</span>'
+        + '<span class="lc-dur">' + esc(dur) + '</span>'
+        + '</div>';
+    }).join('');
+  }
+  if (foot) {
+    foot.textContent = '共 ' + (L.total || 0) + ' 段启停记录 · 文件 _本机工作/本体事件.jsonl'
+      + (L.app_opens ? ' · 桌面壳开过 ' + L.app_opens + ' 次' : '');
+  }
+}
 function renderHW() {
   hwSeedColors(HR.data);     // 先发色板：进程榜和走势图必须认同一套颜色
   renderHWRange();
@@ -14968,6 +15156,7 @@ function renderHW() {
   renderHwkSubs();           // 「这台机器」卡下面那两个折叠栏（规格摘要 / 展开的规格表）
   renderHWPocket();
   paintHostCaps();           // 本机工作卡头那两枚胶囊（磁盘/内存）—— 同一份机器数据
+  renderLife();              // 本体启停：只吃 /api/dash 的 lifecycle 段，巡检页才有
 }
 /* 本机工作卡头的两枚胶囊：磁盘 / 内存。
    只报两个数，详细版（趋势、外置盘、网络、功耗、显存、CPU 核数）全在巡检
@@ -18614,7 +18803,8 @@ const PAGE_SZ = {
   // 巡检页：只放机器与服务（2026-11-29 晚第二次拆页后剩十一张）。宽度一律 6：
   // 它们都是「一条主图 + 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
   ops:  { ops: [6, 6], svcgrid: [6, 4], hwkpi: [6, 6], mspec: [6, 7], storm: [3, 5],
-          inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7] },
+          inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7],
+          lifecyc: [6, 7] },
   // Agent 监控页：原 PAGE_SZ.host 那一套（数值一个没改，2026-11-29 并页时搬走过一次，
   // 现在原样搬回来）。顺序跟 PAGES.host.ids 对齐：谁在跑 → 钱 → 说了什么 → 节奏 → 知识。
   host: { hostwork: [6, 10], hwtask: [6, 9],
@@ -22391,7 +22581,7 @@ const PAGES = {
   // 巡检：它答的是「机器还撑得住吗」，跟服务的死活是同一个问题。机器规格（mspec）
   // 2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」。
   ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
-        'hwproc', 'hwmemday', 'pocketwork'] },
+        'hwproc', 'hwmemday', 'pocketwork', 'lifecyc'] },
   /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
      软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
      中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。

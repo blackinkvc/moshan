@@ -230,38 +230,243 @@ private func statBlock(_ title: String, _ value: String, _ unit: String, _ sub: 
 
 @MainActor
 private func makeAgentCard(_ hub: Hub) -> NSView {
+    // 这张卡网页版画的是 **agent 会话流水**（谁在干什么、走了几步、烧了多少 token），
+    // 不是机器负载 —— 原生版原来画 CPU / 内存 / 进程榜，跟「巡检 → 这台机器」
+    // 几乎重复，用户一眼就看出来「Agent 监控的功能少了」。
+    // 数据在 `/api/dash` 的 worklog.host（80 条会话）+ worklog.clients（按客户端计数）。
+    let wl = hub.dash?.worklog
+    let all = wl?.host ?? []
+    let clients = wl?.clients ?? []
     let m = hub.overview?.machine
+
+    var capBits: [String] = []
+    if let d = m?.disk?.diskPct { capBits.append(String(format: "磁盘 %.0f%%", d)) }
+    if let p = m?.mem?.memPct { capBits.append(String(format: "内存 %.0f%%", p)) }
+    let running = all.filter { $0.status == "run" }.count
+    capBits.append("\(all.count) 条")
+    if running > 0 { capBits.append("\(running) 个在跑") }
+    let cap = tx(capBits.joined(separator: " · "), size: 10, color: T.text3, mono: true)
+
     let (panel, body) = cardShell("Agent 监控", icon: CardCatalog.icon("hostwork"),
-                                  trailing: tx(hub.overview?.spec?.model?.name ?? "本机",
-                                               size: 10.5, color: T.tx3))
-    let metrics = hstack([
-        metricBlock("CPU", String(format: "%.0f%%", m?.cpuPct ?? 0)),
-        metricBlock("内存", String(format: "%.1f/%.0fG", m?.mem?.memGb ?? 0, m?.mem?.memTotalGb ?? 0)),
-        metricBlock("负载", String(format: "%.2f", m?.load?.first ?? 0)),
-        metricBlock("功耗", String(format: "%.0fW", m?.power?.watts ?? 0))
-    ], spacing: 14)
-    metrics.distribution = .fillEqually
-    body.addArrangedSubview(metrics)
+                                  trailing: cap)
 
-    if let mem = m?.mem {
-        let pct = mem.memPct ?? 0
-        body.addArrangedSubview(BarView(value: pct / 100, tint: pct > 85 ? T.warn : T.accent))
+    guard !all.isEmpty else {
+        body.addArrangedSubview(mEmpty("没读到会话流水（worklog.host 空着）"))
+        return panel
     }
-    body.addArrangedSubview(hairline())
 
-    let apps = (hub.overview?.apps ?? [])
-        .sorted { ($0.cpu ?? 0) > ($1.cpu ?? 0) }
-        .prefix(5)
-    for app in apps {
-        let cpu = tx(String(format: "%.1f%%", app.cpu ?? 0), size: 10.5, color: T.tx3, mono: true)
-        cpu.alignment = .right
-        cpu.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        let mem = tx(String(format: "%.0fM", app.mem ?? 0), size: 10.5, color: T.tx3, mono: true)
-        mem.alignment = .right
-        mem.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        body.addArrangedSubview(hstack([tx(app.name, size: 11.5), spacer(), cpu, mem], spacing: 8))
+    /// `2026-12-03 23:26:46` → `23:26:46`
+    func clock(_ s: String?) -> String {
+        guard let s, s.count >= 8 else { return "" }
+        return String(s.suffix(8))
     }
+    /// 进行中的那行走秒表：t0 是起点（毫秒），比 secs 新
+    func dur(_ h: DashWorklog.Host) -> String {
+        if h.status == "run", let t0 = h.t0, t0 > 0 {
+            return mDur(max(0, Date().timeIntervalSince1970 - t0 / 1000))
+        }
+        return mDur(h.secs ?? 0)
+    }
+    func statusTone(_ s: String?) -> NSColor? {
+        switch s {
+        case "run":  return T.ok
+        case "fail": return T.bad
+        case "warn": return T.warn
+        case "skip": return T.text3
+        default:     return nil
+        }
+    }
+
+    var client = "all"
+    var view = "table"
+
+    let log = AgentLogView()
+
+    func rowsForTable() -> [AgentLogView.Row] {
+        let list = client == "all" ? all : all.filter { ($0.client ?? "") == client }
+        let sorted = list.sorted { a, b in
+            let ra = a.status == "run", rb = b.status == "run"
+            if ra != rb { return ra }
+            return (a.start ?? "") > (b.start ?? "")
+        }
+        return sorted.prefix(8).map { h in
+            var sub: [String] = []
+            if let md = (h.sources ?? []).first(where: { $0.kind == "ai" })?.name,
+               !md.isEmpty { sub.append(md) }
+            if let det = h.detail, !det.isEmpty, det != h.task { sub.append(det) }
+            let tok = h.tokens?.total ?? 0
+            if tok > 0 { sub.append(mNum(tok) + " token") }
+            return AgentLogView.Row(time: clock(h.start), dur: dur(h),
+                                    tone: statusTone(h.status),
+                                    title: h.task ?? h.detail ?? "—",
+                                    sub: sub.joined(separator: " · "),
+                                    who: h.client ?? "")
+        }
+    }
+
+    func rowsForWho() -> [AgentLogView.Row] {
+        var out: [AgentLogView.Row] = []
+        let maxN = Double(clients.compactMap { $0.n }.max() ?? 1)
+        var byModel: [String: Int] = [:]
+        for h in all {
+            for s in h.sources ?? [] where s.kind == "ai" {
+                byModel[s.name ?? "—", default: 0] += 1
+            }
+        }
+        for c in clients {
+            let n = Double(c.n ?? 0)
+            out.append(AgentLogView.Row(time: "",
+                                        dur: maxN > 0 ? String(format: "%.0f%%", n / maxN * 100) : "",
+                                        tone: nil, title: c.name ?? "—",
+                                        sub: "\(Int(n)) 次调用", who: ""))
+        }
+        if !byModel.isEmpty {
+            for (k, v) in byModel.sorted(by: { $0.value > $1.value }).prefix(6) {
+                out.append(AgentLogView.Row(time: "", dur: "", tone: nil,
+                                            title: k, sub: "跑过 \(v) 个会话", who: "模型"))
+            }
+        }
+        return out
+    }
+
+    func rowsForTasks() -> [AgentLogView.Row] {
+        var out: [AgentLogView.Row] = []
+        let groups = hub.tasksRaw["groups"] as? [[String: Any]] ?? []
+        for g in groups {
+            let agent = (g["agent"] as? String) ?? "—"
+            for t in (g["tasks"] as? [[String: Any]] ?? []).prefix(5) {
+                if out.count >= 10 { break }
+                out.append(AgentLogView.Row(
+                    time: "", dur: "",
+                    tone: ((t["asks"] as? NSNumber)?.intValue ?? 0) > 0 ? nil : T.text3,
+                    title: (t["name"] as? String) ?? "—",
+                    sub: "\((t["asks"] as? NSNumber)?.intValue ?? 0) 轮 · "
+                        + ((t["source"] as? String) ?? ""),
+                    who: agent))
+            }
+        }
+        return out
+    }
+
+    func paint() {
+        switch view {
+        case "who":   log.rows = rowsForWho()
+        case "tasks": log.rows = rowsForTasks()
+        default:      log.rows = rowsForTable()
+        }
+        log.empty = "这个范围里没有记录"
+        log.invalidateIntrinsicContentSize()
+        log.needsDisplay = true
+        // 行数变了卡高也得跟着变（原生页靠 ensureFit 重新量一次）
+        DispatchQueue.main.async {
+            var p: NSView? = log
+            while let cur = p {
+                if let h = cur as? CardFitHost { h.ensureFit(log); return }
+                p = cur.superview
+            }
+        }
+    }
+
+    let clientChips = MChips(items: [("all", "全部 \(all.count)")]
+                             + clients.compactMap { c -> (String, String)? in
+                                 guard let nm = c.name, !nm.isEmpty else { return nil }
+                                 return (nm, "\(nm) \(c.n ?? 0)")
+                             },
+                             current: "all")
+    clientChips.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    clientChips.onPick = { k in
+        client = k
+        paint()
+    }
+
+    let viewChips = MChips(items: [("table", "表格"), ("who", "谁在干活"),
+                                   ("tasks", "任务清单")], current: "table")
+    viewChips.setContentHuggingPriority(.required, for: .horizontal)
+    viewChips.setContentCompressionResistancePriority(.required, for: .horizontal)
+    viewChips.onPick = { k in
+        view = k
+        paint()
+    }
+
+    let bar = hstack([clientChips, spacer(), viewChips], spacing: 8)
+    bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+    body.addArrangedSubview(bar)
+    bar.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+
+    body.addArrangedSubview(log)
+    log.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+    paint()
     return panel
+}
+
+/// 会话流水：一行四段（时间 / 耗时 / 标题+副标 / 客户端），自己画。
+///
+/// 为什么不用 NSStackView 拼：一行里套三层 stack，宽度互相反推（标题要压缩、
+/// 客户端要固定），Auto Layout 解不出来 —— 实测主线程直接卡死。
+/// 自绘跟甘特那张是同一套手法，行高、截断、点都自己说了算。
+final class AgentLogView: NSView {
+    struct Row {
+        var time: String
+        var dur: String
+        var tone: NSColor?      // nil = ok（不画状态点）
+        var title: String
+        var sub: String
+        var who: String
+    }
+    var rows: [Row] = []
+    var rowH: CGFloat = 40
+    var empty = ""
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric,
+               height: rows.isEmpty ? 30 : CGFloat(rows.count) * rowH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !rows.isEmpty else {
+            (empty as NSString).draw(at: NSPoint(x: 0, y: 6), withAttributes: [
+                .font: T.font(11), .foregroundColor: T.text3])
+            return
+        }
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingTail
+        let timeAttr: [NSAttributedString.Key: Any] = [.font: T.mono(10),
+                                                       .foregroundColor: T.text2]
+        let durAttr: [NSAttributedString.Key: Any] = [.font: T.mono(9),
+                                                      .foregroundColor: T.text3]
+        let whoAttr: [NSAttributedString.Key: Any] = [.font: T.font(10),
+                                                      .foregroundColor: T.text2]
+        for (i, r) in rows.enumerated() {
+            let y = CGFloat(i) * rowH
+            (r.time as NSString).draw(at: NSPoint(x: 0, y: y + 4), withAttributes: timeAttr)
+            (r.dur as NSString).draw(at: NSPoint(x: 0, y: y + 21), withAttributes: durAttr)
+
+            var x: CGFloat = 58
+            if let tone = r.tone {
+                tone.setFill()
+                NSBezierPath(ovalIn: NSRect(x: x, y: y + 9, width: 6, height: 6)).fill()
+                x += 11
+            }
+            // 客户端靠右：名字短，挤不坏标题
+            let ws = r.who as NSString
+            let ww = ws.size(withAttributes: whoAttr).width
+            if ww > 0 {
+                ws.draw(at: NSPoint(x: bounds.width - ww, y: y + 4), withAttributes: whoAttr)
+            }
+            let maxW = max(20, bounds.width - x - ww - 12)
+            (r.title as NSString).draw(in: NSRect(x: x, y: y + 3, width: maxW, height: 15),
+                withAttributes: [.font: T.font(12), .foregroundColor: T.text,
+                                 .paragraphStyle: para])
+            (r.sub as NSString).draw(in: NSRect(x: x, y: y + 21, width: maxW, height: 13),
+                withAttributes: [.font: T.font(9.5), .foregroundColor: T.text3,
+                                 .paragraphStyle: para])
+            if i < rows.count - 1 {
+                T.lineSoft.withAlphaComponent(0.6).setFill()
+                NSRect(x: 0, y: y + rowH - 0.5, width: bounds.width, height: 0.5).fill()
+            }
+        }
+    }
 }
 
 @MainActor
@@ -710,6 +915,7 @@ func makeCard(id: String, hub: Hub) -> NSView {
     case "storm": return makeStormCard(hub)
     case "hwproc": return makeHwProcCard(hub)
     case "hwmemday": return makeHwMemDayCard(hub)
+    case "lifecyc": return makeLifecycCard(hub)
 
     // Agent 监控页剩下的十六张（网页版 `?v=host` 一共 17 张）
     case "hwtask": return makeHwTaskCard(hub)
