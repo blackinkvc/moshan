@@ -325,6 +325,32 @@ final class MainViewController: NSViewController {
     /// 自测用：点顶栏那颗「＋插件」（看面板是否真的摊开）
     func selfTestPlugins() { openPluginManager() }
 
+    /// 自测用：直接进 Agent 监控页（看芯片与图例）
+    func selfTestHostPage() {
+        let page = HostworkPage()
+        presentNative(page, title: "Agent 监控", subtitle: "本机 · agent 账本 / 流水",
+                      webFallback: nil, reload: { [weak page] in page?.reload() })
+        page.reload()
+    }
+
+    /// 自测用：按下某一颗芯片（合成鼠标点不到这些小组件）。
+    /// 走的是真正的回调，所以也顺带验了「换档 → 重画正文」这条链。
+    @discardableResult
+    func selfTestTapChip(_ key: String) -> Bool {
+        guard let p = currentPlugin else { return false }
+        return Self.walk(p) { v in
+            guard let c = v as? MChip, c.key == key else { return false }
+            c.onTap?(c.key)
+            return true
+        }
+    }
+
+    private static func walk(_ v: NSView, _ f: (NSView) -> Bool) -> Bool {
+        if f(v) { return true }
+        for s in v.subviews where walk(s, f) { return true }
+        return false
+    }
+
     /// 自测用：每张卡的手柄可见度
     func selfTestReport() -> String { board.debugGripReport() }
 

@@ -27,8 +27,12 @@ final class BlockButton: NSButton {
 
 /// 卡片外壳：标题行 + 内容区，返回两个栈供调用方往里塞东西。
 /// 尺寸照抄网页版 `.card-h` 12px 15px / 26×26 图标托 / 一条 line2 分隔线 / `.card-b` 13px 15px。
+///
+/// `legend` 不为空时，标题行最右多一颗小问号 —— 点开一段人话，说清这张卡在看什么
+/// （网页版那颗「图例 ▸」的原生版）。
 @MainActor
-func cardShell(_ title: String, icon: String, trailing: NSView? = nil) -> (PanelView, NSStackView) {
+func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
+               legend: MLegend? = nil) -> (PanelView, NSStackView) {
     let panel = PanelView()
     panel.dropShadow = true
     // 材质与玻璃：五套材质皮肤在卡片上自绘那一层（金属/砂砾/虹彩/铜线/金线），
@@ -40,6 +44,7 @@ func cardShell(_ title: String, icon: String, trailing: NSView? = nil) -> (Panel
     let headViews: [NSView] = [IconChip(icon),
                                skinTitle(title),
                                spacer()] + (trailing.map { [$0] } ?? [])
+        + (legend.map { [MLegendButton($0)] } ?? [])
     let head = hstack(headViews, spacing: 9)
     let headLine = hairline(T.lineSoft)
     let body = VStackFill([], spacing: 6)

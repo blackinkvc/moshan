@@ -1565,13 +1565,20 @@ fn absorb(ctx: &Ctx, new_days: &Map<String, Value>, force: bool) -> Map<String, 
 }
 
 // ---------------------------------------------------------------- view
-fn row_out(rec: &Map<String, Value>, d: &str) -> Value {
+fn row_out(rec: &Map<String, Value>, d: &str, with_apps: bool) -> Value {
     let mut r = Map::new();
     r.insert("d".into(), Value::String(d.to_string()));
     r.insert("ai".into(), json!(py_round1(get_f(rec, "ai"))));
     r.insert("human".into(), json!(py_round1(get_f(rec, "human"))));
     for k in ["tok", "tin", "tout", "prompts", "chars", "links", "imgs", "reqs", "ptok"] {
         r.insert(k.into(), json!(get_i(rec, k)));
+    }
+    // 前台应用明细默认不吐：180 天 × 几十个 bundle 是几百 KB，而只有「非AI」那两张
+    // 卡要用。要的话带 ?apps=1。
+    if with_apps {
+        if let Some(Value::Object(a)) = rec.get("apps") {
+            r.insert("apps".into(), Value::Object(a.clone()));
+        }
     }
     Value::Object(r)
 }
@@ -1617,7 +1624,7 @@ pub fn error_shape(err: &str) -> Value {
     })
 }
 
-pub fn view(ctx: &Ctx, days_in: i64, day_in: &str, fresh: bool, rebuild: bool) -> Value {
+pub fn view(ctx: &Ctx, days_in: i64, day_in: &str, fresh: bool, rebuild: bool, with_apps: bool) -> Value {
     let d0 = if days_in == 0 { 30 } else { days_in };
     let days = d0.clamp(7, 180);
     let today = today();
@@ -1680,7 +1687,7 @@ pub fn view(ctx: &Ctx, days_in: i64, day_in: &str, fresh: bool, rebuild: bool) -
             .and_then(|v| v.as_object())
             .cloned()
             .unwrap_or_default();
-        rows.push(row_out(&rec, &ds));
+        rows.push(row_out(&rec, &ds, with_apps));
     }
     let sum_i = |k: &str| -> i64 {
         rows.iter().map(|r| get_i(r.as_object().unwrap_or(&Map::new()), k)).sum()

@@ -46,7 +46,7 @@ private func getJSON(_ url: String) async -> [String: Any]? {
 // MARK: - 骨架
 
 @MainActor
-class PluginPage: NSView {
+class PluginPage: NSView, CardFitHost {
     let api = HubAPI(cfg: .load())
 
     /// 浏览器兜底地址（相对中台）。顶栏「浏览器」用的就是它。
@@ -332,6 +332,18 @@ class PluginPage: NSView {
         return max(CardH.floor, min(CardGridSpec.maxRows, rows))
     }
 
+    /// 卡里换了档、内容变高了：把这张卡的行数撑上去。
+    /// 只往上长、不往下缩 —— 用户拖过的高度不该被一次换档打回去。
+    func ensureFit(_ card: NSView) {
+        guard let id = ids.first(where: { grid.boxes[$0]?.subviews.first === card }),
+              let box = grid.boxes[id], box.frame.width > 100 else { return }
+        let need = naturalRows(box, id)
+        guard need > rowsOf(id) else { return }
+        geoms[id] = CardGeom(w: CardGridSpec.cols, h: need)
+        PluginLayout.save(pageKey, geoms)
+        layoutGrid(animated: true)
+    }
+
     /// 一张卡：标题 + 若干行，白底圆角描边。
     func card(_ title: String, _ rows: [NSView], pad: CGFloat = 14) -> NSView {
         let head = tx(title, size: 11.5, weight: .semibold, color: T.text2)
@@ -418,6 +430,8 @@ class PluginPage: NSView {
 
     /// 自测用：把这一页滚到某个位置（截图能看到下半部分的卡）
     func selfTestScroll(to y: CGFloat) {
+        // 只给确切位置用。想滚到底就自己算 —— 这里量不到可靠的内容高度
+        // （documentView 的 frame 在这一刻还是旧的），试图 clamp 会直接滚回顶部。
         scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
         scroll.reflectScrolledClipView(scroll.contentView)
         needsLayout = true

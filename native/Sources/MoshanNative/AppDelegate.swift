@@ -302,6 +302,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 自测：直接进 Agent 监控页（`MOSHAN_HOSTPAGE=1`）。
+        //   MOSHAN_CHIP=cost  —— 醒来后按下那颗芯片（验「换档 → 重画正文」）
+        //   同时把「知识地层 / 知识指数」两段图例画成 PNG：气泡是独立窗口，主窗截图抓不到。
+        if ProcessInfo.processInfo.environment["MOSHAN_HOSTPAGE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                self?.main.selfTestHostPage()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.4) {
+                mLegendSnapshot(hostIndexLegend, to: "/tmp/legend-index.png")
+                mLegendSnapshot(hostStratLegend(["个人中台", "墨山插件", "html编辑器"],
+                                                palette: strataPalette()),
+                                to: "/tmp/legend-strata.png")
+            }
+            if let chip = ProcessInfo.processInfo.environment["MOSHAN_CHIP"], !chip.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 9.5) { [weak self] in
+                    let ok = self?.main.selfTestTapChip(chip) ?? false
+                    Hub.log("自测：按芯片 \(chip) \(ok ? "成功" : "没找到")")
+                }
+            }
+        }
+
         // 自测：设置 → 关于 → 检查更新（`MOSHAN_UPDATE=1`：开面板、按一下、截状态）。
         if ProcessInfo.processInfo.environment["MOSHAN_UPDATE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {

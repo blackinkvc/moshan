@@ -17,16 +17,16 @@ import AppKit
 
 // MARK: - 取值
 
-private func cjD(_ v: Any?) -> [String: Any] { v as? [String: Any] ?? [:] }
-private func cjA(_ v: Any?) -> [[String: Any]] { v as? [[String: Any]] ?? [] }
+func cjD(_ v: Any?) -> [String: Any] { v as? [String: Any] ?? [:] }
+func cjA(_ v: Any?) -> [[String: Any]] { v as? [[String: Any]] ?? [] }
 
-private func cjS(_ d: [String: Any], _ k: String, _ def: String = "") -> String {
+func cjS(_ d: [String: Any], _ k: String, _ def: String = "") -> String {
     if let s = d[k] as? String, !s.isEmpty { return s }
     if let n = d[k] as? NSNumber { return n.stringValue }
     return def
 }
 
-private func cjN(_ d: [String: Any], _ k: String) -> Double {
+func cjN(_ d: [String: Any], _ k: String) -> Double {
     if let n = d[k] as? NSNumber { return n.doubleValue }
     if let s = d[k] as? String { return Double(s) ?? 0 }
     return 0
@@ -78,6 +78,25 @@ private func mKpiRow(_ items: [NSView]) -> NSView {
     s.alignment = .top
     s.distribution = .fillEqually
     return s
+}
+
+/// 「● 名字」小色块图例：图形下面那排说明，跟图里的颜色一一对上。
+/// 知识地层原来是自己手搓的，换成多段堆叠之后三张图都要用，抽出来。
+@MainActor
+private func mDotLegend(_ items: [(String, NSColor)], spacing: CGFloat = 10) -> NSView {
+    let dots: [NSView] = items.prefix(6).map { (name, color) in
+        let d = NSView()
+        d.wantsLayer = true
+        d.layer?.backgroundColor = color.cgColor
+        d.layer?.cornerRadius = 3
+        d.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            d.widthAnchor.constraint(equalToConstant: 8),
+            d.heightAnchor.constraint(equalToConstant: 8),
+        ])
+        return hstack([d, tx(name, size: 9, color: T.text3)], spacing: 4)
+    }
+    return hstack(dots, spacing: spacing)
 }
 
 /// 「名字 —— 值」一行，可带状态点
@@ -272,50 +291,95 @@ func makeMspecCard(_ hub: Hub) -> NSView {
     let inst = cjD(hub.overviewRaw["installed"])
     let units = cjD(hub.overviewRaw["units"])
 
-    let (panel, body) = cardShell("机器规格", icon: "cpu",
-                                  trailing: tx(cjS(chip, "name"), size: 10.5, color: T.text3))
-    guard !sp.isEmpty else {
-        body.addArrangedSubview(mEmpty("没读到规格（/api/overview 还在扫）"))
-        return panel
+    let legend = MLegend("机器规格", [
+        "「硬件」= 这台机器本身：芯片、核数、内存、图形核、磁盘、系统版本。",
+        "「软件」= 装了多少应用（/Applications）、多少 brew 命令与 cask 包。"
+        + "应用数量多不等于占地方大 —— 体积在「磁盘文件」那张。",
+        "「服务」= launchd 里注册了多少常驻项：用户级（登录才起）、全局、守护进程（开机就起），"
+        + "再加 brew services 起的那几个。看着多很正常，macOS 自带一多半。",
+    ])
+    return mSwitchCard("机器规格", icon: "cpu", legend: legend, key: "mspec",
+                       chips: [("hw", "硬件"), ("sw", "软件"), ("svc", "服务")]) { mode in
+        guard !sp.isEmpty else { return ("", [mEmpty("没读到规格（/api/overview 还在扫）")]) }
+        switch mode {
+        case "sw":
+            let appsList = cjA(inst["apps"])
+            let formula = (inst["formula"] as? [String]) ?? []
+            let leaves = (inst["leaves"] as? [String]) ?? []
+            let cask = (inst["cask"] as? [String]) ?? []
+            var rows: [NSView] = [mKpiRow([
+                mKpi("应用", "\(appsList.count)"),
+                mKpi("brew 命令", "\(formula.count)"),
+                mKpi("自己装的", "\(leaves.count)"),
+                mKpi("cask 包", "\(cask.count)"),
+            ])]
+            guard !appsList.isEmpty else { return ("\(appsList.count) 个应用", rows) }
+            rows.append(hairline())
+            rows.append(tx("应用（按名字）", size: 10.5, weight: .semibold, color: T.text3))
+            for a in appsList.sorted(by: { cjS($0, "name") < cjS($1, "name") }).prefix(8) {
+                rows.append(mLine(cjS(a, "name", "—"),
+                                  right: cjS(a, "ver", cjB(a, "user") ? "用户装" : "")))
+            }
+            if !leaves.isEmpty {
+                rows.append(tx("brew 叶子包：" + leaves.prefix(6).joined(separator: " · "),
+                               size: 9.5, color: T.text3, lines: 2))
+            }
+            return ("\(appsList.count) 个应用 · \(formula.count) 个命令", rows)
+        case "svc":
+            let user = cjA(units["user"]), global = cjA(units["global"])
+            let daemon = cjA(units["daemon"]), brew = cjA(units["brew_services"])
+            var rows: [NSView] = [mKpiRow([
+                mKpi("用户级", "\(user.count)"),
+                mKpi("全局", "\(global.count)"),
+                mKpi("守护进程", "\(daemon.count)"),
+                mKpi("brew 服务", "\(brew.count)"),
+            ])]
+            rows.append(hairline())
+            rows.append(tx("brew services", size: 10.5, weight: .semibold, color: T.text3))
+            if brew.isEmpty {
+                rows.append(tx("没有 brew 起的服务", size: 10, color: T.text3))
+            } else {
+                for b in brew.prefix(4) {
+                    let on = cjS(b, "status") == "started"
+                    rows.append(mLine(cjS(b, "name", "—"), right: cjS(b, "status", "—"), dot: on))
+                }
+            }
+            rows.append(tx("用户级服务前几个", size: 10.5, weight: .semibold, color: T.text3))
+            for u in user.prefix(5) {
+                rows.append(mLine(cjS(u, "label", "—"), right: cjS(u, "prog"), dot: nil,
+                                  tone: T.text2))
+            }
+            let total = user.count + global.count + daemon.count
+            return ("\(total) 个常驻项", rows)
+        default:
+            var rows: [NSView] = [tx(cjS(model, "name"), size: 14, weight: .semibold)]
+            var bits: [String] = []
+            if !cjS(chip, "name").isEmpty {
+                var c = cjS(chip, "name")
+                if cjN(chip, "nm") > 0 { c += String(format: " · %d nm", Int(cjN(chip, "nm"))) }
+                if cjN(chip, "bw_gbs") > 0 { c += " · 带宽 \(Int(cjN(chip, "bw_gbs"))) GB/s" }
+                bits.append("芯片　\(c)")
+            }
+            if cjN(cpu, "cores") > 0 {
+                bits.append("CPU　\(Int(cjN(cpu, "cores"))) 核（\(Int(cjN(cpu, "perf"))) 性能 + \(Int(cjN(cpu, "eff"))) 能效）· L2 \(Int(cjN(cpu, "l2_mb")))MB")
+            }
+            if cjN(mem, "total_gb") > 0 {
+                bits.append("内存　\(Int(cjN(mem, "total_gb"))) GB \(cjS(mem, "type"))")
+            }
+            if cjN(gpu, "cores") > 0 {
+                bits.append("图形　\(Int(cjN(gpu, "cores"))) 核 · \(cjS(gpu, "metal"))")
+            }
+            if !cjS(disk, "ssd").isEmpty {
+                bits.append("磁盘　\(cjS(disk, "ssd")) · \(Int(cjN(disk, "total_gb"))) GB")
+            }
+            if !cjS(os, "name").isEmpty {
+                bits.append("系统　\(cjS(os, "name")) \(cjS(os, "ver"))（\(cjS(os, "build"))）")
+            }
+            bits.append("机身　\(cjS(model, "id")) · \(cjS(model, "number"))")
+            for b in bits { rows.append(tx(b, size: 11.5, color: T.text2)) }
+            return (cjS(chip, "name"), rows)
+        }
     }
-
-    body.addArrangedSubview(tx(cjS(model, "name"), size: 14, weight: .semibold))
-    var rows: [String] = []
-    if !cjS(chip, "name").isEmpty {
-        var c = cjS(chip, "name")
-        if cjN(chip, "nm") > 0 { c += String(format: " · %d nm", Int(cjN(chip, "nm"))) }
-        if cjN(chip, "bw_gbs") > 0 { c += " · 带宽 \(Int(cjN(chip, "bw_gbs"))) GB/s" }
-        rows.append("芯片　\(c)")
-    }
-    if cjN(cpu, "cores") > 0 {
-        rows.append("CPU　\(Int(cjN(cpu, "cores"))) 核（\(Int(cjN(cpu, "perf"))) 性能 + \(Int(cjN(cpu, "eff"))) 能效）· L2 \(Int(cjN(cpu, "l2_mb")))MB")
-    }
-    if cjN(mem, "total_gb") > 0 {
-        rows.append("内存　\(Int(cjN(mem, "total_gb"))) GB \(cjS(mem, "type"))")
-    }
-    if cjN(gpu, "cores") > 0 {
-        rows.append("图形　\(Int(cjN(gpu, "cores"))) 核 · \(cjS(gpu, "metal"))")
-    }
-    if !cjS(disk, "ssd").isEmpty {
-        rows.append("磁盘　\(cjS(disk, "ssd")) · \(Int(cjN(disk, "total_gb"))) GB")
-    }
-    if !cjS(os, "name").isEmpty {
-        rows.append("系统　\(cjS(os, "name")) \(cjS(os, "ver"))（\(cjS(os, "build"))）")
-    }
-    rows.append("机身　\(cjS(model, "id")) · \(cjS(model, "number"))")
-    for r in rows { body.addArrangedSubview(tx(r, size: 11.5, color: T.text2)) }
-
-    let apps = (inst["apps"] as? [Any])?.count ?? 0
-    let leaves = (inst["leaves"] as? [Any])?.count ?? 0
-    let cask = (inst["cask"] as? [Any])?.count ?? 0
-    let users = (units["user"] as? [Any])?.count ?? 0
-    let global = (units["global"] as? [Any])?.count ?? 0
-    let daemon = (units["daemon"] as? [Any])?.count ?? 0
-    body.addArrangedSubview(hairline())
-    body.addArrangedSubview(tx("装了　\(apps) 个应用 · \(leaves) 个命令 · \(cask) 个 brew 包", size: 10.5, color: T.text3))
-    body.addArrangedSubview(tx("常驻　\(users + global + daemon) 个服务（用户 \(users) / 全局 \(global) / 守护 \(daemon)）",
-                               size: 10.5, color: T.text3))
-    return panel
 }
 
 /// 磁盘文件：主盘 + 各外挂卷
@@ -543,160 +607,1026 @@ func makeStormCard(_ hub: Hub) -> NSView {
 @MainActor
 func makeHwProcCard(_ hub: Hub) -> NSView {
     let apps = cjA(hub.overviewRaw["apps"])
-    let (panel, body) = cardShell("进程消耗", icon: "chart.bar",
-                                  trailing: tx("\(apps.count) 个进程", size: 10.5, color: T.text3, mono: true))
-    guard !apps.isEmpty else {
-        body.addArrangedSubview(mEmpty("没读到进程表（/api/overview 还在扫）"))
-        return panel
+    // 今日各客户端的 token（hourly[].apps 是 {客户端: {in,out,calls}}，按名字合起来）
+    var tokByApp: [String: Double] = [:]
+    for h in cjA(cjD(hub.overviewRaw["tokens"])["hourly"]) {
+        for (k, v) in cjD(h["apps"]) {
+            tokByApp[k.lowercased(), default: 0] += cjN(cjD(v), "in") + cjN(cjD(v), "out")
+        }
     }
-    let byCpu = apps.sorted { cjN($0, "cpu") > cjN($1, "cpu") }.prefix(6)
-    let byMem = apps.sorted { cjN($0, "mem") > cjN($1, "mem") }.prefix(6)
-    let maxCpu = byCpu.map { cjN($0, "cpu") }.max() ?? 1
-    let maxMem = byMem.map { cjN($0, "mem") }.max() ?? 1
-
-    body.addArrangedSubview(tx("CPU 前 6", size: 10.5, weight: .semibold, color: T.text3))
-    for a in byCpu {
-        body.addArrangedSubview(mBarRow(cjS(a, "name", "—"), cjN(a, "cpu"), maxCpu,
-                                        right: String(format: "%.1f%%", cjN(a, "cpu"))))
+    let legend = MLegend("进程消耗", [
+        "六个口径同一张榜：CPU / 内存 / 磁盘读写 / 网络 / 功耗 / 今日 token。",
+        "磁盘与网络都是**每秒**速率（这一轮采样减上一轮，再除以间隔），不是累计量。",
+        "功耗是按 CPU 时间估的：风扇不转的时候这个数不准，只用来比大小。",
+        "token 那一档按客户端合，不是按进程 —— 模型调用在后台进程里，按进程分不出来。",
+    ])
+    let views: [(String, String)] = [("cpu", "CPU"), ("mem", "内存"), ("dw", "磁盘"),
+                                     ("net", "网络"), ("pwr", "功耗"), ("tok", "token")]
+    return mSwitchCard("进程消耗", icon: "chart.bar", legend: legend, key: "hwproc",
+                       chips: views) { mode in
+        guard !apps.isEmpty else { return ("", [mEmpty("没读到进程表（/api/overview 还在扫）")]) }
+        if mode == "tok" {
+            let list = tokByApp.sorted { $0.value > $1.value }.filter { $0.value > 0 }
+            guard let top = list.first else { return ("", [mEmpty("今天还没有 token 账")]) }
+            var rows: [NSView] = []
+            for (name, v) in list.prefix(7) {
+                rows.append(mBarRow(name, v, top.value, right: mNum(v) + " token", tint: T.accent))
+            }
+            rows.append(tx("按客户端合；共 \(list.count) 个客户端今天发过请求。",
+                           size: 9.5, color: T.text3))
+            return ("\(list.count) 个客户端", rows)
+        }
+        func val(_ a: [String: Any]) -> Double {
+            switch mode {
+            case "mem": return cjN(a, "mem")
+            case "dw": return cjN(a, "dread") + cjN(a, "dwrite")
+            case "net": return cjN(a, "net")
+            case "pwr": return cjN(a, "pwr")
+            default: return cjN(a, "cpu")
+            }
+        }
+        func txt(_ v: Double) -> String {
+            switch mode {
+            case "mem": return String(format: "%.0f MB", v)
+            case "dw", "net": return mNum(v) + "/s"
+            case "pwr": return String(format: "%.2f W", v)
+            default: return String(format: "%.1f%%", v)
+            }
+        }
+        let sorted = apps.sorted { val($0) > val($1) }
+        let top = val(sorted[0])
+        guard top > 0 else { return ("—", [mEmpty("这一档这一轮全是 0（采样间隔里没动）")]) }
+        var rows: [NSView] = []
+        for a in sorted.prefix(7) where val(a) > 0 {
+            rows.append(mBarRow(cjS(a, "name", "—"), val(a), top, right: txt(val(a)),
+                                tint: mode == "mem" ? T.ok : (mode == "pwr" ? T.warn : T.pri)))
+        }
+        return ("\(apps.count) 个进程", rows)
     }
-    body.addArrangedSubview(hairline())
-    body.addArrangedSubview(tx("内存前 6", size: 10.5, weight: .semibold, color: T.text3))
-    for a in byMem {
-        body.addArrangedSubview(mBarRow(cjS(a, "name", "—"), cjN(a, "mem"), maxMem,
-                                        right: String(format: "%.0f MB", cjN(a, "mem")),
-                                        tint: T.ok))
-    }
-    return panel
 }
 
 /// 今天内存曲线：近 24 个点的内存占用
 @MainActor
 func makeHwMemDayCard(_ hub: Hub) -> NSView {
     let series = cjD(hub.overviewRaw["series"])
-    // series.mem 是 ["MM-DD HH:MM", 值] 的数组，按小时采样 —— 取最后 24 个点就是这一天的曲线。
+    // series.mem 是 ["MM-DD HH:MM", 值] 的数组，按小时采样 —— 24 个点就是一天。
     // （以前读 daily[].hourly_mem，可 daily 是「有账的那天」的聚合，今天还没结账时它是空的，
     //  卡片就显示「今天还没有采样」—— 明明 series 里一直有点。）
     let raw = (series["mem"] as? [[Any]]) ?? []
-    let pts: [(String, Double)] = raw.compactMap { r in
+    let pts: [(key: String, hh: String, v: Double)] = raw.compactMap { r in
         guard r.count >= 2, let k = r[0] as? String,
               let v = (r[1] as? NSNumber)?.doubleValue else { return nil }
-        // 标签形如 "12-01 23:31"：只取小时那两位，横轴才不打架
         let hh = k.split(separator: " ").last.map { String($0.prefix(2)) } ?? k
-        return (hh, v)
+        return (k, hh, v)
     }
-    let today = pts.suffix(24)
-    let (panel, body) = cardShell("今天内存曲线", icon: "waveform.path.ecg",
-                                  trailing: tx(hub.dash?.today ?? "", size: 10.5,
-                                               color: T.text3, mono: true))
-    guard !today.isEmpty else {
-        body.addArrangedSubview(mEmpty("没读到内存序列（/api/overview 的 series 是空的）"))
-        return panel
+    let legend = MLegend("内存曲线", [
+        "按小时采样，一天 24 个点。看的是「有没有冲到高位」「有没有一直不降」。",
+        "macOS 的内存是能压就压：数字高不代表卡，绿色内存（可压缩）被回收是正常操作。"
+        + "真正要留意的是**持续贴着 95% 以上**，那时候交换会开始动。",
+        "曲线只留最近几十个采样点，所以最早只能回看两三天。",
+    ])
+    return mSwitchCard("今天内存曲线", icon: "waveform.path.ecg", legend: legend,
+                       key: "hwmemday",
+                       chips: [("0", "今天"), ("1", "昨天"), ("2", "前天")]) { mode in
+        guard !pts.isEmpty else { return ("", [mEmpty("没读到内存序列（/api/overview 的 series 是空的）")]) }
+        let off = Int(mode) ?? 0
+        let end = pts.count - off * 24
+        guard end > 0, end - 24 > -24 else {
+            return ("只留了 \(pts.count) 个点", [mEmpty("这份采样回看不到那么早")])
+        }
+        let slice = Array(pts[max(0, end - 24)..<end])
+        let vals = slice.map { $0.v }
+        let maxV = vals.max() ?? 0, minV = vals.min() ?? 0
+        let avg = vals.reduce(0, +) / Double(max(1, vals.count))
+        let day = String(slice[slice.count - 1].key.prefix(5))
+        var rows: [NSView] = [mKpiRow([
+            mKpi("当前", String(format: "%.0f%%", vals.last ?? 0), tone: maxV >= 90 ? T.warn : T.text),
+            mKpi("峰值", String(format: "%.0f%%", maxV)),
+            mKpi("均值", String(format: "%.0f%%", avg)),
+            mKpi("最低", String(format: "%.0f%%", minV)),
+        ])]
+        let bars = HourBars()
+        bars.values = slice.map { ($0.hh, $0.v) }
+        bars.tint = T.warn
+        rows.append(bars)
+        rows.append(tx("\(day) · 按小时采样；横轴是钟点。", size: 9.5, color: T.text3))
+        return (day, rows)
     }
-    let vals = today.map { $0.1 }
-    let maxV = vals.max() ?? 0, minV = vals.min() ?? 0, avg = vals.reduce(0, +) / Double(vals.count)
-    body.addArrangedSubview(mKpiRow([
-        mKpi("当前", String(format: "%.0f%%", vals.last ?? 0), tone: maxV >= 90 ? T.warn : T.text),
-        mKpi("峰值", String(format: "%.0f%%", maxV)),
-        mKpi("均值", String(format: "%.0f%%", avg)),
-        mKpi("最低", String(format: "%.0f%%", minV)),
-    ]))
-    let bars = HourBars()
-    bars.values = today.map { ($0.0, $0.1) }
-    bars.tint = T.warn
-    body.addArrangedSubview(bars)
-    body.addArrangedSubview(tx("按小时采样（/api/overview 的 series.mem），看一天里有没有冲到高位。",
-                               size: 9.5, color: T.text3, lines: 2))
-    return panel
+}
+// MARK: - Agent 监控页（2026-12-03 重画）
+//
+// 这一版把两样丢了的东西补回来：
+//
+//   1. **切换**。网页版每张卡右上角都有一排小芯片 ——「列表 / 排行 / 花费」
+//      「花费 / 用量 / 分时 / 额度 / 名词」「字 / tok」「AI / 人工 / 提示词 / 字数」
+//      「近 7 / 30 / 90 天」「近 4 / 9 / 16 / 26 周」。12-02 原生化那一版只搬了
+//      正文，芯片全丢，同一张卡永远只显示一种口径。现在按 `mSwitchCard` 重做：
+//      换档只重画正文，不重新拉接口（数据是同一份，重拉要等网络还会闪），
+//      选择记在 `MCardPick` 里，60 秒刷新后还是那一档。
+//
+//   2. **图例**。标题行那颗小问号，点开说清这张卡在看什么、单位是什么。
+//      知识地层与知识指数这两张最容易被问「这到底是什么」，所以写得最细。
+//
+// 数据仍是那四份 JSON：overview（花费/进程/提示词）、workstat（180 天账本）、
+// pulse（节奏账：天 / 周 / 7×24）、dash。取值一律手取，少一个字段不该整张卡空白。
+
+// MARK: - 这张页专用的三个小画布
+
+/// 折线（时间投入）：面积 + 折线 + 末点。网页版是 SVG，这里直接画。
+final class PulseLine: NSView {
+    var values: [(String, Double)] = []
+    var tint: NSColor = T.pri
+    var height: CGFloat = 74
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard values.count > 0 else { return }
+        let base = bounds.height - 12
+        let maxV = max(1, values.map { $0.1 }.max() ?? 0)
+        let n = values.count
+        let step: CGFloat = n > 1 ? bounds.width / CGFloat(n - 1) : 0
+        func pt(_ i: Int) -> NSPoint {
+            NSPoint(x: n > 1 ? CGFloat(i) * step : bounds.midX,
+                    y: base - CGFloat(values[i].1 / maxV) * (base - 6))
+        }
+        // 面积
+        let area = NSBezierPath()
+        area.move(to: NSPoint(x: pt(0).x, y: base))
+        for i in 0..<n { area.line(to: pt(i)) }
+        area.line(to: NSPoint(x: pt(n - 1).x, y: base))
+        area.close()
+        tint.withAlphaComponent(0.16).setFill()
+        area.fill()
+        // 折线
+        let line = NSBezierPath()
+        line.lineWidth = 1.6
+        line.lineJoinStyle = .round
+        line.move(to: pt(0))
+        for i in 1..<n { line.line(to: pt(i)) }
+        tint.setStroke()
+        line.stroke()
+        // 末点
+        let d = pt(n - 1)
+        let dot = NSBezierPath(ovalIn: NSRect(x: d.x - 2.4, y: d.y - 2.4, width: 4.8, height: 4.8))
+        tint.setFill()
+        dot.fill()
+        // 首尾标签
+        let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
+        NSAttributedString(string: values[0].0, attributes: attr).draw(at: NSPoint(x: 0, y: base + 1))
+        let lastLabel = NSAttributedString(string: values[n - 1].0, attributes: attr)
+        let lw = lastLabel.size().width
+        lastLabel.draw(at: NSPoint(x: bounds.width - lw, y: base + 1))
+    }
 }
 
-// MARK: - Agent 监控页
+/// 7×24 格（活跃时段）：横 24 个钟点、竖 7 天，颜色深浅 = 这个钟点累计投入多少分钟。
+final class HourHeat: NSView {
+    var values: [Double] = []          // 168 个，下标 = 周一 0 点起
+    var tint: NSColor = T.pri
+    private let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+    private let rowH: CGFloat = 14
 
-/// 母任务：谁在干活、分给哪些模型 / 专家 / 技能
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: rowH * 7)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard values.count == 168 else { return }
+        let maxV = max(1, values.max() ?? 0)
+        let labelW: CGFloat = 15
+        let gap: CGFloat = 1.5
+        let cw = max(2, (bounds.width - labelW - gap * 23) / 24)
+        for w in 0..<7 {
+            let y = CGFloat(w) * (rowH - 1)
+            let attr: [NSAttributedString.Key: Any] = [
+                .font: T.font(8), .foregroundColor: T.text3,
+            ]
+            NSAttributedString(string: weekdays[w], attributes: attr)
+                .draw(at: NSPoint(x: 0, y: y + 2))
+            for h in 0..<24 {
+                let v = values[w * 24 + h]
+                // 开方压过：不然最忙那格独亮，其余全是一片淡
+                let a: CGFloat = v <= 0 ? 0.06
+                    : min(0.95, 0.14 + pow(CGFloat(v / maxV), 0.42) * 0.82)
+                tint.withAlphaComponent(a).setFill()
+                let r = NSRect(x: labelW + CGFloat(h) * (cw + gap), y: y,
+                               width: cw, height: rowH - 2.5)
+                NSBezierPath(roundedRect: r, xRadius: 1.5, yRadius: 1.5).fill()
+            }
+        }
+    }
+}
+
+/// 知识地层：一周一条，条里按「这一周围在各空间的 token 占比」切段（√ 归一）。
+final class StrataRows: NSView {
+    struct Week {
+        var label: String
+        var now: Bool
+        var segs: [(String, Double)]     // (空间名, token)
+    }
+    var weeks: [Week] = []
+    var palette: [NSColor] = []
+    /// 名字 → 固定颜色。有就优先用：某周某一段为 0 时 `segs` 会被过滤，
+    /// 按序号取色就会整体错位（这一周「墨山插件」拿到的颜色，下一周给了别人）。
+    var colorOf: [String: NSColor] = [:]
+    var rowH: CGFloat = 14
+    private let labelW: CGFloat = 34
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // 行数一多就是一两百点高，NSStackView 会优先压它而不是撑卡片 ——
+        // 不锁死的话「近 26 周」只能看见前十来周，下面悄悄没了。
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: max(1, CGFloat(weeks.count)) * rowH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !weeks.isEmpty else { return }
+        let barH = max(4, rowH - 6)
+        for (i, w) in weeks.enumerated() {
+            let y = CGFloat(i) * rowH
+            let attr: [NSAttributedString.Key: Any] = [
+                .font: T.font(8.5, w.now ? .semibold : .regular),
+                .foregroundColor: w.now ? T.text2 : T.text3,
+            ]
+            NSAttributedString(string: w.label, attributes: attr)
+                .draw(at: NSPoint(x: 0, y: y + (rowH - 10) / 2))
+            let x0 = labelW, wAll = bounds.width - labelW
+            var tot = 0.0
+            var ent: [(String, Double)] = []
+            for s in w.segs where s.1 > 0 {
+                ent.append((s.0, sqrt(s.1)))
+                tot += sqrt(s.1)
+            }
+            if tot <= 0 { ent = []; tot = 1 }
+            var x = x0
+            for (idx, s) in ent.enumerated() {
+                let segW = wAll * CGFloat(s.1 / tot)
+                let color = colorOf[s.0] ?? (palette.isEmpty ? T.pri : palette[idx % palette.count])
+                color.withAlphaComponent(w.now ? 0.95 : 0.8).setFill()
+                let r = NSRect(x: x, y: y + (rowH - barH) / 2, width: max(1, segW), height: barH)
+                NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+                x += segW
+            }
+            if ent.isEmpty {
+                T.lineSoft.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x0, y: y + (rowH - barH) / 2,
+                                                 width: wAll, height: barH),
+                             xRadius: 2, yRadius: 2).fill()
+            }
+        }
+    }
+}
+
+/// 知识指数：一天一根堆叠柱，四段 = 问 / 写 / 读 / 跑（单位是动作次数，不是 token）
+final class StackBars: NSView {
+    /// 段数是变的：AI 档四段（问/写/读/跑）、非AI 档按应用分段、全部档两段。
+    /// 所以不写死字段，用 `parts` 数组，颜色由 `colors` 按同一顺序给。
+    struct Day {
+        var label: String
+        var parts: [Double]
+        var total: Double { parts.reduce(0, +) }
+    }
+    var days: [Day] = []
+    var colors: [NSColor] = [T.warn.withAlphaComponent(0.72), T.pri,
+                             T.pri.withAlphaComponent(0.45), T.text3.withAlphaComponent(0.55)]
+    var height: CGFloat = 78
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !days.isEmpty else { return }
+        let base = bounds.height - 12
+        let maxV = max(10, days.map { $0.total }.max() ?? 0)
+        let gap: CGFloat = 2
+        let cw = max(2, (bounds.width - gap * CGFloat(days.count - 1)) / CGFloat(days.count))
+        for (i, d) in days.enumerated() {
+            let h = max(2, CGFloat(d.total / maxV) * base)
+            let x = CGFloat(i) * (cw + gap)
+            var y = base
+            for (idx, v) in d.parts.enumerated() {
+                guard v > 0 else { continue }
+                let color = colors.isEmpty ? T.pri : colors[idx % colors.count]
+                let sh = h * CGFloat(v / max(1, d.total))
+                color.setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: y - sh, width: cw, height: sh),
+                             xRadius: 1.5, yRadius: 1.5).fill()
+                y -= sh
+            }
+        }
+        let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
+        NSAttributedString(string: days[0].label, attributes: attr).draw(at: NSPoint(x: 0, y: base + 1))
+        let lastS = NSAttributedString(string: days[days.count - 1].label, attributes: attr)
+        lastS.draw(at: NSPoint(x: bounds.width - lastS.size().width, y: base + 1))
+    }
+}
+
+// MARK: - 名词表（「名词」那一档用）
+//
+// 这张表只解释「这些名字是什么」，不讲价格：价格在「花费」那一档。
+// 匹配用包含关系（deepseek-v4.1-flash → DeepSeek），表里没有的老实说没有。
+private let hwModelGloss: [(String, String, String)] = [
+    ("deepseek", "DeepSeek", "主力模型：便宜、上下文长，日常写码和整理都压在它身上。"),
+    ("hy4", "混元 4", "腾讯混元：中文语料厚，中文改写、摘要顺手。"),
+    ("qwen", "通义千问", "阿里通义：本地和云端都能跑，工具调用稳定。"),
+    ("claude", "Claude", "长文阅读与代码审阅见长。"),
+    ("gpt", "GPT", "通用对话与多模态。"),
+    ("glm", "智谱 GLM", "中文对话、结构化输出。"),
+    ("kimi", "Kimi", "超长文档阅读。"),
+    ("gemini", "Gemini", "谷歌模型，长上下文与图片理解。"),
+]
+
+private let hwAgentGloss: [(String, String, String)] = [
+    ("workbuddy", "客户端", "这台机器上的主力 AI 客户端，会话都记在它的账本里。"),
+    ("trae", "客户端", "写代码的客户端，账走另一套库。"),
+    ("explore", "子代理", "只读的翻代码专手：找文件、查实现，不改任何东西，所以又快又便宜。"),
+    ("general-purpose", "子代理", "通用跑腿：多步调研、连着执行一长串命令。"),
+    ("sheet-agent", "子代理", "表格专手：读 xlsx、改单元格、套公式、出汇总。"),
+    ("senior-developer", "专家", "全栈开发：给能直接跑的完整代码。"),
+    ("ui-designer", "专家", "界面与版式：布局、配色、组件方案。"),
+    ("agent", "模式", "自己动手干（读文件、跑命令、改代码）的那一档。"),
+    ("plan", "模式", "先出方案再动手，等你确认。"),
+    ("ask", "模式", "只回答、只读文件，不改任何东西。"),
+]
+
+private func hwGlossHit(_ tbl: [(String, String, String)], _ name: String) -> (String, String, String)? {
+    let k = name.lowercased()
+    for it in tbl where k.contains(it.0) { return it }
+    return nil
+}
+
+// MARK: - 母任务（空间 → 会话 → 说过的话）
+//
+// 数据源是 `/api/tasks?range=all`（`Hub.tasksRaw`），口径跟网页版 `03-mother.js`
+// 一模一样：先按 WorkBuddy 的**空间**归并成母任务（用户嘴里那个「分组」），
+// 母任务下面是名下那几条会话（子任务），再下面是那条会话里说过的话。
+//
+// 六个视角共用一份数据，换视角 / 换范围都**不重新拉接口** —— 拉一次要扫会话库
+// 0.6 秒（172KB），切个芯片重扫一遍是白花的。
+//
+// 数字口径有个坑：任务对象上自带的 `tok` / `asks` 是这条会话**一辈子**的累计，
+// 切到「7 天」它纹丝不动，看着就像没生效。所以每一个字段都按窗口重算。
+
+private struct TskSub {
+    var name: String
+    var tok: Double
+    var asks: Double
+    var days: Int
+    var tokDay: [String: Double]
+    var from: String
+    var to: String
+    var state: String
+    var kids: [(String, String)]      // (时间, 说过的话)
+}
+
+private struct TskMom {
+    var name: String
+    var agent: String
+    var subs: [TskSub] = []
+    var tok: Double = 0
+    var asks: Double = 0
+    var working: Int = 0
+    var tokDay: [String: Double] = [:]
+    var act: [String: Double] = [:]
+    var days: [String] = []
+}
+
+private let tskRanges: [(String, String)] = [("7", "7 天"), ("30", "30 天"), ("all", "全部")]
+
+private let ymdFmt: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd"
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = .current
+    return f
+}()
+
+private func ymdToday() -> String { ymdFmt.string(from: Date()) }
+
+private func ymdAdd(_ d: String, _ n: Int) -> String {
+    guard let t = ymdFmt.date(from: d),
+          let x = Calendar.current.date(byAdding: .day, value: n, to: t) else { return d }
+    return ymdFmt.string(from: x)
+}
+
+private func ymdDiff(_ a: String, _ b: String) -> Int {
+    guard let x = ymdFmt.date(from: a), let y = ymdFmt.date(from: b) else { return 0 }
+    return Int((x.timeIntervalSince(y) / 86400).rounded())
+}
+
+private func ymdList(_ from: String, _ to: String) -> [String] {
+    var out: [String] = []
+    var d = from
+    while d <= to && out.count < 400 {
+        out.append(d)
+        d = ymdAdd(d, 1)
+    }
+    return out
+}
+
+/// 窗口：7 天 / 30 天取日历天；「全部」从最早的活跃日算起，最多回看 120 天
+/// （再长一根格子不到 2pt，画出来只是噪音 —— 跟网页版同一个规矩）。
+private func tskWindow(_ raw: [String: Any], _ range: String) -> (from: String, to: String) {
+    let today = ymdToday()
+    if range == "7" { return (ymdAdd(today, -6), today) }
+    if range == "30" { return (ymdAdd(today, -29), today) }
+    var from = today
+    for g in cjA(raw["groups"]) {
+        for t in cjA(g["tasks"]) {
+            for (d, v) in cjD(t["tok_day"]) {
+                if ((v as? NSNumber)?.doubleValue ?? 0) > 0 && d < from { from = d }
+            }
+            for x in cjA(cjD(t["span"])["days"]) {
+                let d = cjS(x, "d")
+                if !d.isEmpty && d < from { from = d }
+            }
+        }
+    }
+    if ymdDiff(today, from) > 119 { from = ymdAdd(today, -119) }
+    return (from, today)
+}
+
+/// 按空间把会话并成母任务；所有数字只算窗口内的。
+private func tskMothers(_ raw: [String: Any], _ from: String, _ to: String) -> [TskMom] {
+    var map: [String: TskMom] = [:]
+    var order: [String] = []
+    for g in cjA(raw["groups"]) {
+        let agent = cjS(g, "agent")
+        for t in cjA(g["tasks"]) {
+            let span = cjD(t["span"])
+            var tokDay: [String: Double] = [:]
+            var tok = 0.0
+            for (d, v) in cjD(t["tok_day"]) {
+                let x = (v as? NSNumber)?.doubleValue ?? 0
+                guard x > 0, d >= from, d <= to else { continue }
+                tokDay[d] = x
+                tok += x
+            }
+            var act: [String: Double] = [:]
+            var asks = 0.0
+            for x in cjA(span["days"]) {
+                let d = cjS(x, "d")
+                guard !d.isEmpty, d >= from, d <= to else { continue }
+                let a = cjN(x, "a")
+                act[d] = a > 0 ? a : 1
+                asks += a > 0 ? a : 1
+            }
+            let daySet = Set(tokDay.keys).union(act.keys)
+            guard !daySet.isEmpty else { continue }     // 这个窗口里没动过：不占一行
+            if asks <= 0 && tok > 0 { asks = cjN(t, "asks") }
+            let sp = cjS(t, "space").trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = sp.isEmpty ? "未归属" + (agent == "WorkBuddy" ? "" : " · \(agent)") : sp
+            let kids = Array(cjA(t["children"]).suffix(6)).map {
+                (cjS($0, "at"), cjS($0, "text"))
+            }
+            let sub = TskSub(name: cjS(t, "name", "—"), tok: tok, asks: asks,
+                             days: daySet.count, tokDay: tokDay,
+                             from: cjS(span, "from"), to: cjS(span, "to"),
+                             state: cjS(t, "state"), kids: kids)
+            if map[key] == nil {
+                map[key] = TskMom(name: key, agent: agent)
+                order.append(key)
+            }
+            map[key]?.subs.append(sub)
+            map[key]?.tok += tok
+            map[key]?.asks += asks
+            if sub.state == "working" { map[key]?.working += 1 }
+            for (d, v) in tokDay { map[key]?.tokDay[d, default: 0] += v }
+            for (d, v) in act { map[key]?.act[d, default: 0] += v }
+        }
+    }
+    var out: [TskMom] = []
+    for k in order {
+        guard var m = map[k] else { continue }
+        // 去重：同一天可能两边都有（有活动、也有 token 账），直接拼会把天数数两遍
+        m.days = Array(Set(m.act.keys).union(m.tokDay.keys)).sorted()
+        m.subs.sort { ($0.tok, $0.asks) > ($1.tok, $1.asks) }
+        out.append(m)
+    }
+    out.sort {
+        if $0.tok != $1.tok { return $0.tok > $1.tok }
+        if $0.days.count != $1.days.count { return $0.days.count > $1.days.count }
+        return $0.name < $1.name
+    }
+    return out
+}
+
+/// 一格的颜色档：按这一屏所有「有量的格子」的四分位分 4 档。
+/// 固定阈值在这儿没用 —— 不同项目之间的 token 差三个数量级。
+private func tskQuart(_ vals: [Double]) -> (Double, Double, Double) {
+    let s = vals.filter { $0 > 0 }.sorted()
+    guard !s.isEmpty else { return (1, 2, 3) }
+    func q(_ p: Double) -> Double { s[min(s.count - 1, Int(Double(s.count) * p))] }
+    return (q(0.25), q(0.55), q(0.82))
+}
+
+private func tskLevel(_ v: Double, _ q: (Double, Double, Double)) -> NSColor {
+    if v >= q.2 { return T.pri.withAlphaComponent(0.92) }
+    if v >= q.1 { return T.pri.withAlphaComponent(0.66) }
+    if v >= q.0 { return T.pri.withAlphaComponent(0.42) }
+    return T.pri.withAlphaComponent(0.22)
+}
+
+/// 母任务 × 天 的一天一格（甘特 / 热图共用）。
+/// 甘特比热图多一条刻度轴：甘特要能对到「几号」，热图只要看出疏密。
+final class DayMatrix: NSView {
+    struct Row {
+        var name: String
+        var tok: Double
+        var tokDay: [String: Double]
+        var act: [String: Double]
+    }
+    var days: [String] = []
+    var rows: [Row] = []
+    var today = ""
+    var rowH: CGFloat = 16
+    var showAxis = true
+    private let nameW: CGFloat = 92
+    private let totW: CGFloat = 44
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric,
+               height: 14 + CGFloat(max(1, rows.count)) * rowH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !days.isEmpty, !rows.isEmpty else { return }
+        var all: [Double] = []
+        for r in rows { for d in days { if let v = r.tokDay[d], v > 0 { all.append(v) } } }
+        let q = tskQuart(all)
+        let x0 = nameW
+        let wAll = max(10, bounds.width - nameW - totW - 4)
+        let cw = wAll / CGFloat(days.count)
+        if showAxis {
+            let step = days.count <= 16 ? 1 : (days.count <= 40 ? 5 : 10)
+            var i = 0
+            while i < days.count {
+                if !(i == 0 && days.count > 16) {
+                    let a: [NSAttributedString.Key: Any] = [.font: T.font(8),
+                                                            .foregroundColor: T.text3]
+                    (mShort(days[i]) as NSString).draw(
+                        at: NSPoint(x: x0 + CGFloat(i) * cw, y: 0), withAttributes: a)
+                }
+                i += step
+            }
+        }
+        let nmStyle = NSMutableParagraphStyle()
+        nmStyle.lineBreakMode = .byTruncatingTail
+        for (ri, r) in rows.enumerated() {
+            let y = 14 + CGFloat(ri) * rowH
+            let na: [NSAttributedString.Key: Any] = [
+                .font: T.font(9.5), .foregroundColor: T.text2, .paragraphStyle: nmStyle,
+            ]
+            (r.name as NSString).draw(in: NSRect(x: 0, y: y + (rowH - 12) / 2,
+                                                 width: nameW - 8, height: 12),
+                                      withAttributes: na)
+            for (i, d) in days.enumerated() {
+                let v = r.tokDay[d] ?? 0
+                let act = r.act[d] ?? 0
+                var c: NSColor?
+                if v > 0 {
+                    c = tskLevel(v, q)
+                } else if act > 0 {
+                    // 动过但没 token 账（TRAE 那种）：浅灰，不冒充精确的量
+                    c = T.text3.withAlphaComponent(0.22)
+                }
+                let x = x0 + CGFloat(i) * cw
+                if let c {
+                    c.setFill()
+                    NSBezierPath(roundedRect: NSRect(x: x, y: y + 2,
+                                                     width: max(1, cw - 0.9),
+                                                     height: rowH - 6),
+                                 xRadius: 1.5, yRadius: 1.5).fill()
+                }
+                if d == today && (v > 0 || act > 0) {
+                    T.text3.withAlphaComponent(0.55).setStroke()
+                    let p = NSBezierPath(roundedRect: NSRect(x: x + 0.5, y: y + 2.5,
+                                                             width: max(1, cw - 1.9),
+                                                             height: rowH - 7),
+                                         xRadius: 1.5, yRadius: 1.5)
+                    p.lineWidth = 1
+                    p.stroke()
+                }
+            }
+            let sa: [NSAttributedString.Key: Any] = [.font: T.mono(9),
+                                                     .foregroundColor: T.text3]
+            let s = (r.tok > 0 ? mNum(r.tok) : "—") as NSString
+            let w = s.size(withAttributes: sa).width
+            s.draw(at: NSPoint(x: bounds.width - w, y: y + (rowH - 11) / 2),
+                   withAttributes: sa)
+        }
+    }
+}
+
+/// 母任务：一张会话树，六个视角（列表 / 甘特 / 排行 / 热图 / 成本 / 效率）。
 @MainActor
 func makeHwTaskCard(_ hub: Hub) -> NSView {
-    let clients = cjA(hub.overviewRaw["clients"])
-    let (panel, body) = cardShell("母任务", icon: "point.3.connected.trianglepath.dotted",
-                                  trailing: tx(clients.isEmpty ? "" : "\(clients.count) 个客户端",
-                                               size: 10.5, color: T.text3, mono: true))
-    guard let c = clients.first else {
-        body.addArrangedSubview(mEmpty("没读到客户端账本"))
-        return panel
+    let raw = hub.tasksRaw
+    let money = cjD(hub.overviewRaw["money"])
+    let cur = cjS(money, "currency", "¥")
+    var priced = 0.0, pricedTok = 0.0
+    for r in cjA(money["rows"]) where r["cost"] != nil {
+        priced += cjN(r, "cost")
+        pricedTok += cjN(r, "total")
     }
-    let tok = cjD(c["tokens"])
-    body.addArrangedSubview(hstack([
-        tx(cjS(c, "name", "—"), size: 13, weight: .semibold),
-        tx(cjS(c, "last"), size: 10.5, color: T.text3, mono: true),
-        spacer(),
-        tx("\(Int(cjN(c, "calls"))) 次 · \(mNum(cjN(tok, "in") + cjN(tok, "out"))) token",
-           size: 10.5, color: T.text3, mono: true),
-    ], spacing: 8))
+    let rate = pricedTok > 0 ? priced / pricedTok : 0      // ¥ / token
+    let today = ymdToday()
 
-    let kids = cjA(c["kids"])
-    let groups: [(String, String)] = [("model", "模型"), ("expert", "专家"),
-                                      ("mode", "模式"), ("skill", "技能"), ("mcp", "MCP")]
-    for (kind, label) in groups {
-        let rows = kids.filter { cjS($0, "kind") == kind }.sorted { cjN($0, "n") > cjN($1, "n") }
-        guard !rows.isEmpty else { continue }
-        body.addArrangedSubview(hairline())
-        body.addArrangedSubview(tx(label, size: 10.5, weight: .semibold, color: T.text3))
-        for r in rows.prefix(5) {
-            let n = Int(cjN(r, "n"))
-            let cost = cjN(r, "cost")
-            let right = cost > 0 ? "\(n) 次 · ¥\(String(format: "%.2f", cost))" : "\(n) 次"
-            body.addArrangedSubview(mLine(cjS(r, "name", "—"), right: right))
+    let legend = MLegend("母任务", [
+        "母任务 = 侧栏那个分组（WorkBuddy 的**空间**）。一个分组下面挂着十几条会话，"
+        + "一条会话就是一次子任务；再往下是那次会话里我说过的话。",
+        "六个视角看的是同一份账，只是切法不同：列表（谁在办、办了几轮）、"
+        + "甘特（哪天在动、断在哪）、排行（token 烧在哪条）、热图（哪个分组最近在推进）、"
+        + "成本（折成钱 + 七天了没动的僵尸）、效率（一句问话值多少 token）。",
+        "所有数字只算当前范围（7 天 / 30 天 / 全部，全部最多回看 120 天），"
+        + "不是会话一辈子的累计 —— 不然换个范围数字不动，看着像没生效。",
+        "TRAE 那种没有空间归属的老会话统一进「未归属 · TRAE」，它们没有 token 账，"
+        + "格子里画浅灰表示「那天动过」，不冒充精确的量。",
+    ], swatches: [("token 多", T.pri.withAlphaComponent(0.92)),
+                  ("token 少", T.pri.withAlphaComponent(0.22)),
+                  ("动过但没 token 账", T.text3.withAlphaComponent(0.22))])
+
+    return mSwitchCard("母任务", icon: "point.3.connected.trianglepath.dotted",
+                       legend: legend, key: "hwtask",
+                       chips: [("list", "列表"), ("gantt", "甘特"), ("rank", "排行"),
+                               ("heat", "热图"), ("cost", "成本"), ("eff", "效率")],
+                       cycleKey: "hwtaskwin", cycleItems: tskRanges,
+                       cycleStart: "30") { mode, range in
+        let (from, to) = tskWindow(raw, range)
+        let moms = tskMothers(raw, from, to)
+        guard !moms.isEmpty else {
+            return ("", [mEmpty(hub.tasksRaw.isEmpty
+                                ? "没读到会话库（/api/tasks 没响应或还在扫）"
+                                : "这个范围里没有会话")])
         }
-        if rows.count > 5 { body.addArrangedSubview(tx("…还有 \(rows.count - 5) 个", size: 9.5, color: T.text3)) }
+        let nSub = moms.reduce(0) { $0 + $1.subs.count }
+        let tokAll = moms.reduce(0.0) { $0 + $1.tok }
+        let stat = "\(moms.count) 组 · \(nSub) 条"
+        let dayList = ymdList(from, to)
+
+        switch mode {
+        case "gantt":
+            let m = DayMatrix()
+            m.days = dayList
+            m.today = today
+            m.rowH = 16
+            m.rows = moms.prefix(10).map {
+                DayMatrix.Row(name: $0.name, tok: $0.tok, tokDay: $0.tokDay, act: $0.act)
+            }
+            var rows: [NSView] = [m]
+            rows.append(tx("色深 = 当天烧的 token · 浅灰 = 动过但没 token 账 · "
+                           + "\(mShort(from)) → \(mShort(to)) · \(dayList.count) 天",
+                           size: 9.5, color: T.text3, lines: 2))
+            if moms.count > 10 {
+                rows.append(tx("还有 \(moms.count - 10) 组没画（按 token 排在后面）",
+                               size: 9.5, color: T.text3))
+            }
+            return (stat, rows)
+
+        case "heat":
+            let m = DayMatrix()
+            m.days = dayList
+            m.today = today
+            m.rowH = 13
+            m.showAxis = false
+            m.rows = moms.prefix(9).map {
+                DayMatrix.Row(name: $0.name, tok: $0.tok, tokDay: $0.tokDay, act: $0.act)
+            }
+            var rows: [NSView] = [m,
+                                  hstack([tx(mShort(from), size: 9, color: T.text3),
+                                          spacer(),
+                                          tx(mShort(to) + "（今天）", size: 9, color: T.text3)])]
+            if moms.count > 9 {
+                rows.append(tx("还有 \(moms.count - 9) 组（token 少，没画）", size: 9.5, color: T.text3))
+            }
+            return (stat, rows)
+
+        case "rank":
+            let top = moms.prefix(9)
+            guard let first = top.first, first.tok > 0 else {
+                return (stat, [mEmpty("这个范围里没有 token 账（只有动作次数）")])
+            }
+            var rows: [NSView] = []
+            for m in top where m.tok > 0 {
+                rows.append(mBarRow(m.name, m.tok, first.tok,
+                                    right: mNum(m.tok) + " · \(Int(m.asks)) 轮"))
+            }
+            rows.append(tx("按 token 总量（\(mNum(tokAll)) · \(Int(moms.reduce(0) { $0 + $1.asks })) 轮）",
+                           size: 9.5, color: T.text3))
+            return (stat, rows)
+
+        case "cost":
+            guard rate > 0 else {
+                return (stat, [mEmpty("没配价表（计费卡里没有定价的模型），这里只能看 token")])
+            }
+            var rows: [NSView] = [tx(String(format: "折价用混合单价 %@%.2f / 百万 token",
+                                            cur, rate * 1_000_000),
+                                     size: 9.5, color: T.text3)]
+            let top = moms.prefix(8)
+            guard let first = top.first else { return (stat, rows) }
+            for m in top where m.tok > 0 {
+                rows.append(mBarRow(m.name, m.tok, first.tok,
+                                    right: String(format: "%@%.1f", cur, m.tok * rate),
+                                    tint: T.accent))
+            }
+            rows.append(hairline())
+            // 僵尸：在办（state=working）但 7 天没动 —— 这不是「还在做」，是「忘了收尾」
+            let lastDay = dayList.last ?? today
+            var zom: [(String, String, Int, Double)] = []
+            for m in moms {
+                for s in m.subs where s.state == "working" {
+                    guard !s.to.isEmpty else { continue }
+                    let gap = ymdDiff(lastDay, s.to)
+                    if gap >= 7 { zom.append((s.name, m.name, gap, s.tok)) }
+                }
+            }
+            zom.sort { $0.2 > $1.2 }
+            rows.append(tx("在办但 7 天没动 · \(zom.isEmpty ? "没有" : "\(zom.count) 条")",
+                           size: 10, weight: .semibold, color: T.text3))
+            for z in zom.prefix(5) {
+                rows.append(mLine(z.0, right: "\(z.2) 天没动 · \(mNum(z.3))",
+                                  dot: false, tone: T.text2))
+            }
+            return (stat, rows)
+
+        case "eff":
+            let rows0 = moms.filter { $0.tok > 0 }.map { m -> (TskMom, Double, Double) in
+                let days = max(1, m.days.count)
+                return (m, m.asks > 0 ? m.tok / m.asks : 0, m.tok / Double(days))
+            }.sorted { $0.1 > $1.1 }
+            guard let first = rows0.first else {
+                return (stat, [mEmpty("这个范围里没有 token 账")])
+            }
+            func cell(_ s: String, _ head: Bool) -> NSView {
+                let t = tx(s, size: head ? 9 : 10,
+                           color: T.text3, mono: !head)
+                t.widthAnchor.constraint(equalToConstant: 58).isActive = true
+                t.alignment = .right
+                return t
+            }
+            func row(_ name: String, _ a: String, _ b: String, _ c: String,
+                     _ head: Bool) -> NSView {
+                hstack([tx(name, size: head ? 9 : 11, weight: head ? .semibold : .regular,
+                           color: head ? T.text3 : T.text2),
+                        spacer(), cell(a, head), cell(b, head), cell(c, head)], spacing: 6)
+            }
+            var rows: [NSView] = [row("母任务", "每条", "每天", "活跃天", true)]
+            for (m, perAsk, perDay) in rows0.prefix(9) {
+                rows.append(row(m.name, mNum(perAsk), mNum(perDay),
+                                "\(m.days.count) 天", false))
+            }
+            rows.append(tx("最贵的一条：\(first.0.name) · 每条 \(mNum(first.1)) token"
+                           + "（\(Int(first.0.asks)) 轮）", size: 9.5, color: T.text3, lines: 2))
+            return (stat, rows)
+
+        default:
+            var rows: [NSView] = [hstack([
+                tx("母任务 / 子任务", size: 9.5, weight: .semibold, color: T.text3),
+                spacer(),
+                tx("子任务 · 跨天 · 轮数", size: 9.5, color: T.text3),
+                tx("token", size: 9.5, color: T.text3, mono: true),
+            ], spacing: 8)]
+            // 8 组 × 4 条会把这卡拉成一屏半 —— 卡片没有折叠，那就只列前 6 组、每组 3 条，
+            // 剩下的在脚注里说清楚（要看全切「排行 / 甘特」，那两张是全量的前 N）
+            for m in moms.prefix(6) {
+                rows.append(hairline())
+                let head = hstack([
+                    tx(m.name, size: 12, weight: .medium),
+                    m.working > 0 ? tx("在办 \(m.working)", size: 9, color: T.warn) : spacer(),
+                    spacer(),
+                    tx("\(m.subs.count) 条 · \(m.days.count) 天 · \(Int(m.asks)) 轮",
+                       size: 9.5, color: T.text3, mono: true),
+                    tx(m.tok > 0 ? mNum(m.tok) : "—", size: 10.5, color: T.text3, mono: true),
+                ], spacing: 6)
+                rows.append(head)
+                for s in m.subs.prefix(3) {
+                    rows.append(mLine("· " + s.name, right: s.tok > 0 ? mNum(s.tok) : "",
+                                      tone: T.text2))
+                }
+                if m.subs.count > 3 {
+                    rows.append(tx("…还有 \(m.subs.count - 3) 条", size: 9.5, color: T.text3))
+                }
+            }
+            if moms.count > 6 {
+                rows.append(hairline())
+                rows.append(tx("还有 \(moms.count - 6) 组没列（按 token 排在后面）",
+                               size: 9.5, color: T.text3))
+            }
+            return (stat, rows)
+        }
     }
-    return panel
 }
 
-/// 花费与用量：花了多少钱、烧了多少 token
+private func kindLabel(_ k: String) -> String {
+    switch k {
+    case "model": return "模型"
+    case "expert": return "专家"
+    case "mode": return "模式"
+    case "skill": return "技能"
+    case "mcp": return "MCP"
+    default: return k
+    }
+}
+
+// MARK: - 花费与用量
+
+/// 花费与用量：钱、token、分时、额度、名词，五个口径。
 @MainActor
 func makeHwTokCard(_ hub: Hub) -> NSView {
     let money = cjD(hub.overviewRaw["money"])
     let tokens = cjD(hub.overviewRaw["tokens"])
-    let totals = cjD(tokens["totals"])
-    let days = cjA(tokens["by_day"])
-    let today = days.last ?? [:]
-    let cost = cjN(money, "cost")
-    let (panel, body) = cardShell("花费与用量", icon: "yensign.circle",
-                                  trailing: tx(cost > 0 ? String(format: "¥%.2f", cost) : "—",
-                                               size: 10.5, color: T.accent, mono: true))
-    guard !totals.isEmpty else {
-        body.addArrangedSubview(mEmpty("没读到 token 账本"))
-        return panel
+    let quota = cjD(hub.overviewRaw["quota"])
+    let legend = MLegend("花费与用量", [
+        "「花费」= 价表 × token 的估算，再乘上汇率；点了「录入账号」之后才会去问官方余额，"
+        + "没录的时候这里只是估算。",
+        "「用量」= 每天烧掉多少 token（进 + 出），看的是走势，不是钱。",
+        "「分时」= 今天逐小时的请求与 token；哪几个小时在烧钱，一眼看见。",
+        "「额度」= 撞到限额、断网、限流这些异常的记录（服务端返回的原始码）。"
+        + "它不代表花了多少，代表「有一次没跑成」。",
+        "「名词」= 这些模型和 agent 分别是谁、干什么的。",
+    ], swatches: [("进（prompt）", T.text3), ("出（completion）", T.pri)])
+    return mSwitchCard("花费与用量", icon: "yensign.circle",
+                       legend: legend, key: "hwtok",
+                       chips: [("cost", "花费"), ("use", "用量"), ("hour", "分时"),
+                               ("quota", "额度"), ("gloss", "名词")]) { mode in
+        switch mode {
+        case "use":
+            let totals = cjD(tokens["totals"])
+            let days = cjA(tokens["by_day"])
+            guard !totals.isEmpty else { return ("", [mEmpty("没读到 token 账本")]) }
+            var rows: [NSView] = [mKpiRow([
+                mKpi("总 token", mNum(cjN(totals, "total"))),
+                mKpi("输入", mNum(cjN(totals, "in"))),
+                mKpi("输出", mNum(cjN(totals, "out"))),
+                mKpi("缓存命中", String(format: "%.0f%%", cjN(tokens, "cache_hit") * 100)),
+                mKpi("调用", "\(Int(cjN(totals, "calls")))"),
+            ])]
+            let tail = days.suffix(14)
+            if !tail.isEmpty {
+                let bars = HourBars()
+                bars.values = tail.map { (mShort(cjS($0, "d")), cjN($0, "in") + cjN($0, "out")) }
+                bars.height = 66
+                rows.append(hairline())
+                rows.append(tx("近 14 天每天烧多少（进+出）", size: 10, color: T.text3))
+                rows.append(bars)
+            }
+            return ("\(days.count) 天有账", rows)
+        case "hour":
+            let hourly = cjA(tokens["hourly"])
+            guard !hourly.isEmpty else { return ("", [mEmpty("还没有逐小时账")]) }
+            // hourly 是「今天」的 24 个桶（key 形如 2026-12-03T08）。跨过零点那一刻可能
+            // 新旧混在一起，所以只取最后一天那 24 个。
+            let day = String(cjS(hourly.last ?? [:], "key").prefix(10))
+            let mine = hourly.filter { cjS($0, "key").hasPrefix(day) }
+            let src = mine.isEmpty ? hourly : mine
+            let calls = src.reduce(0.0) { $0 + cjN($1, "calls") }
+            let tok = src.reduce(0.0) { $0 + cjN($1, "in") + cjN($1, "out") }
+            var rows: [NSView] = [mKpiRow([
+                mKpi("当天请求", "\(Int(calls))"),
+                mKpi("当天 token", mNum(tok)),
+                mKpi("峰值小时", peakHourText(src)),
+            ])]
+            let bars = HourBars()
+            bars.values = src.map { (cjS($0, "h"), cjN($0, "in") + cjN($0, "out")) }
+            bars.height = 66
+            rows.append(bars)
+            rows.append(tx("柱高 = 这一小时进+出的 token；空的小时是没发请求。",
+                           size: 9.5, color: T.text3))
+            return ("\(day) · \(Int(calls)) 次", rows)
+        case "quota":
+            let events = cjA(quota["events"])
+            var byKind: [String: Int] = [:]
+            for e in events { byKind[cjS(e, "kind", "other"), default: 0] += 1 }
+            var rows: [NSView] = [mKpiRow([
+                mKpi("异常次数", "\(events.count)"),
+                mKpi("统计窗口", "近 \(Int(cjN(quota, "days"))) 天"),
+                mKpi("最近一次", String(cjS(quota, "last_s", "—").prefix(10))),
+            ])]
+            if events.isEmpty {
+                rows.append(mEmpty("这段时间没有限额 / 断网记录"))
+            } else {
+                for (k, n) in byKind.sorted(by: { $0.value > $1.value }) {
+                    rows.append(mLine(quotaLabel(k), right: "\(n) 次", tone: T.warn))
+                }
+                rows.append(hairline())
+                for e in events.suffix(4).reversed() {
+                    let at = cjS(e, "at")
+                    let t = cjS(e, "title", cjS(e, "proj", "—"))
+                    let n = Int(cjN(e, "n"))
+                    rows.append(mLine(String(t.prefix(22)), right: "\(n) 次", dot: false))
+                    rows.append(tx(String(at.prefix(16)).replacingOccurrences(of: "T", with: " "),
+                                   size: 9, color: T.text3))
+                }
+            }
+            return ("\(events.count) 条 · 近 \(Int(cjN(quota, "days"))) 天", rows)
+        case "gloss":
+            let rows0 = cjA(money["rows"]).filter { !cjS($0, "model").isEmpty }
+            let tot = rows0.reduce(0.0) { $0 + cjN($1, "total") }
+            var rows: [NSView] = [tx("模型 · 钱花给谁了", size: 10.5, weight: .semibold, color: T.text3)]
+            for r in rows0.sorted(by: { cjN($0, "total") > cjN($1, "total") }).prefix(5) {
+                let name = cjS(r, "model", "—")
+                let hit = hwGlossHit(hwModelGloss, name)
+                let pct = tot > 0 ? cjN(r, "total") / tot * 100 : 0
+                rows.append(tx(name, size: 11.5, weight: .medium))
+                rows.append(tx((hit?.1 ?? "厂商表里没记") + String(format: " · 占 %.0f%% token", pct),
+                               size: 9.5, color: T.text3))
+                rows.append(tx(hit?.2 ?? "这个模型的厂商和定位还没写进表里；数字是真的，解释暂时缺。",
+                               size: 10, color: T.text2, lines: 2))
+            }
+            var agents: [(String, Double, String)] = []
+            for c in cjA(hub.overviewRaw["clients"]) {
+                for k in cjA(c["kids"]) where ["mode", "expert", "skill", "mcp"].contains(cjS(k, "kind")) {
+                    let nm = cjS(k, "name")
+                    if nm.isEmpty { continue }
+                    agents.append((nm, cjN(k, "n"), cjS(k, "kind")))
+                }
+            }
+            rows.append(hairline())
+            rows.append(tx("Agent · 谁在替你干活", size: 10.5, weight: .semibold, color: T.text3))
+            for (nm, n, kind) in agents.sorted(by: { $0.1 > $1.1 }).prefix(4) {
+                let hit = hwGlossHit(hwAgentGloss, nm)
+                rows.append(mLine(nm, right: n > 0 ? "\(Int(n)) 次" : "没跑过"))
+                rows.append(tx(hit?.2 ?? kindLabel(kind) + " · 名字来自会话日志里真实的调用记录",
+                               size: 9.5, color: T.text3, lines: 2))
+            }
+            return ("\(rows0.count) 个模型 · \(agents.count) 个 agent", rows)
+        default:  // 花费
+            let rows0 = cjA(money["rows"]).filter { cjN($0, "cost") > 0 || cjN($0, "total") > 0 }
+            var rows: [NSView] = [mKpiRow([
+                mKpi("估算花费", String(format: "¥%.0f", cjN(money, "cost")), tone: T.accent),
+                mKpi("计费条目", "\(rows0.count)"),
+                mKpi("未定价", cjN(money, "unpriced") > 0 ? "\(Int(cjN(money, "unpriced"))) 条" : "—"),
+            ])]
+            guard !rows0.isEmpty else { return ("—", rows + [mEmpty("还没读到价表账")]) }
+            let top = rows0.sorted { cjN($0, "total") > cjN($1, "total") }.prefix(5)
+            let maxV = cjN(top.first ?? [:], "total")
+            for r in top {
+                rows.append(mBarRow(cjS(r, "model", "—"), cjN(r, "total"), maxV,
+                                    right: String(format: "¥%.0f · %@", cjN(r, "cost"),
+                                                  mNum(cjN(r, "total")))))
+            }
+            if cjN(money, "unpriced") > 0 {
+                rows.append(tx("有 \(Int(cjN(money, "unpriced"))) 个模型在单价表里没有档位，"
+                               + "它们的花费是「不知道」，不是 0。", size: 9.5, color: T.text3, lines: 2))
+            }
+            return (String(format: "¥%.0f", cjN(money, "cost")), rows)
+        }
     }
-    body.addArrangedSubview(mKpiRow([
-        mKpi("总 token", mNum(cjN(totals, "total"))),
-        mKpi("输入", mNum(cjN(totals, "in"))),
-        mKpi("输出", mNum(cjN(totals, "out"))),
-        mKpi("缓存命中", String(format: "%.1f%%", cjN(tokens, "cache_hit") * 100)),
-        mKpi("调用", "\(Int(cjN(totals, "calls")))"),
-    ]))
-    body.addArrangedSubview(tx(String(format: "今天 %@ · %@ token · %d 次调用",
-                                      mShort(cjS(today, "d")), mNum(cjN(today, "in") + cjN(today, "out")),
-                                      Int(cjN(today, "calls"))),
-                               size: 10.5, color: T.text3))
-    body.addArrangedSubview(hairline())
-    body.addArrangedSubview(tx("按模型", size: 10.5, weight: .semibold, color: T.text3))
-    let models = cjA(tokens["by_model"])
-    let maxTok = models.map { cjN($0, "total") }.max() ?? 1
-    for m in models.prefix(4) {
-        let c = cjN(m, "cost")
-        let right = (c > 0 ? "¥\(String(format: "%.2f", c)) · " : "") + mNum(cjN(m, "total"))
-        body.addArrangedSubview(mBarRow(cjS(m, "model", "—"), cjN(m, "total"), maxTok, right: right))
-    }
-    return panel
 }
 
-/// 计费账号：供应商余额 / 月度账单
+private func peakHourText(_ hourly: [[String: Any]]) -> String {
+    guard let peak = hourly.max(by: { cjN($0, "in") + cjN($0, "out") < cjN($1, "in") + cjN($1, "out") }),
+          cjN(peak, "in") + cjN(peak, "out") > 0 else { return "—" }
+    return cjS(peak, "h") + ":00"
+}
+
+private func quotaLabel(_ k: String) -> String {
+    switch k {
+    case "quota": return "额度用尽"
+    case "credit": return "余额/积分不足"
+    case "free": return "免费额度用完"
+    case "retry": return "重试"
+    default: return "其它（断网 / 限流 / 502）"
+    }
+}
+// MARK: - 计费账号
+
+/// 计费账号：供应商余额 / 月度账单（录入入口仍在网页版，这里只读）
 @MainActor
 func makeHwBillCard(_ hub: Hub) -> NSView {
     let b = cjD(hub.overviewRaw["billing"])
     let accounts = cjA(b["accounts"])
     let (panel, body) = cardShell("计费账号", icon: "doc.text",
                                   trailing: tx(accounts.isEmpty ? "未录入" : "\(accounts.count) 个",
-                                               size: 10.5, color: T.text3, mono: true))
+                                               size: 10.5, color: T.text3, mono: true),
+                                  legend: MLegend("计费账号", [
+                                      "「花费与用量」那张卡的金额是**价表乘 token 估出来的**；"
+                                      + "这里录了官方账号之后，余额和月度账单才是官方原话。",
+                                      "还没录账号时这张卡只告诉你「没录」，不会拿估算冒充余额。",
+                                      "录入入口在网页版：Agent 监控 → 计费账号 → + 录入账号。",
+                                  ]))
     guard cjB(b, "ok") else {
         body.addArrangedSubview(mEmpty("计费账号读不到"))
         return panel
@@ -719,6 +1649,8 @@ func makeHwBillCard(_ hub: Hub) -> NSView {
     return panel
 }
 
+// MARK: - 每条 token / 每条耗时
+
 /// 每条 token：一条提示词摊下来多少 token
 @MainActor
 func makeHwPtokCard(_ hub: Hub) -> NSView {
@@ -728,7 +1660,13 @@ func makeHwPtokCard(_ hub: Hub) -> NSView {
     let prompts = cjN(tot, "prompts")
     let (panel, body) = cardShell("每条 token", icon: "number",
                                   trailing: tx(prompts > 0 ? "\(Int(prompts)) 条" : "—",
-                                               size: 10.5, color: T.text3, mono: true))
+                                               size: 10.5, color: T.text3, mono: true),
+                                  legend: MLegend("每条 token", [
+                                      "一条提示词 = 我在输入框里敲的一轮。它带出去的不只是这句话："
+                                      + "系统提示、历史对话、读进来的文件都会重新发一遍，"
+                                      + "所以「入/条」通常是「出/条」的几十倍。",
+                                      "「合计/条」= 180 天总 token ÷ 总条数，用来判断「一句话到底有多贵」。",
+                                  ]))
     guard prompts > 0 else {
         body.addArrangedSubview(mEmpty("还没有提示词账"))
         return panel
@@ -754,7 +1692,13 @@ func makeHwPsecCard(_ hub: Hub) -> NSView {
     let avg = cjD(ws["avg"])
     let sec = cjN(avg, "sec_per_prompt")
     let (panel, body) = cardShell("每条耗时", icon: "timer",
-                                  trailing: tx(sec > 0 ? mDur(sec) : "—", size: 10.5, color: T.text3, mono: true))
+                                  trailing: tx(sec > 0 ? mDur(sec) : "—", size: 10.5,
+                                               color: T.text3, mono: true),
+                                  legend: MLegend("每条耗时", [
+                                      "一条提示词常带好几轮工具调用：读文件、跑命令、再改代码。"
+                                      + "所以「每条提示词」比「每次请求」长得多 —— 两个数都要看。",
+                                      "「每天 AI 时长」是它所有会话累计干活的时长，不是墙上的钟表时间。",
+                                  ]))
     guard sec > 0 else {
         body.addArrangedSubview(mEmpty("还没有够细的耗时账"))
         return panel
@@ -788,56 +1732,95 @@ func makeHwPsecCard(_ hub: Hub) -> NSView {
     return panel
 }
 
-/// 分 agent：谁在干活、各占多少
+// MARK: - 分 agent
+
+/// 分 agent：谁在干活、各占多少（可以按 token / 时长 / 条数排）
 @MainActor
 func makeHwAgentCard(_ hub: Hub) -> NSView {
-    let ws = hub.workstatRaw
-    let list = cjA(ws["agents"]).filter {
+    let list = cjA(hub.workstatRaw["agents"]).filter {
         cjN($0, "tok") > 0 || cjN($0, "secs") > 0 || cjN($0, "prompts") > 0
-    }.sorted { cjN($0, "tok") > cjN($1, "tok") }
-    let (panel, body) = cardShell("分 agent", icon: "person.2",
-                                  trailing: tx("\(list.count) 个", size: 10.5, color: T.text3, mono: true))
-    guard !list.isEmpty else {
-        body.addArrangedSubview(mEmpty("还没有 agent 记录"))
-        return panel
     }
-    let maxTok = list.map { cjN($0, "tok") }.max() ?? 1
-    for a in list.prefix(8) {
-        let tok = cjN(a, "tok")
-        let secs = cjN(a, "secs")
-        let right = (secs > 0 ? mDur(secs) + " · " : "") + (tok > 0 ? mNum(tok) : "无 token 账")
-        body.addArrangedSubview(mBarRow(cjS(a, "name", "—"), tok, maxTok, right: right))
+    let legend = MLegend("分 agent", [
+        "「agent」在这里指的是真正调模型的那个东西：客户端（WorkBuddy / TRAE）、"
+        + "子代理（Explore / general-purpose）、专家包，都算一条。",
+        "三个口径看的是三件事：token = 花了多少；时长 = 占了我多少时间；"
+        + "条数 = 我朝它说了多少句话。",
+        "有的条目没有 token 账（本地模型、别家客户端没记），那就只出现在「时长 / 条数」里。",
+    ])
+    return mSwitchCard("分 agent", icon: "person.2", legend: legend, key: "hwagent",
+                       chips: [("tok", "token"), ("secs", "时长"), ("prompts", "条数")]) { mode in
+        guard !list.isEmpty else { return ("", [mEmpty("还没有 agent 记录")]) }
+        let sorted = list.sorted { cjN($0, mode) > cjN($1, mode) }
+        guard cjN(sorted[0], mode) > 0 else {
+            return ("—", [mEmpty("这一档还没有账")])
+        }
+        let maxV = cjN(sorted[0], mode)
+        var rows: [NSView] = []
+        for a in sorted.prefix(8) {
+            let v = cjN(a, mode)
+            guard v > 0 else { continue }
+            let right: String
+            switch mode {
+            case "secs": right = mDur(v)
+            case "prompts": right = "\(Int(v)) 条"
+            default: right = mNum(v) + " token"
+            }
+            rows.append(mBarRow(cjS(a, "name", "—"), v, maxV, right: right,
+                                tint: mode == "secs" ? T.warn : T.pri))
+        }
+        return ("\(list.count) 个", rows)
     }
-    return panel
 }
 
-/// 提示词：一天说了多少字、平均多长
+// MARK: - 提示词
+
+/// 提示词：一天说了多少字 / 折算成多少 token
 @MainActor
 func makeHwPrmCard(_ hub: Hub) -> NSView {
     let p = cjD(hub.overviewRaw["prompts"])
-    let (panel, body) = cardShell("提示词", icon: "text.bubble",
-                                  trailing: tx(cjN(p, "n") > 0 ? "\(Int(cjN(p, "n"))) 条" : "—",
-                                               size: 10.5, color: T.text3, mono: true))
-    guard cjN(p, "n") > 0 else {
-        body.addArrangedSubview(mEmpty("还没有提示词记录"))
-        return panel
-    }
-    body.addArrangedSubview(mKpiRow([
-        mKpi("条数", "\(Int(cjN(p, "n")))"),
-        mKpi("写了多少字", mNum(cjN(p, "chars"))),
-        mKpi("平均每条", String(format: "%.0f 字", cjN(p, "per"))),
-        mKpi("活跃天", "\(Int(cjN(p, "active_days"))) 天"),
-        mKpi("每天", String(format: "%.1f 条", cjN(p, "per_active"))),
-    ]))
     let byDay = cjA(p["by_day"])
-    if !byDay.isEmpty {
-        let bars = HourBars()
-        bars.values = byDay.map { (mShort(cjS($0, "d")), cjN($0, "c")) }
-        bars.tint = T.pri
-        bars.height = 64
-        body.addArrangedSubview(bars)
+    let legend = MLegend("提示词", [
+        "「字」= 我在输入框里实际敲了多少个字符（中文按字算）。",
+        "「tok」= 同样这些字被模型读进去时折成的 token —— 两者不是一回事："
+        + "中文大约 1 字 ≈ 0.6~1 token，英文一个词可能拆成好几个。",
+        "「平均每条」是最能说明习惯的数：短命令多，还是长需求多。",
+    ])
+    return mSwitchCard("提示词", icon: "text.bubble", legend: legend, key: "hwprm",
+                       chips: [("chars", "字"), ("tok", "tok")]) { mode in
+        guard cjN(p, "n") > 0 else { return ("", [mEmpty("还没有提示词记录")]) }
+        if mode == "tok" {
+            let ptok = cjN(p, "ptok")
+            var rows: [NSView] = [mKpiRow([
+                mKpi("提示词 token", mNum(ptok)),
+                mKpi("每条", mNum(cjN(p, "per_tok"))),
+                mKpi("条数", "\(Int(cjN(p, "n")))"),
+            ])]
+            if !byDay.isEmpty {
+                let bars = HourBars()
+                bars.values = byDay.map { (mShort(cjS($0, "d")), cjN($0, "c")) }
+                bars.tint = T.warn
+                bars.height = 60
+                rows.append(bars)
+                rows.append(tx("按天：每天敲进去的字折成 token 的量。", size: 9.5, color: T.text3))
+            }
+            return ("\(Int(cjN(p, "n"))) 条 · \(mNum(ptok))", rows)
+        }
+        var rows: [NSView] = [mKpiRow([
+            mKpi("条数", "\(Int(cjN(p, "n")))"),
+            mKpi("写了多少字", mNum(cjN(p, "chars"))),
+            mKpi("平均每条", String(format: "%.0f 字", cjN(p, "per"))),
+            mKpi("活跃天", "\(Int(cjN(p, "active_days"))) 天"),
+            mKpi("每天", String(format: "%.1f 条", cjN(p, "per_active"))),
+        ])]
+        if !byDay.isEmpty {
+            let bars = HourBars()
+            bars.values = byDay.map { (mShort(cjS($0, "d")), cjN($0, "c")) }
+            bars.height = 60
+            rows.append(bars)
+            rows.append(tx("按天：每天敲了多少字。", size: 9.5, color: T.text3))
+        }
+        return ("\(Int(cjN(p, "n"))) 条", rows)
     }
-    return panel
 }
 
 /// 提示词分时：哪个小时在说话
@@ -848,7 +1831,13 @@ func makeHwPhrCard(_ hub: Hub) -> NSView {
     let winDays = Int(cjN(ws, "hours_win_days"))
     let (panel, body) = cardShell("提示词分时", icon: "clock",
                                   trailing: tx(winDays > 0 ? "取近 \(winDays) 天" : "",
-                                               size: 10.5, color: T.text3, mono: true))
+                                               size: 10.5, color: T.text3, mono: true),
+                                  legend: MLegend("提示词分时", [
+                                      "把整窗（近 \(winDays) 天）里每一条提示词按「几点敲的」归堆。",
+                                      "看的是作息：哪几个小时我通常在工作。挂机不算 —— "
+                                      + "只累加相邻两次操作间隔 ≤5 分钟的小段。",
+                                      "想看某一天的具体情况，用「分小时」那张。",
+                                  ]))
     guard !hours.isEmpty else {
         body.addArrangedSubview(mEmpty("还没有分时账"))
         return panel
@@ -875,7 +1864,12 @@ func makeHwLinkCard(_ hub: Hub) -> NSView {
     let links = cjN(tot, "links"), imgs = cjN(tot, "imgs")
     let (panel, body) = cardShell("链接与图片", icon: "link",
                                   trailing: tx("\(Int(links)) 链 · \(Int(imgs)) 图",
-                                               size: 10.5, color: T.text3, mono: true))
+                                               size: 10.5, color: T.text3, mono: true),
+                                  legend: MLegend("链接与图片", [
+                                      "数的是我粘进对话框的网址和张数 —— 模型要花 token 去读的东西。",
+                                      "一张图比一条链接贵得多：图会被切块编码，几万 token 起步。"
+                                      + "所以「图多」的日子，「每条 token」会明显抬起来。",
+                                  ]))
     body.addArrangedSubview(mKpiRow([
         mKpi("链接", "\(Int(links))"),
         mKpi("图片", "\(Int(imgs))"),
@@ -894,49 +1888,179 @@ func makeHwLinkCard(_ hub: Hub) -> NSView {
     }
     return panel
 }
+// MARK: - 活跃度
+
+/// 日历热图（可以按 AI / 人工 / 提示词 / 字数四种口径上色）
+final class CalHeat: NSView {
+    struct Cell {
+        var d: String
+        var ai: Double
+        var human: Double
+        var prompts: Double
+        var chars: Double
+    }
+    var cells: [Cell] = []
+    /// 0 = AI 时长，1 = 我敲键盘的时长，2 = 提示词条数，3 = 敲的字数
+    var lens = 0
+    private let rows = 7
+    private let gap: CGFloat = 2
+
+    private static let fmt: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return f
+    }()
+
+    private func value(_ c: Cell) -> Double {
+        switch lens {
+        case 1: return c.human
+        case 2: return c.prompts
+        case 3: return c.chars
+        default: return c.ai
+        }
+    }
+
+    private var tint: NSColor {
+        switch lens {
+        case 1: return T.ok
+        case 2: return T.warn
+        case 3: return T.text2
+        default: return T.pri
+        }
+    }
+
+    override var isFlipped: Bool { true }
+    /// 高度跟着格子大小走：格子是方的，宽度一变化高度也得跟着变（见 `layout()`）
+    private var wantH: CGFloat = 56
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: wantH)
+    }
+
+    override func layout() {
+        super.layout()
+        guard !cells.isEmpty, bounds.width > 40 else { return }
+        let cols = max(1, (cells.count + 6) / rows + 1)
+        let byW = (bounds.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let side = max(4, min(byW, 16))          // 方格子，最大 16
+        let want = side * CGFloat(rows) + gap * CGFloat(rows - 1)
+        if abs(want - wantH) > 0.5 {
+            wantH = want
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !cells.isEmpty else { return }
+        // 周一打头：第一格是周几，前面就空几格，否则整块会往前串一天
+        var lead = 0
+        if let d = CalHeat.fmt.date(from: cells[0].d) {
+            let wd = Calendar(identifier: .gregorian).component(.weekday, from: d)   // 1 = 周日
+            lead = (wd + 5) % 7
+        }
+        let n = lead + cells.count
+        let cols = max(1, (n + rows - 1) / rows)
+        // 格子画成**方的**：按宽高两个方向算一遍，取小的那个。
+        // 只按宽度摊的话，26 周的格子会变成 25×6 的横条，整块看着像斑马线。
+        let byW = (bounds.width - gap * CGFloat(cols - 1)) / CGFloat(cols)
+        let byH = (bounds.height - gap * CGFloat(rows - 1)) / CGFloat(rows)
+        let side = max(3, min(byW, byH))
+        let usedW = side * CGFloat(cols) + gap * CGFloat(cols - 1)
+        let x0 = max(0, (bounds.width - usedW) / 2)
+        let usedH = side * CGFloat(rows) + gap * CGFloat(rows - 1)
+        let y0 = max(0, (bounds.height - usedH) / 2)
+        let maxV = max(1, cells.map { value($0) }.max() ?? 0)
+        for (i, c) in cells.enumerated() {
+            let idx = i + lead
+            let col = idx / rows, row = idx % rows
+            guard col < cols else { break }
+            let v = value(c)
+            // 开方压过：不然只有最忙那天看得见，其余全是一片淡
+            let a: CGFloat = v <= 0 ? 0.07
+                : min(0.95, 0.16 + pow(CGFloat(v / maxV), 0.5) * 0.79)
+            tint.withAlphaComponent(a).setFill()
+            let r = NSRect(x: x0 + CGFloat(col) * (side + gap),
+                           y: y0 + CGFloat(row) * (side + gap),
+                           width: side, height: side)
+            NSBezierPath(roundedRect: r, xRadius: 2, yRadius: 2).fill()
+        }
+    }
+}
 
 /// 活跃度：180 天日历热图
 @MainActor
 func makeHwCalCard(_ hub: Hub) -> NSView {
     let heat = cjD(hub.workstatRaw["heat"])
-    let cells = cjA(heat["cells"])
+    let raw = cjA(heat["cells"])
     let activeDays = Int(cjN(hub.workstatRaw, "active_days"))
-    let (panel, body) = cardShell("活跃度", icon: "calendar",
-                                  trailing: tx(activeDays > 0 ? "\(activeDays) 天有账" : "",
-                                               size: 10.5, color: T.text3, mono: true))
-    guard !cells.isEmpty else {
-        body.addArrangedSubview(mEmpty("还没有热力账"))
-        return panel
+    var chars: [String: Double] = [:]
+    for r in cjA(hub.workstatRaw["rows"]) { chars[cjS(r, "d")] = cjN(r, "chars") }
+    let cells = raw.map { c -> CalHeat.Cell in
+        let d = cjS(c, "d")
+        return CalHeat.Cell(d: d, ai: cjN(c, "ai"), human: cjN(c, "human"),
+                            prompts: cjN(c, "prompts"), chars: chars[d] ?? 0)
     }
-    let grid = HeatGrid()
-    grid.cells = cells.map { (cjN($0, "ai"), cjN($0, "human")) }
-    grid.cols = max(1, (cells.count + 6) / 7)
-    body.addArrangedSubview(grid)
-    let from = cjS(heat, "from"), to = cjS(heat, "to")
-    body.addArrangedSubview(tx("\(from) → \(to) · 颜色深浅 = 当天干活时长（AI 紫 + 人 灰绿）",
-                               size: 9.5, color: T.text3, lines: 2))
-    return panel
+    let legend = MLegend("活跃度", [
+        "一格 = 一天，从 \(cjS(heat, "from", "—")) 到今天。颜色越深，那天越忙。",
+        "四个口径：「AI」= AI 实际干活的时长；「人工」= 我敲键盘的时长；"
+        + "「提示词」= 那天敲了几句；「字数」= 敲了多少字。",
+        "时长只累加相邻两次操作间隔 ≤5 分钟的小段 —— 挂着不动的时间不算。",
+    ], swatches: [("AI 时长", T.pri), ("人工时长", T.ok), ("提示词条数", T.warn), ("字数", T.text2)])
+    return mSwitchCard("活跃度", icon: "calendar", legend: legend, key: "hwcal",
+                       chips: [("ai", "AI"), ("human", "人工"),
+                               ("prompts", "提示词"), ("chars", "字数")]) { mode in
+        guard !cells.isEmpty else { return ("", [mEmpty("还没有热力账")]) }
+        let grid = CalHeat()
+        grid.cells = cells
+        grid.lens = mode == "human" ? 1 : (mode == "prompts" ? 2 : (mode == "chars" ? 3 : 0))
+        var rows: [NSView] = [grid]
+        // 连续天数
+        var run = 0, best = 0, act = 0
+        for c in cells {
+            let v = grid.lens == 1 ? c.human : (grid.lens == 2 ? c.prompts
+                                               : (grid.lens == 3 ? c.chars : c.ai))
+            if v > 0 { act += 1; run += 1; best = max(best, run) } else { run = 0 }
+        }
+        let foot: String
+        switch grid.lens {
+        case 1: foot = "颜色深浅 = 我自己敲键盘的时长"
+        case 2: foot = "颜色深浅 = 那天敲了几句"
+        case 3: foot = "颜色深浅 = 那天敲了多少字"
+        default: foot = "颜色深浅 = AI 干活的时长"
+        }
+        rows.append(tx("\(cjS(heat, "from", "—")) → \(cjS(heat, "to", "—")) · \(foot)",
+                       size: 9.5, color: T.text3, lines: 2))
+        _ = activeDays
+        return ("活跃 \(act)/\(cells.count) 天 · 连续 \(best) 天", rows)
+    }
 }
+
+// MARK: - 分小时 / 屏幕时间
 
 /// 分小时：一天 24 小时里 AI 与人在干什么
 @MainActor
 func makeHwHodCard(_ hub: Hub) -> NSView {
     let hours = cjA(hub.workstatRaw["hours_win"])
     let (panel, body) = cardShell("分小时", icon: "chart.bar.xaxis",
-                                  trailing: tx("24 小时", size: 10.5, color: T.text3, mono: true))
+                                  trailing: tx("24 小时", size: 10.5, color: T.text3, mono: true),
+                                  legend: MLegend("分小时", [
+                                      "把整窗每天的 24 小时叠在一起：这个钟点我通常在干什么。",
+                                      "上下两张分开画：上面是 AI 在干活的分钟数，下面是**我**在敲键盘的分钟数。"
+                                      + "两条一起看才知道是「我一直在催它」还是「它在跑、我在等」。",
+                                  ], swatches: [("AI 在干", T.pri), ("我在干", T.ok)]))
     guard !hours.isEmpty else {
         body.addArrangedSubview(mEmpty("还没有分时账"))
         return panel
     }
     let ai = HourBars()
     ai.values = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "ai") / 60) }
-    ai.height = 62
+    ai.height = 58
     body.addArrangedSubview(tx("AI 在干（分钟）", size: 10, color: T.text3))
     body.addArrangedSubview(ai)
     let hu = HourBars()
     hu.values = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "human") / 60) }
     hu.tint = T.ok
-    hu.height = 62
+    hu.height = 58
     body.addArrangedSubview(tx("我在干（分钟）", size: 10, color: T.text3))
     body.addArrangedSubview(hu)
     return panel
@@ -950,11 +2074,17 @@ func makeHwScreenCard(_ hub: Hub) -> NSView {
     let apps = appsRaw.compactMap { r -> (String, Double)? in
         guard r.count >= 2 else { return nil }
         let name = (r[0] as? String) ?? "—"
+        if AppClass.isNoise(name) { return nil }   // loginwindow / 通知中心不是「我在用」
         let sec = (r[1] as? NSNumber)?.doubleValue ?? 0
         return (name, sec)
     }
     let (panel, body) = cardShell("屏幕时间", icon: "display",
-                                  trailing: tx(cjS(scr, "day"), size: 10.5, color: T.text3, mono: true))
+                                  trailing: tx(cjS(scr, "day"), size: 10.5, color: T.text3, mono: true),
+                                  legend: MLegend("屏幕时间", [
+                                      "这份数来自系统的「屏幕使用时间」库，跟 AI 账无关 —— "
+                                      + "它回答的是「我今天在电脑前干什么」，不是「AI 干了多少」。",
+                                      "读不到的时候通常是权限：系统设置 → 隐私与安全性 → 完全磁盘访问权限。",
+                                  ]))
     guard !apps.isEmpty else {
         body.addArrangedSubview(mEmpty(cjS(scr, "why", "还没有屏幕时间数据")))
         return panel
@@ -968,117 +2098,406 @@ func makeHwScreenCard(_ hub: Hub) -> NSView {
     return panel
 }
 
-/// 时间投入：AI 与人的时长分布
+// MARK: - 节奏四张（时间投入 / 活跃时段 / 知识地层 / 知识指数）
+//
+// 这四张吃的是同一份 `/api/pulse`：days（每天投入分钟 / token / 动作）、
+// weeks（按周汇总的空间 token）、hours_by（7×24 分钟）。窗口只在前端切片，
+// 换档不发请求 —— 180 天的账一次就取回来了。
+
+private let pulseWindows: [(String, String)] = [("7", "近 7 天"), ("14", "近 14 天"),
+                                                ("30", "近 30 天"), ("60", "近 60 天"),
+                                                ("90", "近 90 天")]
+
+/// 时间投入：AI 与人的时长分布（近 N 天的曲线）
 @MainActor
 func makeHwTimeCard(_ hub: Hub) -> NSView {
-    let tot = cjD(hub.workstatRaw["tot"])
-    let avg = cjD(hub.workstatRaw["avg"])
-    let ai = cjN(tot, "ai"), human = cjN(tot, "human")
-    let (panel, body) = cardShell("时间投入", icon: "hourglass",
-                                  trailing: tx(mDur(ai + human), size: 10.5, color: T.text3, mono: true))
-    guard ai + human > 0 else {
-        body.addArrangedSubview(mEmpty("还没有时长账"))
-        return panel
+    let days = cjA(hub.pulseRaw["days"])
+    let legend = MLegend("时间投入", [
+        "每一分钟都是「我或 AI 真的在动」的时间：相邻两次操作间隔 ≤5 分钟才算，挂机不算。",
+        "曲线是每天投入的分钟数；「今天」是最后一根。",
+        "单位是分钟，不是小时 —— 一天几百分钟，写成 0.3 小时看不出差别。",
+    ], swatches: [("每天投入", T.pri), ("今天（末点）", T.pri)])
+    return mSwitchCard("时间投入", icon: "hourglass", legend: legend, key: "hwtime",
+                       chips: pulseWindows) { mode in
+        let n = Int(mode) ?? 30
+        let win = days.suffix(n)
+        guard let last = win.last else { return ("", [mEmpty("还没读到节奏账")]) }
+        let act = win.map { cjN($0, "act") }
+        let sum = act.reduce(0, +)
+        guard sum > 0 else { return ("近 \(n) 天", [mEmpty("这个窗口里没有投入记录")]) }
+        let peak = act.max() ?? 0
+        var rows: [NSView] = [mKpiRow([
+            mKpi("合计", String(format: "%.0f 分钟", sum)),
+            mKpi("今天", String(format: "%.0f 分钟", cjN(last, "act"))),
+            mKpi("平均", String(format: "%.0f 分钟/天", sum / Double(win.count))),
+            mKpi("峰值", String(format: "%.0f 分钟", peak)),
+        ])]
+        let line = PulseLine()
+        line.values = win.map { (mShort(cjS($0, "d")), cjN($0, "act")) }
+        rows.append(line)
+        rows.append(tx("柱状是每天的投入分钟；末点是今天。", size: 9.5, color: T.text3))
+        return ("", rows)
     }
-    body.addArrangedSubview(mKpiRow([
-        mKpi("AI 在干", mDur(ai)),
-        mKpi("我在干", mDur(human)),
-        mKpi("每天 AI", String(format: "%.1f h", cjN(avg, "ai_hours_per_day"))),
-        mKpi("每天我", String(format: "%.1f h", cjN(avg, "human_hours_per_day"))),
-    ]))
-    let ratio = ai / max(ai + human, 1)
-    body.addArrangedSubview(BarView(value: ratio, tint: T.pri))
-    body.addArrangedSubview(tx(String(format: "AI 占 %.0f%% · 人占 %.0f%%（180 天累计）",
-                                      ratio * 100, (1 - ratio) * 100),
-                               size: 10, color: T.text3))
-    return panel
 }
 
-/// 活跃时段：24 小时里哪段最忙（AI 小时数）
+/// 活跃时段：7×24 里哪段最忙
 @MainActor
 func makeHwHourCard(_ hub: Hub) -> NSView {
-    let hours = cjA(hub.workstatRaw["hours"])
-    let (panel, body) = cardShell("活跃时段", icon: "clock.badge.checkmark",
-                                  trailing: tx("全天", size: 10.5, color: T.text3, mono: true))
-    guard !hours.isEmpty else {
-        body.addArrangedSubview(mEmpty("还没有分时账"))
-        return panel
+    let by = cjD(hub.pulseRaw["hours_by"])
+    let full = (hub.pulseRaw["hours"] as? [NSNumber])?.map { $0.doubleValue } ?? []
+    let legend = MLegend("活跃时段", [
+        "横轴是 24 个钟点，竖轴是周一到周日。一格 = 「这一周几的这个钟点」累计投入的分钟数。",
+        "颜色越深，这个钟点越常在工作。开方压过一档：最忙的格子不会把别的全压成灰色。",
+        "窗口可切 30 / 90 / 180 天；90 和 180 天那份还没算出来时，会退回全窗那一份并在右上角注明。",
+    ])
+    let wins: [(String, String)] = [("30", "近 30 天"), ("90", "近 90 天"), ("180", "近 180 天")]
+    return mSwitchCard("活跃时段", icon: "clock.badge.checkmark", legend: legend,
+                       key: "hwhour", chips: wins) { mode in
+        let arr = (by[mode] as? [NSNumber])?.map { $0.doubleValue } ?? []
+        var vals = arr.count == 168 ? arr : full
+        var note = ""
+        if vals.count != 168 { return (note, [mEmpty("还没读到 7×24 的账")]) }
+        if (vals.max() ?? 0) <= 0 && (full.max() ?? 0) > 0 {
+            vals = full
+            note = "全窗（\(mode) 天那份还没算）"
+        }
+        let v = HourHeat()
+        v.values = vals
+        var rows: [NSView] = [v]
+        let peak = vals.enumerated().max { $0.element < $1.element }
+        if let peak, peak.element > 0 {
+            let wk = ["一", "二", "三", "四", "五", "六", "日"][peak.offset / 24]
+            rows.append(tx(String(format: "最常 周%@ %02d:00 · %d 分钟", wk,
+                                  peak.offset % 24, Int(peak.element)),
+                           size: 10.5, color: T.text3))
+        }
+        rows.append(tx("颜色越深 = 这个钟点越常在干活（单位：分钟）。", size: 9.5, color: T.text3))
+        return (note, rows)
     }
-    let bars = HourBars()
-    bars.values = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "ai") / 3600) }
-    bars.height = 70
-    body.addArrangedSubview(bars)
-    let peak = hours.enumerated().max { cjN($0.element, "ai") < cjN($1.element, "ai") }
-    if let peak, cjN(peak.element, "ai") > 0 {
-        body.addArrangedSubview(tx(String(format: "最忙 %02d:00–%02d:00 · AI 干了 %.1f 小时",
-                                          peak.offset, peak.offset + 1, cjN(peak.element, "ai") / 3600),
-                                   size: 10.5, color: T.text3))
-    }
-    return panel
 }
 
-/// 知识地层：每个空间攒了多少 token
+/// 知识地层：每周一条，段长 = 那一周各空间的 token 占比
 @MainActor
 func makeHwStratCard(_ hub: Hub) -> NSView {
-    let days = cjA(hub.pulseRaw["days"])
-    // 把每天的分层账加起来：layers = {"个人中台": 12, "墨山插件": 34}
-    var sum: [String: Double] = [:]
-    for d in days {
-        for (k, v) in cjD(d["layers"]) {
-            sum[k, default: 0] += (v as? NSNumber)?.doubleValue ?? 0
+    let weeks = cjA(hub.pulseRaw["weeks"])
+    let spaces = (hub.pulseRaw["spaces"] as? [String]) ?? []
+    let palette = strataPalette()
+    // 前台应用按周摊（同一把尺子：周一）
+    var byWeek: [String: [(String, Double)]] = [:]
+    for a in hub.appDays { byWeek[WeekKey.monday(a.day), default: []].append((a.name, a.secs)) }
+    let screens = hub.screenDayCount
+    let wins: [(String, String)] = [("4", "近 4 周"), ("9", "近 9 周"),
+                                    ("16", "近 16 周"), ("26", "近 26 周")]
+    return mSwitchCard("知识地层", icon: "square.3.layers.3d",
+                       legend: hostStratLegend(spaces, palette: palette),
+                       key: "hwstrat", chips: [("ai", "AI"), ("all", "全部"), ("local", "非AI")],
+                       cycleKey: "hwstratwin", cycleItems: wins, cycleStart: "9") { mode, win in
+        let n = Int(win) ?? 9
+        let winW = weeks.suffix(n)
+        let nowW = cjS(winW.last ?? [:], "w")
+        let rowsV = StrataRows()
+        rowsV.palette = palette
+        rowsV.rowH = max(7, min(18, 170 / CGFloat(max(1, winW.count))))
+
+        // ---- AI 档：周 × 空间，单位 token
+        if mode == "ai" {
+            guard !winW.isEmpty else { return ("", [mEmpty("没读到分周账（/api/pulse 无响应）")]) }
+            // 先按窗口内 token 总量排名：前 5 名各给一个颜色，其余合并成「其他」。
+            // 不能每个空间一个颜色 —— 空间有十几个，图例放不下，就会出现
+            // 「一条显眼的红带，图例里找不到红色是谁」（√ 归一还会放大这种情况）。
+            var tot: [String: Double] = [:]
+            for w in winW {
+                for (k, v) in cjD(w["spaces"]) {
+                    tot[k, default: 0] += (v as? NSNumber)?.doubleValue ?? 0
+                }
+            }
+            let ranked = tot.filter { $0.value > 0 }.sorted { $0.value > $1.value }.map { $0.key }
+            let top = ranked.prefix(5)
+            let topSet = Set(top)
+            var colorOf: [String: NSColor] = [:]
+            for (i, nm) in top.enumerated() { colorOf[nm] = palette[i % palette.count] }
+            colorOf["其他空间"] = T.text3.withAlphaComponent(0.45)
+            rowsV.colorOf = colorOf
+            var wsum = 0.0
+            rowsV.weeks = winW.map { w in
+                let sp = cjD(w["spaces"])
+                var segs: [(String, Double)] = []
+                var other = 0.0
+                for nm in top {
+                    let v = cjN(sp, nm)
+                    if v > 0 { segs.append((nm, v)) }
+                }
+                for (k, v) in sp {
+                    let d = (v as? NSNumber)?.doubleValue ?? 0
+                    if d > 0, !topSet.contains(k) { other += d }
+                }
+                if other > 0 { segs.append(("其他空间", other)) }
+                wsum += cjN(w, "tok")
+                return StrataRows.Week(label: mShort(cjS(w, "w")), now: cjS(w, "w") == nowW, segs: segs)
+            }
+            var rows: [NSView] = [rowsV]
+            var leg = top.map { ($0, colorOf[$0] ?? T.pri) }
+            if ranked.count > top.count {
+                leg.append(("其他空间 \(ranked.count - top.count) 个",
+                            colorOf["其他空间"] ?? T.text3))
+            }
+            rows.append(mDotLegend(leg))
+            rows.append(tx("合计 \(mNum(wsum)) token · \(ranked.count) 个空间 · 段长按 √token 归一",
+                           size: 9.5, color: T.text3, lines: 2))
+            return ("", rows)
         }
+
+        // ---- 非AI / 全部：单位是分钟（人机共有的一把尺子）
+        guard !winW.isEmpty else { return ("", [mEmpty("没读到分周账（/api/pulse 无响应）")]) }
+        let wkKeys = winW.map { cjS($0, "w") }
+        var totalMin = 0.0
+        var colorOf: [String: NSColor] = [:]
+
+        if mode == "local" {
+            // 前 4 个本地应用固定成段（按窗口内总时长排），其余并入「其他」
+            var sum: [String: Double] = [:]
+            for k in wkKeys { for (nm, sec) in byWeek[k] ?? [] where !AppClass.isAI(nm) {
+                sum[nm, default: 0] += sec } }
+            let top = sum.sorted { $0.value > $1.value }.prefix(4).map { $0.key }
+            for (i, nm) in top.enumerated() { colorOf[nm] = palette[i % palette.count] }
+            colorOf["其他"] = T.text3.withAlphaComponent(0.5)
+            rowsV.colorOf = colorOf
+            rowsV.weeks = winW.map { w in
+                let k = cjS(w, "w")
+                var m: [String: Double] = [:]
+                var other = 0.0
+                for (nm, sec) in byWeek[k] ?? [] {
+                    if AppClass.isAI(nm) { continue }
+                    if top.contains(nm) { m[nm, default: 0] += sec } else { other += sec }
+                }
+                if other > 0 { m["其他"] = other }
+                let mins = m.mapValues { $0 / 60 }
+                totalMin += mins.values.reduce(0, +)
+                return StrataRows.Week(label: mShort(k), now: k == nowW,
+                                       segs: mins.map { ($0.key, $0.value) })
+            }
+            var rows: [NSView] = [rowsV]
+            rows.append(mDotLegend(top.map { ($0, colorOf[$0] ?? T.pri) }
+                                   + [("其他", colorOf["其他"] ?? T.text3)]))
+            rows.append(tx("合计 \(mDur(totalMin * 60)) 前台 · 前 4 个应用 + 其他 · "
+                           + "段长按 √分钟归一。\(screensBlockNote(screens))",
+                           size: 9.5, color: T.text3, lines: 3))
+            return ("", rows)
+        }
+
+        // ---- 全部档：AI 活跃（act）+ 本地应用，两段
+        var aiSum: [String: Double] = [:]
+        for k in wkKeys { for (nm, sec) in byWeek[k] ?? [] where !AppClass.isAI(nm) {
+            aiSum[nm, default: 0] += sec } }
+        let top3 = aiSum.sorted { $0.value > $1.value }.prefix(3).map { $0.key }
+        colorOf["AI 活跃"] = T.pri
+        for (i, nm) in top3.enumerated() { colorOf[nm] = palette[(i + 1) % palette.count] }
+        colorOf["其他"] = T.text3.withAlphaComponent(0.5)
+        rowsV.colorOf = colorOf
+        rowsV.weeks = winW.map { w in
+            let k = cjS(w, "w")
+            var segs: [(String, Double)] = []
+            let act = cjN(w, "act") / 60
+            if act > 0 { segs.append(("AI 活跃", act)) }
+            var other = 0.0
+            for (nm, sec) in byWeek[k] ?? [] {
+                if AppClass.isAI(nm) { continue }
+                if top3.contains(nm) { segs.append((nm, sec / 60)) } else { other += sec }
+            }
+            if other > 0 { segs.append(("其他", other / 60)) }
+            totalMin += segs.reduce(0) { $0 + $1.1 }
+            return StrataRows.Week(label: mShort(k), now: k == nowW, segs: segs)
+        }
+        var rows: [NSView] = [rowsV]
+        rows.append(mDotLegend([("AI 活跃", T.pri)]
+                               + top3.map { ($0, colorOf[$0] ?? T.pri) }
+                               + [("其他", colorOf["其他"] ?? T.text3)]))
+        rows.append(tx("合计 \(mDur(totalMin * 60)) · AI 活跃分钟 + 本地前台分钟。"
+                       + "\(screensBlockNote(screens))",
+                       size: 9.5, color: T.text3, lines: 3))
+        return ("", rows)
     }
-    let list = sum.sorted { $0.value > $1.value }
-    let (panel, body) = cardShell("知识地层", icon: "square.3.layers.3d",
-                                  trailing: tx(list.isEmpty ? "" : "\(list.count) 层",
-                                               size: 10.5, color: T.text3, mono: true))
-    guard !list.isEmpty else {
-        body.addArrangedSubview(mEmpty("没读到分层账（/api/pulse 无响应）"))
-        return panel
-    }
-    let total = list.reduce(0.0) { $0 + $1.value }
-    let maxV = list.first?.value ?? 1
-    for (name, v) in list.prefix(6) {
-        body.addArrangedSubview(mBarRow(name, v, maxV,
-                                        right: String(format: "%.0f%%", v / max(total, 1) * 100)))
-    }
-    body.addArrangedSubview(tx("按工作空间分：钱花在哪个项目上，一眼看见。", size: 9.5, color: T.text3))
-    return panel
 }
 
-/// 知识指数：攒了多少天、多少 token、多少工具调用
+/// 前台账覆盖不足时掏心窝子说一句 —— 不这么说，用户会以为图没画出来。
+private func screensBlockNote(_ screens: Int) -> String {
+    if screens == 0 {
+        return "前台账还没有：需要给 MoshanNative.app 开「完全磁盘访问」。"
+    }
+    return "前台账只有 \(screens) 天，更早的补不到。"
+}
+
+func strataPalette() -> [NSColor] {
+    [T.pri,
+     T.pri.blended(withFraction: 0.55, of: .systemBlue) ?? T.pri,
+     T.ok, T.warn,
+     T.pri.blended(withFraction: 0.6, of: .systemPurple) ?? T.pri,
+     T.text3, T.bad]
+}
+
+/// 知识指数：每天一根堆叠柱。三档 = 三种尺子（AI 数动作、非AI 数分钟、全部数分钟）
 @MainActor
 func makeHwIndexCard(_ hub: Hub) -> NSView {
-    let pulse = hub.pulseRaw
-    let days = cjA(pulse["days"])
-    let tot = cjD(hub.workstatRaw["tot"])
-    let (panel, body) = cardShell("知识指数", icon: "chart.line.uptrend.xyaxis",
-                                  trailing: tx(days.isEmpty ? "" : "\(days.count) 天",
-                                               size: 10.5, color: T.text3, mono: true))
-    guard !days.isEmpty else {
-        body.addArrangedSubview(mEmpty("没读到节奏账（/api/pulse 无响应）"))
-        return panel
+    let days = cjA(hub.pulseRaw["days"])
+    // 前台应用按天摊好，三档里的「非AI / 全部」要用
+    var byDay: [String: [(String, Double)]] = [:]
+    for a in hub.appDays { byDay[a.day, default: []].append((a.name, a.secs)) }
+    let screens = hub.screenDayCount
+    let cls = [("ai", "AI"), ("all", "全部"), ("local", "非AI")]
+    return mSwitchCard("知识指数", icon: "chart.line.uptrend.xyaxis", legend: hostIndexLegend,
+                       key: "hwindex", chips: cls,
+                       cycleKey: "hwindexwin", cycleItems: pulseWindows, cycleStart: "30") { mode, win in
+        let n = Int(win) ?? 30
+        let winD = days.suffix(n)
+        guard !winD.isEmpty else { return ("", [mEmpty("没读到节奏账（/api/pulse 无响应）")]) }
+
+        // ---- AI 档：问 / 写 / 读 / 跑，单位是「动作次数」
+        if mode == "ai" {
+            let readRE = ["Read", "Grep", "Glob", "ViewImage", "WebFetch", "WebSearch",
+                          "LS", "ToolSearch", "NotebookRead"]
+            let writeRE = ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"]
+            var sm = (ask: 0.0, wr: 0.0, rd: 0.0, rn: 0.0)
+            let rowsD = winD.map { d -> StackBars.Day in
+                var rd = 0.0, wr = 0.0, rn = 0.0
+                for (k, v) in cjD(d["tools"]) {
+                    let x = (v as? NSNumber)?.doubleValue ?? 0
+                    if writeRE.contains(k) { wr += x }
+                    else if readRE.contains(k) { rd += x }
+                    else { rn += x }
+                }
+                let ask = cjN(d, "ask")
+                sm.ask += ask; sm.wr += wr; sm.rd += rd; sm.rn += rn
+                return StackBars.Day(label: mShort(cjS(d, "d")), parts: [ask, wr, rd, rn])
+            }
+            let bars = StackBars()
+            bars.days = rowsD
+            bars.colors = [T.warn.withAlphaComponent(0.72), T.pri,
+                           T.pri.withAlphaComponent(0.45), T.text3.withAlphaComponent(0.55)]
+            var rows: [NSView] = [mKpiRow([
+                mKpi("动作合计", mNum(sm.ask + sm.wr + sm.rd + sm.rn)),
+                mKpi("问", "\(Int(sm.ask))", tone: T.warn),
+                mKpi("写", "\(Int(sm.wr))"),
+                mKpi("读", "\(Int(sm.rd))"),
+                mKpi("跑", "\(Int(sm.rn))", tone: T.text3),
+            ])]
+            rows.append(bars)
+            rows.append(mDotLegend([("问 · 我敲的每一轮", T.warn),
+                                    ("写 · 真落文件", T.pri),
+                                    ("读 · 翻文件查网页", T.pri.withAlphaComponent(0.45)),
+                                    ("跑 · 命令/子代理/技能", T.text3)]))
+            rows.append(tx("每天的动作次数（问 + 写 + 读 + 跑）；不是 token，也不是「产出」。",
+                           size: 9.5, color: T.text3, lines: 2))
+            return ("", rows)
+        }
+
+        // ---- 非AI / 全部：单位是「前台分钟」 —— 这是人和 AI 唯一共有的尺子
+        let dayKeys = winD.map { cjS($0, "d") }
+        var aiMin = 0.0, locMin = 0.0
+        if mode == "local" {
+            // 窗口内按总时长排前 4 的应用固定成段，其余并入「其他」——
+            // 不固定的话每天名次一变颜色就跟着变，看着像两张图。
+            var sum: [String: Double] = [:]
+            for k in dayKeys { for (nm, sec) in byDay[k] ?? [] { sum[nm, default: 0] += sec } }
+            let top = sum.filter { !AppClass.isAI($0.key) }
+                .sorted { $0.value > $1.value }.prefix(4).map { $0.key }
+            let pal = strataPalette()
+            let colors = top.enumerated().map { pal[$0.offset % pal.count] } + [T.text3.withAlphaComponent(0.5)]
+            let rowsD = dayKeys.map { k -> StackBars.Day in
+                var m: [String: Double] = [:]
+                var other = 0.0
+                for (nm, sec) in byDay[k] ?? [] {
+                    if AppClass.isAI(nm) { continue }
+                    if top.contains(nm) { m[nm, default: 0] += sec } else { other += sec }
+                }
+                locMin += (m.values.reduce(0, +) + other) / 60
+                return StackBars.Day(label: mShort(k),
+                                     parts: top.map { (m[$0] ?? 0) / 60 } + [other / 60])
+            }
+            let bars = StackBars()
+            bars.days = rowsD
+            bars.colors = colors
+            var rows: [NSView] = [mKpiRow([
+                mKpi("前台合计", mDur(locMin * 60)),
+                mKpi("日均", mDur(locMin * 60 / Double(max(1, rowsD.filter { $0.total > 0 }.count)))),
+                mKpi("有账天数", "\(screens) 天", tone: T.text3),
+            ])]
+            rows.append(bars)
+            rows.append(mDotLegend(zip(top, colors).map { ("\($0.0)", $0.1) }
+                                   + [("其他", T.text3.withAlphaComponent(0.5))]))
+            rows.append(tx(screensNote(screens, n: n), size: 9.5, color: T.text3, lines: 2))
+            return ("", rows)
+        }
+
+        // ---- 全部档：AI 应用 / 本地应用 两段，回答「一整天坐在电脑前的时间怎么分」
+        let rowsD = dayKeys.map { k -> StackBars.Day in
+            var a = 0.0, l = 0.0
+            for (nm, sec) in byDay[k] ?? [] {
+                if AppClass.isAI(nm) { a += sec } else { l += sec }
+            }
+            aiMin += a / 60; locMin += l / 60
+            return StackBars.Day(label: mShort(k), parts: [a / 60, l / 60])
+        }
+        let bars = StackBars()
+        bars.days = rowsD
+        bars.colors = [T.pri, T.text3.withAlphaComponent(0.55)]
+        var rows: [NSView] = [mKpiRow([
+            mKpi("前台合计", mDur((aiMin + locMin) * 60)),
+            mKpi("AI 应用", mDur(aiMin * 60)),
+            mKpi("本地应用", mDur(locMin * 60), tone: T.text3),
+        ])]
+        rows.append(bars)
+        rows.append(mDotLegend([("AI 应用 · WorkBuddy / TRAE / Cherry …", T.pri),
+                                ("本地应用 · 浏览器 / 编辑器 / 访达 …", T.text3)]))
+        rows.append(tx("同一台电脑上的时间怎么分。只有屏幕时间采到的 \(screens) 天有数。",
+                       size: 9.5, color: T.text3, lines: 2))
+        return ("", rows)
     }
-    let toolCalls = days.reduce(0.0) { acc, d in
-        acc + cjD(d["tools"]).values.reduce(0.0) { $0 + (($1 as? NSNumber)?.doubleValue ?? 0) }
+}
+
+/// 非AI / 全部 两档共用的一句实话：前台账只有几天，窗口开大了会空。
+private func screensNote(_ screens: Int, n: Int) -> String {
+    if screens == 0 {
+        return "还没有前台应用账 —— 需要把 MoshanNative.app 加进「完全磁盘访问」，"
+            + "或等本机采样器攒几天。"
     }
-    let tok = days.reduce(0.0) { $0 + cjN($1, "tok") }
-    let asks = days.reduce(0.0) { $0 + cjN($1, "ask") }
-    body.addArrangedSubview(mKpiRow([
-        mKpi("有账天数", "\(days.count) 天"),
-        mKpi("token", mNum(tok)),
-        mKpi("提问", mNum(asks)),
-        mKpi("工具调用", mNum(toolCalls)),
-        mKpi("累计字数", mNum(cjN(tot, "chars"))),
-    ]))
-    // 每天工具调用数：看得出手越来越熟
-    let bars = HourBars()
-    bars.values = days.suffix(20).map { d in
-        let n = cjD(d["tools"]).values.reduce(0.0) { $0 + (($1 as? NSNumber)?.doubleValue ?? 0) }
-        return (mShort(cjS(d, "d")), n)
+    if screens < n {
+        return "前台账只有 \(screens) 天（系统屏幕使用时间需要「完全磁盘访问」，"
+            + "更早的用本机采样补不到）。单位是分钟，不是 token。"
     }
-    bars.height = 62
-    body.addArrangedSubview(bars)
-    body.addArrangedSubview(tx("近 20 天的工具调用量。", size: 9.5, color: T.text3))
-    return panel
+    return "每天在前台应用里待的分钟数。单位是分钟，跟 AI 那档的 token / 动作次数不可比。"
+}
+
+// MARK: - 两张「最容易被问」的图例
+//
+// 单独拎出来，是因为卡片和自测（`MOSHAN_HOSTPAGE=1` 会把这两段画成 PNG 验排版）
+// 要共用同一份文案 —— 两处各写一份，改了一处忘了另一处就会说两套话。
+
+func hostStratLegend(_ spaces: [String], palette: [NSColor]) -> MLegend {
+    MLegend("知识地层", [
+        "一条 = 一周。每一周横着切成一格一格，一格是一摊工作，格子的宽度 = 那一周它占的份量。",
+        "份量按 √ 归一。直接用百分比的话，小的一份会被大的一份压成一条看不见的线；"
+        + "开方之后 1% 和 9% 还能看出差别 —— 这是这张图唯一一个不直观的地方。",
+        "三个口径看的是三种账，单位不同，别横向比：",
+        "· AI = 周 × WorkBuddy 空间，单位 token（模型算力花在哪个项目上）；",
+        "· 非AI = 周 × 前台应用，单位分钟（我在哪个应用里坐着，已经剔掉 AI 应用）；",
+        "· 全部 = 周 × 「AI 活跃分钟 + 本地应用分钟」，回答一整周的时间怎么分。",
+        "同一个颜色连续贯穿好几周 = 那阵子一直泡在同一件事里；哪天换了方向，颜色立刻变。",
+    ], swatches: spaces.prefix(4).map {
+        ($0, palette[max(0, spaces.firstIndex(of: $0) ?? 0) % max(1, palette.count)])
+    })
+}
+
+var hostIndexLegend: MLegend {
+    MLegend("知识指数", [
+        "一天一根堆叠柱。三个口径，用三把不同的尺子：",
+        "· AI（默认）= 那天我做了多少个「动作」，四段：问（我敲的每一轮）/ 写（真落文件）"
+        + "/ 读（翻文件查网页）/ 跑（命令、子代理、技能）。",
+        "· 非AI = 那天我在各个前台应用里待了多少分钟，按应用分色，前 4 个单独列。",
+        "· 全部 = 把前台分钟分成「AI 应用」和「本地应用」两段 —— 回答「一整天坐在电脑前的时间怎么分」。",
+        "AI 档的单位是动作次数（不是 token、也不是分钟）；非AI / 全部 档的单位是分钟。"
+        + "token 那本账在「花费与用量」里，这里不重复画。",
+        "非AI / 全部 两档要读系统「屏幕使用时间」，MoshanNative.app 没开「完全磁盘访问」时"
+        + "只有本机采样器攒的几天。",
+    ], swatches: [("问", T.warn.withAlphaComponent(0.72)), ("写", T.pri),
+                  ("读", T.pri.withAlphaComponent(0.45)), ("跑", T.text3.withAlphaComponent(0.55))])
 }

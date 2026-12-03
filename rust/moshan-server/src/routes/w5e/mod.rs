@@ -113,11 +113,15 @@ pub async fn workstat_api(State(ctx): CtxState, headers: HeaderMap, uri: Uri) ->
         Err(raw) => return bad_int("fresh", &raw),
     };
     let day = q(&uri, "day");
+    let with_apps = match param_int(&uri, "apps", 0) {
+        Ok(v) => v != 0,
+        Err(raw) => return bad_int("apps", &raw),
+    };
 
     let c = ctx.clone();
     let joined = tokio::task::spawn_blocking(move || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            workstat::view(&c, days, &day, fresh != 0, false)
+            workstat::view(&c, days, &day, fresh != 0, false, with_apps)
         }))
     })
     .await;
