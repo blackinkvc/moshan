@@ -39,7 +39,7 @@ private func cjB(_ d: [String: Any], _ k: String) -> Bool {
 }
 
 /// 12.3k / 3.4M / 1.2G 这种
-private func mNum(_ v: Double) -> String {
+func mNum(_ v: Double) -> String {
     if v >= 1_000_000_000 { return String(format: "%.2fB", v / 1_000_000_000) }
     if v >= 1_000_000 { return String(format: "%.2fM", v / 1_000_000) }
     if v >= 10_000 { return String(format: "%.1fk", v / 1000) }
@@ -47,7 +47,7 @@ private func mNum(_ v: Double) -> String {
 }
 
 /// 秒 → 「3 小时 12 分」
-private func mDur(_ sec: Double) -> String {
+func mDur(_ sec: Double) -> String {
     guard sec > 0 else { return "—" }
     if sec < 60 { return String(format: "%.0f 秒", sec) }
     if sec < 3600 { return String(format: "%.0f 分", sec / 60) }
@@ -56,13 +56,13 @@ private func mDur(_ sec: Double) -> String {
 }
 
 /// 「2026-12-02」→「12-02」
-private func mShort(_ d: String) -> String { d.count >= 10 ? String(d.dropFirst(5)) : d }
+func mShort(_ d: String) -> String { d.count >= 10 ? String(d.dropFirst(5)) : d }
 
 // MARK: - 小件
 
 /// 一个大数 + 小标签（卡片顶上那排）
 @MainActor
-private func mKpi(_ label: String, _ value: String, tone: NSColor = T.text, hint: String = "") -> NSView {
+func mKpi(_ label: String, _ value: String, tone: NSColor = T.text, hint: String = "") -> NSView {
     var rows: [NSView] = [tx(value, size: 17, weight: .semibold, color: tone, mono: true),
                           tx(label, size: 10.5, color: T.text3)]
     if !hint.isEmpty { rows.append(tx(hint, size: 9.5, color: T.text3)) }
@@ -71,7 +71,7 @@ private func mKpi(_ label: String, _ value: String, tone: NSColor = T.text, hint
 
 /// 一排等宽 KPI
 @MainActor
-private func mKpiRow(_ items: [NSView]) -> NSView {
+func mKpiRow(_ items: [NSView]) -> NSView {
     let s = NSStackView(views: items)
     s.orientation = .horizontal
     s.spacing = 14
@@ -107,7 +107,7 @@ private func mDotLegend(_ items: [(String, NSColor)], spacing: CGFloat = 10) -> 
 
 /// 「名字 —— 值」一行，可带状态点
 @MainActor
-private func mLine(_ name: String, right: String = "", dot: Bool? = nil,
+func mLine(_ name: String, right: String = "", dot: Bool? = nil,
                    tone: NSColor = T.text) -> NSView {
     var left: [NSView] = []
     if let dot {
@@ -125,7 +125,7 @@ private func mLine(_ name: String, right: String = "", dot: Bool? = nil,
 
 /// 带名字的细条（进程榜 / 耗时榜用）
 @MainActor
-private func mBarRow(_ name: String, _ value: Double, _ maxV: Double,
+func mBarRow(_ name: String, _ value: Double, _ maxV: Double,
                      right: String, tint: NSColor = T.pri) -> NSView {
     let track = NSView()
     track.wantsLayer = true
@@ -156,7 +156,7 @@ private func mBarRow(_ name: String, _ value: Double, _ maxV: Double,
 
 /// 灰底空状态的一句话
 @MainActor
-private func mEmpty(_ s: String) -> NSView {
+func mEmpty(_ s: String) -> NSView {
     tx(s, size: 11.5, color: T.text3, lines: 0)
 }
 
@@ -228,9 +228,323 @@ final class HourBars: NSView {
     }
 }
 
+// MARK: - 机器指标（对齐网页版 `.hw-kpi`）
+//
+// 2026-12-04 用户拿网页版截图对了一遍：原来这张卡只有「五个裸数字 + 两条进度条
+// + 一句脚注」，网页版是「四格瓷砖（大数 / 一句说明 / 进度条 / 底缘迷你折线）
+// + 外置盘条 + 网络功耗显存一句话 + 机器走势双折线」。差别不在数据 ——
+// 那些字段 `/api/overview` 里本来都有，缺的是「画」。
+//
+// 两个自绘件（不走 NSStackView）：四格瓷砖里面的行太多，一层层栈在窄格里
+// 解不出约束（AgentLogView 那次就是这么卡死的），自绘反而稳且像素可控。
+
+/// 指标格底缘那条迷你折线。照网页 `.hw-k .spk`：只表达形状不标刻度，
+/// 渐变 .28 → 0、线 1.6，整块再压到 .34 透明度 —— 压在格底当背景纹理，
+/// 不跟上面的大数字抢注意力。
+///
+/// 是一个**画函数**而不是 NSView：临时 new 一个视图设 frame 再 `draw()` 是行不通的
+/// （没进视图层级就没有翻转变换，`isFlipped` 不生效，整条线会上下颠倒还错位），
+/// 直接在调用方的 context 里按矩形画最稳。
+enum Spark {
+    static let h: CGFloat = 26
+
+    /// `r` 用**翻转坐标**（y 向下）：调用方是 isFlipped 的自绘格。
+    static func draw(_ pts: [Double], in r: NSRect, tint: NSColor) {
+        guard pts.count >= 3, r.width > 6 else { return }
+        let lo = pts.min() ?? 0, hi = pts.max() ?? 1
+        let span = (hi - lo) > 0.0001 ? (hi - lo) : 1
+        func py(_ v: Double) -> CGFloat {
+            r.maxY - 3 - CGFloat((v - lo) / span) * (r.height - 8)
+        }
+        let step = r.width / CGFloat(max(1, pts.count - 1))
+        let line = NSBezierPath()
+        line.lineWidth = 1.6
+        line.lineJoinStyle = .round
+        line.lineCapStyle = .round
+        let area = NSBezierPath()
+        area.move(to: NSPoint(x: r.minX, y: r.maxY))
+        for (i, v) in pts.enumerated() {
+            let p = NSPoint(x: r.minX + CGFloat(i) * step, y: py(v))
+            if i == 0 { line.move(to: p) } else { line.line(to: p) }
+            area.line(to: p)
+        }
+        area.line(to: NSPoint(x: r.maxX, y: r.maxY))
+        area.close()
+        NSGraphicsContext.saveGraphicsState()
+        tint.withAlphaComponent(0.34).setStroke()
+        if let g = NSGradient(starting: tint.withAlphaComponent(0.07),
+                              ending: tint.withAlphaComponent(0)) {
+            g.draw(in: area, angle: -90)
+        }
+        line.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
+/// 一格指标的数据。`tone` 是「这个数该不该报警」的颜色（warn / bad / 正文色），
+/// `tint` 是这根指标自己的身份色（磁盘紫 / 内存绿 / CPU 黄）—— 跟网页版一致。
+struct HwCell {
+    var name: String
+    var value: String
+    var unit: String = ""
+    var meta: String = ""
+    var pct: Double? = nil
+    var spark: [Double] = []
+    var tint: NSColor = T.pri
+    var tone: NSColor = T.text
+}
+
+/// 四格一排（宽到 520 以下降成 2×2）。整体自绘：底、边、标题、大数、说明、
+/// 进度条、迷你折线全在一次 `draw` 里排完，宽度变化不用重算约束。
+final class HwKpiGrid: NSView {
+    var cells: [HwCell] = []
+    var rowH: CGFloat = 100
+    private let gap: CGFloat = 9
+
+    override var isFlipped: Bool { true }
+
+    /// 列数由**调用方**给定的宽度决定：这里没有可靠的办法在
+    /// `intrinsicContentSize` 里知道最终宽度（Auto Layout 只问高度），
+    /// 所以列数在 `setFrameSize` 时定下来，高度跟着列数走。
+    private var cols: Int = 4
+
+    override var intrinsicContentSize: NSSize {
+        let rows = max(1, Int(ceil(Double(max(cells.count, 1)) / Double(cols))))
+        return NSSize(width: NSView.noIntrinsicMetric,
+                      height: CGFloat(rows) * rowH + CGFloat(rows - 1) * gap)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        let want = cells.count <= 2 ? max(1, cells.count) : (newSize.width < 520 ? 2 : 4)
+        if want != cols {
+            cols = want
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    private func para(_ align: NSTextAlignment = .left) -> NSParagraphStyle {
+        let p = NSMutableParagraphStyle()
+        p.lineBreakMode = .byTruncatingTail
+        p.alignment = align
+        return p
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !cells.isEmpty else { return }
+        let colW = max(40, (bounds.width - gap * CGFloat(cols - 1)) / CGFloat(cols))
+        for (i, c) in cells.enumerated() {
+            let col = i % cols, row = i / cols
+            let x = CGFloat(col) * (colW + gap)
+            let y = CGFloat(row) * (rowH + gap)
+            let box = NSRect(x: x, y: y, width: colW, height: rowH)
+            let path = NSBezierPath(roundedRect: box, xRadius: 10, yRadius: 10)
+            T.card2.setFill()
+            path.fill()
+            T.line.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+
+            // 迷你折线贴底，超出圆角的部分裁掉（先画，压在文字下面）
+            if c.spark.count >= 3 {
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                Spark.draw(c.spark, in: NSRect(x: x, y: y + rowH - Spark.h,
+                                               width: colW, height: Spark.h),
+                           tint: c.tint)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+
+            let lx = x + 10, lw = colW - 20
+            NSAttributedString(string: c.name, attributes: [
+                .font: T.font(10.5), .foregroundColor: T.text3, .paragraphStyle: para(),
+            ]).draw(in: NSRect(x: lx, y: y + 8, width: lw, height: 14))
+
+            // 大数 + 单位混排：单位小一号、灰一档，跟数字同一个基线
+            let vs: CGFloat = colW < 96 ? 19 : 22
+            let val = NSMutableAttributedString(string: c.value, attributes: [
+                .font: T.mono(vs, .semibold), .foregroundColor: c.tone,
+            ])
+            if !c.unit.isEmpty {
+                val.append(NSAttributedString(string: " " + c.unit, attributes: [
+                    .font: T.font(10.5), .foregroundColor: T.text3,
+                ]))
+            }
+            val.draw(in: NSRect(x: lx, y: y + 23, width: lw, height: vs + 6))
+
+            if !c.meta.isEmpty {
+                NSAttributedString(string: c.meta, attributes: [
+                    .font: T.font(9.5), .foregroundColor: T.text3, .paragraphStyle: para(),
+                ]).draw(in: NSRect(x: lx, y: y + 52, width: lw, height: 13))
+            }
+            if let p = c.pct {
+                let track = NSRect(x: lx, y: y + 68, width: max(8, lw), height: 3)
+                T.text3.withAlphaComponent(0.22).setFill()
+                NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+                let k = min(1, max(0.02, p / 100))
+                let fill = NSRect(x: lx, y: y + 68, width: max(2, track.width * CGFloat(k)), height: 3)
+                c.tone.setFill()
+                NSBezierPath(roundedRect: fill, xRadius: 1.5, yRadius: 1.5).fill()
+            }
+        }
+    }
+}
+
+/// 机器走势：磁盘 / 内存两条线，固定 0–100 纵轴。
+/// 网页版这张图有完整刻度，原生格子矮（46px 画区），只画 0 / 50 / 100 三条
+/// 参考线 + 首尾时间，读得出「趋势和量级」就够 —— 精确值在图例上。
+final class DualLine: NSView {
+    var a: [(String, Double)] = []
+    var b: [(String, Double)] = []
+    var ca: NSColor = T.pri
+    var cb: NSColor = T.ok
+    var chartH: CGFloat = 68
+    private let labH: CGFloat = 13
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: chartH + labH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard a.count > 1 || b.count > 1 else { return }
+        let top: CGFloat = 4
+        let h = chartH - top
+        func py(_ v: Double) -> CGFloat { chartH - CGFloat(min(100, max(0, v)) / 100) * h }
+        // 参考线 0 / 50 / 100
+        T.text3.withAlphaComponent(0.16).setStroke()
+        for v in [0.0, 50.0, 100.0] {
+            let y = py(v)
+            let p = NSBezierPath()
+            p.lineWidth = 1
+            p.move(to: NSPoint(x: 0, y: y))
+            p.line(to: NSPoint(x: bounds.width, y: y))
+            p.stroke()
+        }
+        func drawLine(_ pts: [(String, Double)], _ color: NSColor, area: Bool) {
+            guard pts.count > 1 else { return }
+            let step = bounds.width / CGFloat(pts.count - 1)
+            let line = NSBezierPath()
+            line.lineWidth = 1.6
+            line.lineJoinStyle = .round
+            var areaPath = NSBezierPath()
+            areaPath.move(to: NSPoint(x: 0, y: chartH))
+            for (i, p) in pts.enumerated() {
+                let pt = NSPoint(x: CGFloat(i) * step, y: py(p.1))
+                if i == 0 { line.move(to: pt) } else { line.line(to: pt) }
+                areaPath.line(to: pt)
+            }
+            areaPath.line(to: NSPoint(x: bounds.width, y: chartH))
+            areaPath.close()
+            if area, let g = NSGradient(starting: color.withAlphaComponent(0.16),
+                                        ending: color.withAlphaComponent(0.0)) {
+                g.draw(in: areaPath, angle: -90)
+            }
+            color.setStroke()
+            line.stroke()
+            // 末点
+            if let last = pts.last {
+                let p = NSPoint(x: bounds.width - 1, y: py(last.1))
+                color.setFill()
+                NSBezierPath(ovalIn: NSRect(x: p.x - 2.4, y: p.y - 2.4,
+                                            width: 4.8, height: 4.8)).fill()
+            }
+        }
+        drawLine(a, ca, area: true)
+        drawLine(b, cb, area: false)
+        // 首尾时间（两个数据源的末点时间取靠后的那个）
+        let lab = (a.count > b.count ? a : b)
+        guard let first = lab.first, let last = lab.last else { return }
+        let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
+        NSAttributedString(string: first.0, attributes: attr)
+            .draw(at: NSPoint(x: 0, y: chartH + 1))
+        let s = NSAttributedString(string: last.0, attributes: attr)
+        s.draw(at: NSPoint(x: max(0, bounds.width - s.size().width), y: chartH + 1))
+    }
+}
+
+/// 带 1px 边框的圆角小盒（外置盘那一行用）。网页 `.hr-ext`：边 9、底 card2。
+final class RoundBox: NSView {
+    var fill: NSColor = T.card2 { didSet { needsDisplay = true } }
+    var edge: NSColor = T.line { didSet { needsDisplay = true } }
+    var radius: CGFloat = 9
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        let p = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        fill.setFill()
+        p.fill()
+        edge.setStroke()
+        p.lineWidth = 1
+        p.stroke()
+    }
+}
+
+/// 把一行内容装进 `RoundBox`（水平内边距 11 / 垂直 6，照网页 `.hr-ext`）
+@MainActor
+private func mBoxed(_ inner: NSView) -> NSView {
+    let box = RoundBox()
+    box.translatesAutoresizingMaskIntoConstraints = false
+    inner.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(inner)
+    NSLayoutConstraint.activate([
+        inner.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
+        inner.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -11),
+        inner.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
+        inner.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
+    ])
+    return box
+}
+
+/// 「网络 ↓1.2M/s ↑3.4K/s  功耗 16.1W  显存 1.02G  进程 322 个」——
+/// 标签灰、数值稍亮一档，一段富文本，不排一堆 label（窄卡里会被挤成两行）。
+@MainActor
+private func mNoteLine(_ parts: [(String, String)]) -> NSView {
+    let m = NSMutableAttributedString()
+    for (i, p) in parts.enumerated() {
+        if i > 0 { m.append(NSAttributedString(string: "   ")) }
+        m.append(NSAttributedString(string: p.0, attributes: [
+            .font: T.font(10.5), .foregroundColor: T.text3,
+        ]))
+        m.append(NSAttributedString(string: p.1, attributes: [
+            .font: T.font(10.5, .semibold), .foregroundColor: T.text2,
+        ]))
+    }
+    let l = NSTextField(labelWithAttributedString: m)
+    l.maximumNumberOfLines = 2
+    l.lineBreakMode = .byWordWrapping
+    l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    l.translatesAutoresizingMaskIntoConstraints = false
+    return l
+}
+
+/// `[["11-27 00:34", 89.5], …]` → 成对数组。取不到就是空，卡面自己降级。
+func mSeries(_ v: Any?) -> [(String, Double)] {
+    guard let rows = v as? [[Any]] else { return [] }
+    return rows.compactMap { r in
+        guard r.count >= 2 else { return nil }
+        let lab = (r[0] as? String) ?? ""
+        if let n = r[1] as? NSNumber { return (lab, n.doubleValue) }
+        return nil
+    }
+}
+
+/// 一位小数，但整数不拖 `.0`（网页 `Math.round(v*10)/10` 就是这个效果：
+/// 74.5% 照写，73% 不会写成 73.0%）
+func mPct1(_ v: Double) -> String {
+    let s = String(format: "%.1f", v)
+    return s.hasSuffix(".0") ? String(s.dropLast(2)) : s
+}
+
+/// 秒/字节这种「B/s → 1.2M/s」
+private func mRate(_ v: Double) -> String {
+    if v >= 1_048_576 { return String(format: "%.1fM/s", v / 1_048_576) }
+    if v >= 1024 { return String(format: "%.1fK/s", v / 1024) }
+    return String(format: "%.0fB/s", v)
+}
+
 // MARK: - 巡检页
 
-/// 这台机器：磁盘 / 内存 / 负载 / CPU / 网络 / 功耗
+/// 这台机器：磁盘 / 内存 / CPU / 已经开了 四格 + 外置盘 + 网络功耗显存 + 走势
 @MainActor
 func makeHwKpiCard(_ hub: Hub) -> NSView {
     let m = cjD(hub.overviewRaw["machine"])
@@ -247,43 +561,126 @@ func makeHwKpiCard(_ hub: Hub) -> NSView {
     let load1 = load.first ?? 0
     let cpus = Int(cjN(m, "cpus"))
 
+    // 走势与迷你折线的数据源：`series` 是 7 天逐小时快照（[时间, 值]），
+    // CPU 那一格优先用 `app_series.cpu`（近两小时、更细），没有就退回 load 曲线。
+    let se = cjD(hub.overviewRaw["series"])
+    let diskSeries = mSeries(se["disk"])
+    let memSeries = mSeries(se["mem"])
+    let loadSeries = mSeries(se["load"])
+    let appS = cjD(hub.overviewRaw["app_series"])
+    let cpuSeries: [Double] = ((appS["cpu"] as? [Any]) ?? []).compactMap { x in
+        if let a = x as? [Any], a.count >= 2 { return (a[1] as? NSNumber)?.doubleValue }
+        return (x as? NSNumber)?.doubleValue
+    }
+    // spark 只要「形状」：超过 30 个点就均匀抽稀，免得 160 根折线挤成一团
+    func spark(_ raw: [Double]) -> [Double] {
+        guard raw.count > 30 else { return raw }
+        let step = Double(raw.count - 1) / 29.0
+        return (0..<30).map { raw[min(raw.count - 1, Int(Double($0) * step))] }
+    }
+
+    // 卡头右侧：「10 核 · 读于 00:05」—— 网页版把「这份读数是什么时候的」写在
+    // 核数后面，不然 25 秒之后看这屏已经不知道是不是实时的。
+    let now = cjS(hub.overviewRaw, "now")
+    let hhmm = now.count >= 16 ? String(now.dropFirst(11).prefix(5)) : ""
+    var head: [String] = []
+    if cpus > 0 { head.append("\(cpus) 核") }
+    if !hhmm.isEmpty { head.append("读于 \(hhmm)") }
+
     let (panel, body) = cardShell("这台机器", icon: "desktopcomputer",
-                                  trailing: tx(cpus > 0 ? "\(cpus) 核" : "", size: 10.5,
+                                  trailing: tx(head.joined(separator: " · "), size: 10.5,
                                                color: T.text3, mono: true))
     guard !m.isEmpty else {
         body.addArrangedSubview(mEmpty("没读到机器状态（/api/overview 无响应）"))
         return panel
     }
 
-    func tone(_ v: Double) -> NSColor { v >= 92 ? T.bad : (v >= 80 ? T.warn : T.ok) }
-
-    body.addArrangedSubview(mKpiRow([
-        mKpi("CPU", String(format: "%.0f%%", cpu), tone: tone(cpu)),
-        mKpi("磁盘", String(format: "%.0f%%", diskPct), tone: tone(diskPct)),
-        mKpi("内存", String(format: "%.0f%%", memPct), tone: tone(memPct)),
-        mKpi("负载", String(format: "%.2f", load1)),
-        mKpi("功耗", String(format: "%.0f W", cjN(power, "watts"))),
-    ]))
-    body.addArrangedSubview(BarView(value: diskPct / 100, tint: tone(diskPct)))
-    body.addArrangedSubview(BarView(value: memPct / 100, tint: tone(memPct)))
+    // 阈值照网页 `.hw-k`：磁盘 / 内存 ≥90 红、≥80（内存 ≥75）黄；CPU ≥85 黄
+    func diskTone(_ v: Double) -> NSColor { v >= 90 ? T.bad : (v >= 80 ? T.warn : T.text) }
+    func memTone(_ v: Double) -> NSColor { v >= 90 ? T.bad : (v >= 75 ? T.warn : T.text) }
+    let cpuReady = (m["cpu_ready"] as? Bool) ?? true
+    let cpuTone: NSColor = (cpu >= 85) ? T.warn : T.text
 
     let free = cjN(disk, "free_gb"), total = cjN(disk, "total_gb")
     let used = cjN(mem, "mem_gb"), mtot = cjN(mem, "mem_total_gb")
-    var bits: [String] = []
-    if total > 0 { bits.append(String(format: "磁盘 %.0f/%.0fG（可用 %.0fG）", total - free, total, free)) }
-    if mtot > 0 { bits.append(String(format: "内存 %.1f/%.0fG", used, mtot)) }
-    if cjN(gpu, "used_gb") > 0 { bits.append(String(format: "GPU %.1fG · %.0f%%", cjN(gpu, "used_gb"), cjN(gpu, "util_pct"))) }
-    if cjN(m, "uptime_h") > 0 {
-        let h = cjN(m, "uptime_h")
-        bits.append("已运行 " + (h >= 24 ? String(format: "%.0f 天 %.0f 小时", h / 24, h.truncatingRemainder(dividingBy: 24)) : String(format: "%.0f 小时", h)))
+    let rss = cjN(m, "rss_total_gb")
+
+    var memMeta = String(format: "%.1f / %.0f GB", used, mtot)
+    if rss > 0 { memMeta += String(format: " · 进程占 %.2f GB", rss) }
+
+    let loadTxt = load.map { String(format: "%.2f", $0) }.joined(separator: " / ")
+    let cells: [HwCell] = [
+        HwCell(name: "磁盘",
+               value: mPct1(diskPct), unit: "%",
+               meta: String(format: "剩 %.1f / %.1f GB", free, total),
+               pct: diskPct, spark: spark(diskSeries.map { $0.1 }),
+               tint: T.pri, tone: diskTone(diskPct)),
+        HwCell(name: "内存",
+               value: mPct1(memPct), unit: "%",
+               meta: memMeta, pct: memPct,
+               spark: spark(memSeries.map { $0.1 }), tint: T.ok, tone: memTone(memPct)),
+        HwCell(name: "CPU",
+               value: cpuReady ? mPct1(cpu) : "—", unit: cpuReady ? "%" : "",
+               meta: "\(cpus > 0 ? "\(cpus)" : "—") 核 · 负载 "
+                     + (load.first.map { String(format: "%.2f", $0) } ?? "—")
+                     + (cpuReady ? "" : " · 刚启动，等第二个样本"),
+               pct: cpuReady ? cpu : nil,
+               spark: spark(cpuSeries.count > 1 ? cpuSeries : loadSeries.map { $0.1 }),
+               tint: T.warn, tone: cpuTone),
+        HwCell(name: "已经开了",
+               value: mPct1(cjN(m, "uptime_h")), unit: "小时",
+               meta: loadTxt.isEmpty ? "" : loadTxt + "（1/5/15 分负载）",
+               spark: spark(loadSeries.map { $0.1 }), tint: T.pri, tone: T.text),
+    ]
+    let grid = HwKpiGrid()
+    grid.cells = cells
+    grid.translatesAutoresizingMaskIntoConstraints = false
+    body.addArrangedSubview(grid)
+
+    // 外置盘：只画最满的那一个（网页同款），没有就不占位
+    let extras = cjA(m["extra_disks"]).filter { cjN($0, "total_gb") >= 1 }
+    if let ex = extras.max(by: { cjN($0, "disk_pct") < cjN($1, "disk_pct") }) {
+        let p = cjN(ex, "disk_pct")
+        let tone: NSColor = p >= 90 ? T.bad : (p >= 80 ? T.warn : T.pri)
+        let bar = BarView(value: min(1, max(0, p / 100)), tint: tone)
+        bar.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = hstack([
+            tx("外置盘 " + cjS(ex, "name", "外置卷"), size: 11, weight: .medium, color: T.text2),
+            tx(mPct1(p) + "%", size: 15, weight: .semibold, color: tone, mono: true),
+            bar,
+            tx(String(format: "剩 %.1f / %.0f GB", cjN(ex, "free_gb"), cjN(ex, "total_gb")),
+               size: 10, color: T.text3, mono: true),
+        ], spacing: 9)
+        body.addArrangedSubview(mBoxed(row))
     }
-    if !bits.isEmpty {
-        body.addArrangedSubview(tx(bits.joined(separator: " · "), size: 10.5, color: T.text3, lines: 2))
-    }
-    if cjN(net, "in_bps") > 0 || cjN(net, "out_bps") > 0 {
-        body.addArrangedSubview(tx(String(format: "网络 ↓ %@/s · ↑ %@/s",
-                                         mNum(cjN(net, "in_bps")), mNum(cjN(net, "out_bps"))),
-                                  size: 10.5, color: T.text3))
+
+    // 网络 / 功耗 / 显存 / 进程：不是每台机器都有，有才写
+    var note: [(String, String)] = []
+    if !net.isEmpty { note.append(("网络 ", "↓" + mRate(cjN(net, "in_bps")) + " ↑" + mRate(cjN(net, "out_bps")))) }
+    if cjN(power, "watts") > 0 { note.append(("功耗 ", String(format: "%.1fW", cjN(power, "watts")))) }
+    if cjN(gpu, "used_gb") > 0 { note.append(("显存 ", String(format: "%.2fG", cjN(gpu, "used_gb")))) }
+    let appN = cjA(hub.overviewRaw["apps"]).count
+    if appN > 0 { note.append(("进程 ", "\(appN) 个")) }
+    if !note.isEmpty { body.addArrangedSubview(mNoteLine(note)) }
+
+    // 机器走势：磁盘 / 内存双线
+    if diskSeries.count > 2 || memSeries.count > 2 {
+        let cap = hstack([
+            tx("机器走势（磁盘 / 内存）", size: 10.5, weight: .medium, color: T.text3),
+            spacer(),
+            tx("\(max(diskSeries.count, memSeries.count)) 点", size: 10, color: T.text3, mono: true),
+        ], spacing: 6)
+        body.addArrangedSubview(cap)
+        func last(_ s: [(String, Double)]) -> Double { s.last?.1 ?? 0 }
+        body.addArrangedSubview(mDotLegend([
+            (String(format: "磁盘 %.1f%%", last(diskSeries)), T.pri),
+            (String(format: "内存 %.1f%%", last(memSeries)), T.ok),
+        ]))
+        let chart = DualLine()
+        chart.a = diskSeries
+        chart.b = memSeries
+        chart.translatesAutoresizingMaskIntoConstraints = false
+        body.addArrangedSubview(chart)
     }
     return panel
 }
@@ -719,6 +1116,141 @@ func makeHwMemDayCard(_ hub: Hub) -> NSView {
         return (day, rows)
     }
 }
+// MARK: - 本体启停（2026-12-04）
+
+/// 30 天在线带：一天一根竖条，高度 = 当天在线时长占满一天的比例。
+///
+/// 为什么是竖条不是折线：这是「在不在」的账。断一天就该是一个缺口，
+/// 折线会把缺口连成一条平滑的下坡，看着像「在线时长在缓慢下降」—— 那是假的。
+final class LifeBand: NSView {
+    /// (日期 MM-DD, 启动次数, 在线分钟)
+    var days: [(String, Int, Int)] = []
+    var todayIdx: Int = -1
+    var height: CGFloat = 46
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: height + 13)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !days.isEmpty else { return }
+        let n = days.count
+        let gap: CGFloat = 2
+        let bw = max(2, (bounds.width - gap * CGFloat(n - 1)) / CGFloat(n))
+        let maxMin = max(60, days.map { $0.2 }.max() ?? 0)
+        let base = height
+        for (i, d) in days.enumerated() {
+            let x = CGFloat(i) * (bw + gap)
+            let off = d.2 <= 0 && d.1 <= 0
+            // 有启动但几乎没在线（刚起来就换包）也要看得见：给个 6% 的底
+            let h = off ? 3 : max(4, CGFloat(d.2) / CGFloat(maxMin) * base)
+            let r = NSRect(x: x, y: base - h, width: bw, height: h)
+            if off {
+                T.text3.withAlphaComponent(0.18).setFill()
+            } else {
+                T.pri.withAlphaComponent(0.38 + min(0.6, CGFloat(d.2) / CGFloat(maxMin) * 0.6)).setFill()
+            }
+            NSBezierPath(roundedRect: r, xRadius: 1.6, yRadius: 1.6).fill()
+            if i == todayIdx {
+                T.pri.setStroke()
+                let p = NSBezierPath(roundedRect: r.insetBy(dx: -0.8, dy: -0.8),
+                                     xRadius: 1.8, yRadius: 1.8)
+                p.lineWidth = 1
+                p.stroke()
+            }
+        }
+        // 轴：首 / 中 / 末三个日期
+        let a: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
+        let marks = [0, n / 2, n - 1]
+        for i in marks where i >= 0 && i < n {
+            let s = days[i].0 as NSString
+            let w = s.size(withAttributes: a).width
+            let x = min(max(0, CGFloat(i) * (bw + gap) + bw / 2 - w / 2), bounds.width - w)
+            s.draw(at: NSPoint(x: x, y: base + 2), withAttributes: a)
+        }
+    }
+}
+
+@MainActor
+func makeLifecycCard(_ hub: Hub) -> NSView {
+    let L = hub.dash?.lifecycle
+    let run = L?.running
+    let cap: NSView = {
+        if let r = run, let s = r.secs {
+            return tx("在跑 " + mDur(s), size: 10.5, color: T.ok, mono: true)
+        }
+        return tx(L == nil ? "—" : "未在跑", size: 10.5, color: T.text3, mono: true)
+    }()
+    let (panel, body) = cardShell("本体启停", icon: "power", trailing: cap)
+    guard let L else {
+        body.addArrangedSubview(mEmpty("没读到启停账（dash 里没有 lifecycle 段）"))
+        return panel
+    }
+    body.addArrangedSubview(mKpiRow([
+        mKpi("启动", "\(L.boots ?? 0) 次", hint: "近 \(L.days ?? 30) 天"),
+        mKpi("崩溃", "\(L.crashes ?? 0) 次",
+             tone: (L.crashes ?? 0) > 0 ? T.bad : T.text,
+             hint: (L.crashes ?? 0) > 0 ? "没跟正常退出就重启了" : "一次没崩"),
+        mKpi("平均连续", mDur(L.uptimeAvg ?? 0), hint: "最长 " + mDur(L.uptimeMax ?? 0)),
+        mKpi("换版本", "\(L.updates ?? 0) 次", hint: "现 v" + (L.ver ?? "—")),
+    ]))
+
+    // 在线带：按日历补齐 —— 没启动的那天也得留个缺口，不能把日子挤掉
+    let map = Dictionary(uniqueKeysWithValues: (L.daysArr ?? []).compactMap {
+        d -> (String, DashLifecycle.Day)? in
+        guard let k = d.d else { return nil }
+        return (k, d)
+    })
+    let cal = Calendar(identifier: .gregorian)
+    let now = Date()
+    let f = DateFormatter()
+    f.dateFormat = "yyyy-MM-dd"
+    let fx = DateFormatter()
+    fx.dateFormat = "MM-dd"
+    let n = min(60, max(7, L.days ?? 30))
+    var bars: [(String, Int, Int)] = []
+    for i in stride(from: n - 1, through: 0, by: -1) {
+        guard let d = cal.date(byAdding: .day, value: -i, to: now) else { continue }
+        let k = f.string(from: d)
+        let row = map[k]
+        bars.append((fx.string(from: d), row?.n ?? 0, row?.mins ?? 0))
+    }
+    let band = LifeBand()
+    band.days = bars
+    band.todayIdx = bars.count - 1
+    band.height = 46
+    band.translatesAutoresizingMaskIntoConstraints = false
+    body.addArrangedSubview(band)
+    band.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+
+    let off = bars.filter { $0.2 <= 0 && $0.1 <= 0 }.count
+    body.addArrangedSubview(tx(off > 0 ? "最近 \(bars.count) 天里 \(off) 天没在线"
+                                      : "最近 \(bars.count) 天每天都开着",
+                                size: 9.5, color: T.text3))
+    body.addArrangedSubview(hairline())
+
+    // 最近事件：一条启动一段，`secs` 是这一段跑了多久
+    let evs = (L.events ?? []).prefix(7)
+    if evs.isEmpty {
+        body.addArrangedSubview(mEmpty("还没有事件记录"))
+    }
+    for e in evs {
+        let isApp = (e.role ?? "") == "app"
+        let crash = !isApp && (e.ok == false) && e.secs != nil
+        let badge = isApp ? "桌面壳" : (crash ? "崩了" : ((e.ok ?? false) ? "正常退出" : "在跑"))
+        let dur = e.secs.map { (crash ? "跑了 " : "") + mDur($0) } ?? "在跑"
+        let when = String((e.t ?? "").dropFirst(5).prefix(11))     // MM-DD HH:MM
+        let left = "\(when)  \(badge)" + ((e.ver ?? "").isEmpty ? "" : "  v\(e.ver!)")
+        body.addArrangedSubview(mLine(left, right: dur,
+                                      tone: crash ? T.bad : T.text))
+    }
+    body.addArrangedSubview(tx("共 \(L.total ?? 0) 段 · 文件 _本机工作/本体事件.jsonl"
+                               + ((L.appOpens ?? 0) > 0 ? " · 桌面壳开过 \(L.appOpens!) 次" : ""),
+                               size: 9.5, color: T.text3))
+    return panel
+}
+
 // MARK: - Agent 监控页（2026-12-03 重画）
 //
 // 这一版把两样丢了的东西补回来：
@@ -792,9 +1324,10 @@ final class PulseLine: NSView {
                                                      .foregroundColor: T.text3]
             let s = "峰值 \(mNum(values[pi].1))" as NSString
             let w = s.size(withAttributes: pa).width
-            // 峰靠右就把字摆到点的左边，别被卡片边切掉
+            // 峰靠右就把字摆到点的左边，别被卡片边切掉；竖直方向放到点上方，
+            // 压在折线上会看不清（第一版就压在线上）
             let lx = p.x + w + 14 > bounds.width ? p.x - w - 6 : p.x + 6
-            s.draw(at: NSPoint(x: lx, y: max(0, p.y - 11)), withAttributes: pa)
+            s.draw(at: NSPoint(x: lx, y: max(0, p.y - 16)), withAttributes: pa)
         }
         // 末点
         let d = pt(n - 1)
@@ -836,8 +1369,8 @@ final class HourHeat: NSView {
     override func layout() {
         super.layout()
         guard bounds.width > labelW + 40 else { return }
-        // 24 个钟点摊满卡宽：一格多宽，格子就多大（上限 20，再大就成色块墙了）
-        let s = min(20, max(6, (bounds.width - labelW - gap * 23) / 24))
+        // 24 个钟点摊满卡宽：一格多宽，格子就多大（上限 24，再大就成色块墙了）
+        let s = min(24, max(6, (bounds.width - labelW - gap * 23) / 24))
         let want = s * 7 + gap * 6
         if abs(s - side) > 0.5 || abs(want - wantH) > 0.5 {
             side = s

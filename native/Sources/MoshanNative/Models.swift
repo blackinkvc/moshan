@@ -24,6 +24,52 @@ struct DashSnapshot: Decodable {
     var report: DashReport?
     var worklog: DashWorklog?
     var storm: DashStorm?
+    var lifecycle: DashLifecycle?
+}
+
+/// 本体启停（`/api/dash` 的 lifecycle 段）：中台自己什么时候开、什么时候关、
+/// 换过几次版本。形状以 `rust/moshan-server/src/lifecycle.rs::payload` 为准。
+struct DashLifecycle: Decodable {
+    var days: Int?
+    var ver: String?
+    var boots: Int?
+    var appOpens: Int?
+    var crashes: Int?
+    var updates: Int?
+    var uptimeAvg: Double?
+    var uptimeMax: Double?
+    var onlineSecs: Double?
+    var running: Running?
+    var versions: [String]?
+    var daysArr: [Day]?
+    var events: [Event]?
+    var total: Int?
+
+    // 不需要 CodingKeys：Hub 的解码器开了 `.convertFromSnakeCase`，
+    // uptime_avg / days_arr 自动对到 uptimeAvg / daysArr。
+    // **别写显式 rawValue** —— 那样反而是拿「已经转过的键」去匹配 "uptime_avg"，
+    // 一个都接不上，四个字段全静默变 0（这一版踩过）。
+
+    struct Running: Decodable {
+        var since: String?
+        var secs: Double?
+        var ver: String?
+    }
+    struct Day: Decodable {
+        var d: String?
+        var n: Int?
+        var mins: Int?
+    }
+    /// 一段（一次启动到下一次启动之间）。`ok == false` 且 `secs` 有值 = 上一段没善终。
+    struct Event: Decodable {
+        var t: String?
+        var ev: String?
+        var ver: String?
+        var secs: Double?
+        var ok: Bool?
+        var end: String?
+        var role: String?
+    }
 }
 
 /// 风暴看门狗（`/api/dash` 的 storm 段）：机器有没有被一堆进程拖住。
@@ -197,6 +243,16 @@ struct DashTrends: Decodable {
 
 struct DashWorklog: Decodable {
     var items: [Item]?
+    /// agent 会话流水（网页版「Agent 监控」卡的主视图就是这个）。
+    /// 跟 items 不是一回事：items 是中台插件自己记的活，host 是各 AI 客户端
+    /// 这一轮在干什么 —— 标题、走了几步、用了哪个模型、烧了多少 token。
+    var host: [Host]?
+    var clients: [Client]?
+    var total: Int?
+    var ok: Int?
+    var fail: Int?
+    var ai: Int?
+
     struct Item: Decodable, Identifiable {
         var id: String
         var plugin: String?
@@ -205,6 +261,47 @@ struct DashWorklog: Decodable {
         var status: String?
         var start: String?
         var secs: Double?
+    }
+
+    struct Client: Decodable, Identifiable {
+        var name: String?
+        var n: Int?
+        var id: String { name ?? "?" }
+    }
+
+    struct Host: Decodable, Identifiable {
+        var id: String
+        var sid: String?
+        var task: String?
+        var detail: String?
+        var rest: String?
+        var status: String?      // run / ok / fail / warn / skip
+        var start: String?
+        var end: String?
+        var secs: Double?
+        /// 进行中那一行的起点（毫秒），前端据此走秒表
+        var t0: Double?
+        var client: String?
+        var sources: [Source]?
+        var children: [Child]?
+        /// 「项目」那一列：这条会话属于哪个目录/仓库
+        var project: String?
+        var tokens: Tokens?
+
+        struct Source: Decodable {
+            var kind: String?
+            var name: String?
+        }
+        struct Child: Decodable, Identifiable {
+            var start: String?
+            var detail: String?
+            var id: String { (start ?? "") + (detail ?? "") }
+        }
+        struct Tokens: Decodable {
+            var total: Double?
+            var `in`: Double?
+            var out: Double?
+        }
     }
 }
 
@@ -445,7 +542,7 @@ enum CardCatalog {
         "brief", "aiplan",
         // 2026-12-02 第三批：巡检页 / Agent 监控页的那批卡（用户报「很多卡片丢了」）
         "hwkpi", "mspec", "diskbrowse", "inspLog", "sysmap", "fdocs", "storm",
-        "hwproc", "hwmemday",
+        "hwproc", "hwmemday", "lifecyc",
         "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent", "hwprm",
         "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime", "hwhour",
         "hwstrat", "hwindex"
@@ -482,6 +579,7 @@ enum CardCatalog {
         "storm": "风暴看门狗",
         "hwproc": "进程消耗",
         "hwmemday": "今天内存曲线",
+        "lifecyc": "本体启停",
         // Agent 监控页
         "hwtask": "母任务",
         "hwtok": "花费与用量",
@@ -512,7 +610,7 @@ enum CardCatalog {
         "hwkpi": "desktopcomputer", "mspec": "cpu", "diskbrowse": "internaldrive",
         "inspLog": "doc.text.magnifyingglass", "sysmap": "map", "fdocs": "book",
         "storm": "shield.lefthalf.filled", "hwproc": "chart.bar",
-        "hwmemday": "waveform.path.ecg",
+        "hwmemday": "waveform.path.ecg", "lifecyc": "power",
         "hwtask": "point.3.connected.trianglepath.dotted", "hwtok": "yensign.circle",
         "hwbill": "doc.text", "hwptok": "number", "hwpsec": "timer",
         "hwagent": "person.2", "hwprm": "text.bubble", "hwphr": "clock",
