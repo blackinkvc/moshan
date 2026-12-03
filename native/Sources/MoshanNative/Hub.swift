@@ -35,8 +35,29 @@ final class Hub {
     private(set) var flow: FlowPayload?
     private(set) var overview: OverviewPayload?
     private(set) var notesRaw: [String: Any] = [:]
+    private(set) var ledger: LedgerPayload?
+    private(set) var brief: BriefPayload?
+    private(set) var plan: PlanPayload?
+
+    /// 巡检 / Agent 监控那些卡片要的原始字典。
+    ///
+    /// 这三路（overview / pulse / workstat）字段多得离谱，而且随业务长：
+    /// 用 Decodable 一处少写就整页空白。这里留原始字典，卡片按需手取（js/jn/jb），
+    /// 接口多一个少一个字段都不至于把卡打没。
+    private(set) var overviewRaw: [String: Any] = [:]
+    private(set) var pulseRaw: [String: Any] = [:]
+    private(set) var workstatRaw: [String: Any] = [:]
+    private(set) var inspectRaw: [String: Any] = [:]
+    /// 进插件页时按需拉那几路（工作台日常不拉，省一次 2–5 秒的扫描）
+    private(set) var extrasLoaded = false
     private(set) var lastRefresh: Date?
     private(set) var refreshing = false
+    /// 刷新途中又被叫了一次（服务刚起来那一下）：这一轮完了立刻再跑一轮，
+    /// 不能像以前那样直接 `return` —— 被丢掉的正是最先到的那次唤醒。
+    private var queuedRefresh = false
+    /// 连续 ping 失败次数。端口在听但 HTTP 不应答要**连续几次**才判「卡在磁盘权限」，
+    /// 否则服务刚起、端口刚绑上那一瞬会被误报成「需要磁盘权限」。
+    private var pingFails = 0
     var errorText: String?
 
     let api: HubAPI
@@ -53,11 +74,12 @@ final class Hub {
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                // 在线时 60 秒一轮（省电、也没必要更勤）；**掉线时 5 秒一轮**。
-                // 后者是必需的不是优化：App 重启时中台还在冷启（或刚被上一个实例收走），
-                // 第一轮 ping 必然失败 —— 按 60 秒算的话，卡片会空白整整一分钟，
-                // 看着就像「中台没起来」。
-                let wait: UInt64 = (self?.status.isOnline ?? false) ? 60 : 5
+                // 在线 60 秒一轮（省电）；**但清单还是空的就 1 秒一轮** —— 服务刚起来、
+                // 或者接口刚回话的那一下，左栏不能空着等一分钟。
+                // 掉线 2 秒一轮：之前 5 秒，用户看到的就是「打开后半天没有插件」。
+                let wait: UInt64 = (self?.status.isOnline ?? false)
+                    ? ((self?.builtin.isEmpty ?? true) ? 1 : 60)
+                    : 2
                 try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             }
         }
@@ -71,18 +93,27 @@ final class Hub {
     // MARK: - 刷新
 
     func refresh() async {
-        if refreshing { return }
+        if refreshing { queuedRefresh = true; return }
         refreshing = true
-        defer { refreshing = false }
+        repeat {
+            queuedRefresh = false
+            await refreshOnce()
+        } while queuedRefresh
+        refreshing = false
+    }
 
+    private func refreshOnce() async {
         let alive = await api.ping()
         if !alive {
-            Self.log("ping 失败：port=\(api.cfg.localPort) token=\(api.cfg.token.isEmpty ? "空" : "有") 端口开=\(ServiceHost.portOpen(api.cfg.localPort))")
+            pingFails += 1
+            Self.log("ping 失败：port=\(api.cfg.localPort) token=\(api.cfg.token.isEmpty ? "空" : "有") "
+                     + "端口开=\(ServiceHost.portOpen(api.cfg.localPort)) 第 \(pingFails) 次")
         }
         guard alive else {
             // 端口在听却不应答 = 服务进程活着但卡在磁盘 open 上（隐私授权没给）。
             // 这两种情况在界面上必须分开说，不然用户只会看到「中台没起来」，去重启服务也没用。
-            if ServiceHost.portOpen(api.cfg.localPort) {
+            // 只失败一次不算：服务刚绑上端口那一瞬也会这样。
+            if pingFails >= 3 && ServiceHost.portOpen(api.cfg.localPort) {
                 status = .blocked
             } else {
                 status = .offline(api.cfg.token.isEmpty
@@ -91,23 +122,32 @@ final class Hub {
             }
             return
         }
+        pingFails = 0
         status = .online
 
+        // 先拿快的四路（合计几十到一两百毫秒），界面立刻就有东西；
+        // `/api/overview` 要 2–5 秒（要扫进程、算磁盘），**必须放后面单独补**。
+        // 以前五行 async let 一起 await，等于让左栏的插件清单陪着最慢的那一路等 ——
+        // 表现就是「窗口出来了，插件半天不出现」。
         async let d: DashSnapshot? = load("/api/dash", DashSnapshot.self)
         async let a: AppsPayload? = load("/api/apps", AppsPayload.self)
         async let f: FlowPayload? = load("/api/flow", FlowPayload.self)
-        async let o: OverviewPayload? = load("/api/overview", OverviewPayload.self, query: ["range": "1d"])
         async let n: Data? = loadRaw("/api/notes")
+        async let l: LedgerPayload? = load("/api/ledger", LedgerPayload.self)
+        async let b: BriefPayload? = load("/api/brief", BriefPayload.self)
+        async let pl: PlanPayload? = load("/api/plan", PlanPayload.self)
 
-        let (dashV, appsV, flowV, ovV, notesD) = await (d, a, f, o, n)
+        let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV) = await (d, a, f, n, l, b, pl)
 
         if let dashV { dash = dashV }
+        if let ledgerV { ledger = ledgerV }
+        if let briefV { brief = briefV }
+        if let planV { plan = planV }
         if let appsV {
             builtin = appsV.builtin ?? []
             custom = appsV.custom ?? []
         }
         if let flowV { flow = flowV }
-        if let ovV { overview = ovV }
         if let notesD,
            let obj = try? JSONSerialization.jsonObject(with: notesD) as? [String: Any] {
             notesRaw = obj
@@ -117,6 +157,33 @@ final class Hub {
         if dash == nil && builtin.isEmpty && flow == nil {
             status = .stuck(200)
         }
+        onChange?()
+
+        // 慢的那一路：回来了再补一次重画，不挡上面任何东西
+        if let d = await loadRaw("/api/overview", query: ["range": "1d"]) {
+            overviewRaw = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+            // 注意：这里的 JSONDecoder 必须自己带 `convertFromSnakeCase` ——
+            // `api.get` 里那一层是做在方法里的，直接 new 一个 decoder 不带，
+            // 解出来全是 nil（卡片上就是 CPU 0%、内存 0.0/0G）。
+            let dec = JSONDecoder()
+            dec.keyDecodingStrategy = .convertFromSnakeCase
+            if let ov = try? dec.decode(OverviewPayload.self, from: d) { overview = ov }
+            onChange?()
+        }
+    }
+
+    /// 插件页专用的三路：`/api/pulse`（节奏）、`/api/workstat`（账本）、
+    /// `/api/inspect/state`（巡检）。失败只记日志，不把页面变空白 ——
+    /// 卡片自己会说「没读到」。
+    func loadExtras() async {
+        async let p = loadRaw("/api/pulse", query: ["days": "90"])
+        async let w = loadRaw("/api/workstat", query: ["days": "180"])
+        async let i = loadRaw("/api/inspect/state")
+        let (pd, wd, idd) = await (p, w, i)
+        if let pd { pulseRaw = (try? JSONSerialization.jsonObject(with: pd)) as? [String: Any] ?? [:] }
+        if let wd { workstatRaw = (try? JSONSerialization.jsonObject(with: wd)) as? [String: Any] ?? [:] }
+        if let idd { inspectRaw = (try? JSONSerialization.jsonObject(with: idd)) as? [String: Any] ?? [:] }
+        if !overviewRaw.isEmpty { extrasLoaded = true }
         onChange?()
     }
 
@@ -130,8 +197,8 @@ final class Hub {
         }
     }
 
-    private func loadRaw(_ path: String) async -> Data? {
-        do { return try await api.data(path) }
+    private func loadRaw(_ path: String, query: [String: String] = [:]) async -> Data? {
+        do { return try await api.data(path, query: query) }
         catch {
             Self.log("\(path) 失败：\(error)")
             return nil
@@ -168,6 +235,30 @@ final class Hub {
                              place: row["place"] as? String,
                              done: row["done"] as? Bool ?? false)
         }
+    }
+
+    struct MemoItem: Identifiable {
+        var id: String
+        var text: String
+        var at: String?
+    }
+
+    /// 备忘（`notes.json` 的 `memo`，跟网页版同一份数据）
+    var memos: [MemoItem] {
+        (notesRaw["memo"] as? [[String: Any]] ?? []).enumerated().compactMap { i, row in
+            guard let text = row["text"] as? String, !text.isEmpty else { return nil }
+            return MemoItem(id: row["id"] as? String ?? "m\(i)", text: text, at: row["at"] as? String)
+        }
+    }
+
+    /// 日记：`{"2026-11-27": "正文"}`，按日期倒序。今天没写就退回最近一篇。
+    var diaries: [(day: String, text: String)] {
+        (notesRaw["diary"] as? [String: Any] ?? [:])
+            .compactMap { k, v in
+                guard let t = v as? String, !t.isEmpty else { return nil }
+                return (k, t)
+            }
+            .sorted { $0.0 > $1.0 }
     }
 
     func toggleTodo(_ id: String) async {

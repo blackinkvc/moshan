@@ -9,6 +9,8 @@ import AppKit
 final class BoardArea: NSView {
 
     var onAddCards: (() -> Void)?
+    /// 加插件：装新插件 / 把收起的放回左栏。跟「加卡片」是两件事，别混。
+    var onAddPlugin: (() -> Void)?
     var onRefresh: (() -> Void)?
     var onToggleRail: (() -> Void)?
     var onSettings: (() -> Void)?
@@ -34,6 +36,15 @@ final class BoardArea: NSView {
     private var dayBox: NSView!
     private var dateBox: NSView!
     private var statusBox: NSView!
+    /// 顶栏两行与两颗按钮（插件页开着时要藏 / 改语义）
+    private var row1View: NSView!
+    private var row2View: NSView!
+    private var addTile: IconTile?
+    private var pluginTile: IconTile?
+    /// 插件页模式：顶栏只留第一行（KPI 是工作台的账，不是这一页的）
+    private(set) var pluginMode = false
+    var onToggleAdjustPlugin: (() -> Void)?
+    var onRefreshPlugin: (() -> Void)?
 
     private let scroll = NSScrollView()
     private let content = NSStackView()
@@ -67,6 +78,14 @@ final class BoardArea: NSView {
         let add = IconTile("plus.rectangle.on.rectangle", tip: "往这块板加卡片") { [weak self] in
             self?.onAddCards?()
         }
+        addTile = add
+        // 加插件：跟「加卡片」长得像但办的是另一件事 —— 那颗是往**这块板**上摆卡，
+        // 这颗是装一个新插件（装包 / 插件仓库 / 外部应用 / 把收起的那行放回左栏）。
+        // 插件页里也不收：那正是最想装东西的时候（2026-12-03：另一台机器上找不到这个口）。
+        let plug = IconTile("puzzlepiece.extension", tip: "加插件（装包 / 插件仓库 / 外部应用）") { [weak self] in
+            self?.onAddPlugin?()
+        }
+        pluginTile = plug
         let rail = IconTile("sidebar.right", tip: "显示 / 收起右侧卡片栏") { [weak self] in
             self?.onToggleRail?()
         }
@@ -76,7 +95,10 @@ final class BoardArea: NSView {
         // 左右拖够就换「整行 / 一栏」。跟网页版编辑态是同一套手感，
         // 不是给你几个预设档挑一个。
         let size = IconTile("arrow.up.and.down.square", tip: "调整卡片大小（拖动卡片右下角）") { [weak self] in
-            self?.toggleAdjust()
+            guard let self else { return }
+            // 插件页开着时这颗按钮改的是**那一页**的卡片 —— 工作台的板在下面收着，
+            // 点了没反应最让人恼火（2026-12-03）。
+            if self.pluginMode { self.onToggleAdjustPlugin?() } else { self.toggleAdjust() }
         }
         sizeTile = size
         // 深浅切换：图标显示「点下去会变成什么」—— 现在是浅色就画月亮，
@@ -90,7 +112,8 @@ final class BoardArea: NSView {
             self?.onSettings?()
         }
         let refresh = IconTile("arrow.clockwise", tip: "刷新数据") { [weak self] in
-            self?.onRefresh?()
+            guard let self else { return }
+            if self.pluginMode { self.onRefreshPlugin?() } else { self.onRefresh?() }
         }
 
         // 今日已过：一根细条 + 百分比。旧版那行「23 小时 29 分 · 已过 2%」占了太多注意力，
@@ -109,11 +132,13 @@ final class BoardArea: NSView {
                            day,
                            date,
                            status,
-                           add, rail, size, dark, gear, refresh], spacing: 9)
+                           add, plug, rail, size, dark, gear, refresh], spacing: 9)
         row1.translatesAutoresizingMaskIntoConstraints = false
+        row1View = row1
 
         let row2 = hstack([kpiPill(), spacer(), svcPill()], spacing: 9)
         row2.translatesAutoresizingMaskIntoConstraints = false
+        row2View = row2
 
         let head = VStackFill([row1, row2], spacing: 11)
         head.translatesAutoresizingMaskIntoConstraints = false
@@ -371,6 +396,22 @@ final class BoardArea: NSView {
 
     // MARK: - 顶栏「卡片大小」
 
+    /// 第一行顶栏的底边。插件页盖上来时**从这条线往下开始**，
+    /// 于是问候语 / 日期 / 在线状态 / 那排图标永远在顶上，不会一进插件就没（2026-12-03）。
+    var topRowBottom: NSLayoutYAxisAnchor { row1View.bottomAnchor }
+
+    /// 切到「插件页模式」：KPI 那一行和「加卡片」收起来 —— 它们算的是工作台的账，
+    /// 摆在巡检页上只会让人以为这一页有 2 条待办。
+    func setPluginMode(_ on: Bool) {
+        guard pluginMode != on else { return }
+        pluginMode = on
+        row2View.isHidden = on
+        addTile?.isHidden = on
+        if on && adjusting { toggleAdjust() }
+        sizeTile?.toolTip = on ? "调整这一页的卡片大小（拖四边四角）"
+                               : "调整卡片大小（拖动卡片右下角）"
+    }
+
     /// 进/出调整模式 —— 就是网页版编辑态那一套：**八向把手**（四边四角）浮在卡片四周，
     /// 边只改一个方向、角同时改宽高，指针压上去才亮，拖的时候旁边那只眼睛不散。
     /// 不做「给你几个预设挑一个」，也不是「只有一个右下角角标」，那两版都试过、都不对。
@@ -403,6 +444,12 @@ final class BoardArea: NSView {
         } else {
             darkTile?.setSymbol(d ? "sun.max" : "moon", tip: d ? "切到浅色" : "切到深色")
         }
+    }
+
+    /// 自测用：滚到指定位置。截图只能拿到可见部分，要看下面的卡就得先滚过去。
+    func selfTestScroll(to y: CGFloat) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// 自测用：每张卡的手柄可见度与位置

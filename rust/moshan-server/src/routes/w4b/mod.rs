@@ -37,6 +37,7 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/brief", get(brief_get))
         .route("/api/brief/run", post(brief_run))
         .route("/api/brief/push", post(brief_push))
+        .route("/api/brief/pushsel", post(brief_pushsel))
         // ---- 个人工作台笔记
         .route("/api/notes", get(notes_read).post(notes_write))
         .route("/api/notes/add", post(notes_add))
@@ -394,6 +395,54 @@ async fn brief_push(
     })
     .await
     .unwrap_or_else(|_| json!({"ok": false, "error": "RuntimeError: 推送失败"}));
+    Json(out).into_response()
+}
+
+/// 播报选卡：`{"ids":["middle","nest",…]}`。页面每段头上一只小喇叭改的就是这里。
+/// 段 id 以**当天这份简报**里真实存在的为准 —— 别人手搓一个 `follow` 进来，
+/// 也不该悄悄改掉下一版的发送范围。
+async fn brief_pushsel(
+    State(ctx): CtxState,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let b = match parse_body(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let want: Vec<String> = b
+        .get("ids")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().map(util::s_or).filter(|x| !x.is_empty()).collect())
+        .unwrap_or_default();
+    let ctx2 = ctx.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let data = brief::build(&ctx2, "", false);
+        let known: Vec<String> = data
+            .get("sections")
+            .and_then(|x| x.as_array())
+            .map(|a| a.iter().map(|s| util::s_or(util::get(s, "id"))).collect())
+            .unwrap_or_default();
+        let ids: Vec<String> = known.iter().filter(|k| want.iter().any(|w| w == *k)).cloned().collect();
+        // 一段都不留 = 「发微信」按钮从此发不出东西，当误操作挡掉；要恢复全播就把文件删了。
+        if ids.is_empty() {
+            return json!({"ok": false, "error": "至少留一段：全不选等于关掉播报，请删 brief-push.json"});
+        }
+        let saved = brief::set_push_sel(&ctx2, &ids);
+        let mut out = brief::apply_sel(&ctx2, &data);
+        let days = brief::days_for(&ctx2, 14);
+        if let Some(o) = out.as_object_mut() {
+            o.insert("days".to_string(), json!(days));
+            o.insert("saved".to_string(), saved);
+        }
+        out
+    })
+    .await
+    .unwrap_or_else(|_| json!({"ok": false, "error": "RuntimeError: 保存播报选卡失败"}));
     Json(out).into_response()
 }
 

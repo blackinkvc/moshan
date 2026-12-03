@@ -394,7 +394,13 @@ pub fn all_specs(ctx: &Ctx) -> Vec<Value> {
             specs.push(a);
         }
     }
-    specs.into_iter().filter(|a| posix_ok(&str_or(a.get("id")))).collect()
+    specs
+        .into_iter()
+        .filter(|a| posix_ok(&str_or(a.get("id"))))
+        // 退役项不进清单：网页版的「服务方阵」「我的应用」都由这里出数，
+        // 在出口处掐一次，比在每个调用点各判一遍靠谱。
+        .filter(|a| !crate::retired::is_retired(&str_or(a.get("id"))))
+        .collect()
 }
 
 // ------------------------------------------------------------------ 探活

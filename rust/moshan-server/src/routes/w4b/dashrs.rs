@@ -22,7 +22,7 @@ use std::time::Duration;
 const SERVICES: &[(&str, &str, u16, bool, bool)] = &[
     ("pocket", "口袋（传输/抓取）", 8321, true, false),
     ("gallery", "看图", 8771, false, true),
-    ("reader", "阅读", 8772, false, true),
+    ("reader", "阅读", 8775, false, true),
     ("media", "媒体墙", 8773, false, true),
     ("inspect", "系统巡检", 8774, false, false),
     ("llmcost", "Token 价格追踪", 8776, false, true),
@@ -53,6 +53,9 @@ pub fn services() -> Vec<Value> {
     SERVICES
         .iter()
         .zip(ups)
+        // 退役项不进分母：简报的「服务 x/y 在线」和服务方阵都数这一份，
+        // 留着它会让每天的数字看着像「掉了一个」。
+        .filter(|((id, _, _, _, _), _)| !crate::retired::is_retired(id))
         .map(|((id, name, port, always, lazy), up)| {
             json!({
                 "id": id, "name": name, "port": port,

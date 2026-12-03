@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-30a">
+<meta name="moshan-page" content="2026-12-02d">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -1186,6 +1186,17 @@ body.editing .topzone.is-empty{
 }
 .libwarn .x:hover{background:color-mix(in srgb,var(--bad) 10%,transparent);color:var(--bad)}
 body[data-libhidden="1"] .libwarn{display:none}
+
+/* ---------- 被原生壳包着时（?embed=1）----------
+   墨山 App 把这一页塞进主窗的内容区，左栏和标题外面已经有了。
+   不收掉自己这一套，左边就会并排两条导航（2026-12-02 现场：
+   「巡检」打开后左栏出现两次）。 */
+body.embed{padding-left:0;padding-right:0}
+body.embed .side,
+body.embed .side-mask{display:none}
+body.embed .rail{display:none}
+body.embed .top{display:none}
+body.embed main{padding-top:16px}
 
 /* 工具栏：状态筛选 + 搜索 */
 .wl-bar{display:flex;align-items:center;gap:10px;padding:8px 15px;flex-wrap:wrap}
@@ -5250,6 +5261,23 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 }
 .bf-dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--ok)}
 .bf-dot.warn{background:var(--warn)}
+/* ---- 播报小喇叭（2026-12-02）----
+   每段头上一只：亮 = 会发到微信，灰 + 斜杠 = 不发。放在摘要和状态点之间，
+   靠右但不顶边；关掉时连序号也变灰空心，扫一眼就知道哪几段不会响。 */
+.bf-push{
+  flex:0 0 auto;position:relative;width:20px;height:20px;padding:0;border:0;border-radius:6px;
+  background:transparent;color:var(--pri);display:grid;place-items:center;cursor:pointer;
+  opacity:.85;transition:opacity .12s,background .12s;
+}
+.bf-push svg{width:13px;height:13px}
+.bf-push:hover{background:var(--pri-soft);opacity:1}
+.bf-push.off{color:var(--tx3);opacity:.7}
+.bf-push.off::after{
+  content:'';position:absolute;left:3px;right:3px;top:50%;height:1.5px;border-radius:2px;
+  background:currentColor;transform:rotate(-45deg);
+}
+.bf-sec.mute .bf-n{background:transparent;color:var(--tx3);box-shadow:inset 0 0 0 1px var(--line)}
+.bf-sec.mute .bf-t{color:var(--tx2)}
 .bf-l{
   display:none;padding:1px 10px 9px 35px;font-size:12px;line-height:1.66;
   color:var(--tx2);white-space:pre-wrap;word-break:break-word;
@@ -5257,6 +5285,28 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 }
 .bf-sec.on .bf-l{display:block}
 .bf-sec.on .bf-h{background:var(--card);border-bottom:1px solid var(--line2)}
+/* ---- 虫巢思维：一台设备一张小卡（2026-12-02）----
+   微信那边是**一整条**播报（一段一条，不拆），页面上拆成小卡更好扫：
+   谁在线、盘剩多少、昨天花了多少，一眼一台。展开规则跟 .bf-l 一样。 */
+.bf-nest{display:none;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:6px;padding:1px 10px 9px 35px}
+.bf-sec.on .bf-nest{display:grid}
+.bf-nc{
+  min-width:0;border:1px solid var(--line2);border-radius:9px;
+  background:var(--card);padding:7px 9px;
+}
+.bf-nc-top{display:flex;align-items:center;gap:5px;margin-bottom:3px}
+.bf-nc-dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--tx3);opacity:.55}
+.bf-nc-dot.on{background:var(--ok);opacity:1}
+.bf-nc-name{
+  font-size:11.5px;font-weight:600;color:var(--tx);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bf-nc-run{font-size:10.5px;line-height:1.6;color:var(--tx2);word-break:break-word}
+.bf-nc-cost{
+  margin-top:3px;font-size:10.5px;color:var(--tx3);
+  font-variant-numeric:tabular-nums;
+}
+.bf-nc-cost b{color:var(--pri);font-weight:600}
 .bf-empty{padding:16px 10px;text-align:center;color:var(--tx3);font-size:12px;line-height:1.8}
 
 /* ============ 节奏卡组（2026-11-22）============
@@ -6203,15 +6253,15 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
          备忘原本也在这列，四张卡会把中间列底部拉出 260px 空白；
          「随手记一句」本就属信息侧，挪去第二列，三列高度也齐了。 -->
     <div class="col">
-      <!-- 每日简报（2026-11-21）：五段账收在一张卡里 —— 中台 / 昨日 token /
-           工作与计划 / 新闻 / 关注。默认只展开第一段，其余点标题才展开（五段全铺
-           就是八百字，一屏看不完）。
+      <!-- 每日简报（2026-11-21）：六段账收在一张卡里 —— 中台运行 / 虫巢思维 /
+           昨日 token / 工作与计划 / 新闻 / 关注。默认只展开第一段，其余点标题才
+           展开（六段全铺就是八百字，一屏看不完）。虫巢那段展开是一台一张小卡。
            数据：/api/brief（当天算一次落盘在 10-系统记录/简报/，白天读同一份）。
            推送：/api/brief/push —— **一段一条微信**，不是一整篇：微信那头是 4B，
            一次灌五段会溢出上下文，所以 brief.py 里本来就是分条发的。 -->
       <section class="card" data-card="brief" data-title="每日简报"
                data-tool="每日简报" data-tool-glyph="brief"
-               data-tool-note="中台 / token / 工作 / 新闻 / 关注 · 早 8 点分条推微信">
+               data-tool-note="中台 / 虫巢 / token / 工作 / 新闻 / 关注 · 早 8 点分条推微信">
         <div class="card-h">
           <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H6.5A1.5 1.5 0 0 0 5 5v14a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V9z"/><path d="M13.5 3.5V9H19"/><path d="M8.5 13h7M8.5 16.5h4.5"/></svg></span>
           每日简报
@@ -7045,6 +7095,13 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 
 <script>
 /* ---- 令牌：与口袋页面共用同一个 localStorage 键，从 ?k= 进来一次就够 ---- */
+/* ---- 被原生壳包着（?embed=1）：收掉自己的左栏与顶栏 ----
+   墨山 App 主窗里已经有入口列和标题，这里再长一套就是「左边两条导航」。
+   必须尽早执行（这份脚本在 body 末尾），否则首帧会先闪一下双列。 */
+if (new URLSearchParams(location.search).get('embed') === '1' && document.body) {
+  document.body.classList.add('embed');
+}
+
 const KEY = 'pocket_token';
 const $ = (id) => document.getElementById(id);
 let TOKEN = new URLSearchParams(location.search).get('k') || localStorage.getItem(KEY) || '';
@@ -7393,20 +7450,78 @@ function renderBrief() {
 
   // 展开状态跟着卡片的 id 走：重建一次不要把用户刚展开的那段收回去
   const open = new Set((window.__bfOpen || []).concat(['middle']));
-  setHTML(box, d.sections.map((s, i) => {
+  // 播报选卡（2026-12-02）：每段头右侧一只小喇叭。关掉的那段**不发微信**，
+  // 但页面上照样留着 —— 看见「今天不播这条」比看不见更好判断要不要开回来。
+  // 序号跟着「实际会发第几条」走，不然关掉中间一段后页面编号和手机上的对不上。
+  let pn = 0;
+  setHTML(box, d.sections.map(s => {
     const cls = open.has(s.id) ? ' on' : '';
-    return '<div class="bf-sec' + cls + '" data-sid="' + esc(s.id) + '">'
+    const on = s.push !== false;
+    if (on) pn++;
+    // 虫巢思维：一台设备一张小卡（微信那边是一整条播报，页面上分开更好扫）。
+    // 其余段落还是一段一段的文本。
+    const body = (Array.isArray(s.items) && s.items.length)
+      ? '<div class="bf-nest">' + s.items.map(it =>
+          '<div class="bf-nc">'
+          + '<div class="bf-nc-top">'
+          + '<span class="bf-nc-dot' + (it.online ? ' on' : '') + '"></span>'
+          + '<span class="bf-nc-name">' + esc(it.name || '') + '</span>'
+          + '</div>'
+          + '<div class="bf-nc-run">' + esc(it.run || '') + '</div>'
+          + (it.cost ? '<div class="bf-nc-cost">昨日 <b>' + esc(it.cost) + '</b></div>' : '')
+          + '</div>').join('') + '</div>'
+      : '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>';
+    return '<div class="bf-sec' + cls + (on ? '' : ' mute') + '" data-sid="' + esc(s.id) + '">'
       + '<div class="bf-h">'
-      + '<span class="bf-n">' + (i + 1) + '</span>'
+      + '<span class="bf-n">' + (on ? pn : '·') + '</span>'
       + '<span class="bf-t">' + esc(s.title) + '</span>'
       + '<span class="bf-s">' + esc(s.head || '') + '</span>'
+      + '<button type="button" class="bf-push' + (on ? '' : ' off') + '"'
+      + ' data-push="' + esc(s.id) + '" aria-pressed="' + on + '"'
+      + ' title="' + (on ? '这条会发到微信，点一下不播' : '这条不发微信，点一下播') + '">'
+      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+      + ' stroke-linecap="round" stroke-linejoin="round">'
+      + '<path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>'
+      + '</button>'
       + '<span class="bf-dot' + (s.badge === 'warn' ? ' warn' : '') + '"></span>'
       + '</div>'
-      + '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>'
+      + body
       + '</div>';
   }).join(''));
 
+  // 按钮上把条数带上：勾掉两段之后还写「发微信」会让人以为五条都会过去
+  const pb = $('bfPush');
+  if (pb) {
+    const n = pn;
+    pb.textContent = n === d.sections.length ? '发微信' : ('发微信 ' + n);
+    pb.title = n === d.sections.length
+      ? '一段一条发到微信'
+      : ('只发勾上的 ' + n + ' 段（点段落右侧的小喇叭改）');
+  }
+
   bindBrief();
+}
+
+/* 播报选卡：只改「发不发」，不重建简报 —— 关掉一段不需要重扫一遍会话流水。
+   存档在服务端（_工作台/brief-push.json），网页、原生、定时推送读的是同一份；
+   没有这份文件时等于全播，所以老用户不点也不会少收。 */
+async function togglePushSel(sid) {
+  const d = BF.data;
+  if (!d || !Array.isArray(d.sections) || !sid) return;
+  const on = new Set(d.sections.filter(s => s.push !== false).map(s => s.id));
+  if (on.has(sid)) on.delete(sid); else on.add(sid);
+  const ids = d.sections.map(s => s.id).filter(x => on.has(x));
+  if (!ids.length) { toast('至少留一段播报'); return; }
+  try {
+    const r = await api('/api/brief/pushsel', {
+      method: 'POST', body: JSON.stringify({ ids }), timeout: 60000
+    });
+    if (!r || r.ok === false) { toast((r && r.error) || '保存失败'); return; }
+    BF.data = r; BF.at = Date.now();
+    renderBrief();
+  } catch (e) {
+    toast('保存失败：' + e.message);
+  }
 }
 
 function bindBrief() {
@@ -7415,6 +7530,9 @@ function bindBrief() {
   box.dataset.bound = '1';
   // 事件委托：段落是每次重绘出来的，绑在容器上才不会绑丢
   box.addEventListener('click', ev => {
+    // 小喇叭在段头里面，先拦它 —— 否则点播报会顺带把这段折叠/展开
+    const p = ev.target.closest('.bf-push');
+    if (p) { ev.stopPropagation(); togglePushSel(p.dataset.push); return; }
     const h = ev.target.closest('.bf-h');
     if (!h) return;
     const sec = h.parentElement;
@@ -8105,10 +8223,14 @@ const SMAP = {
      stops:[['链接 · 文档 · 文件','拖进来或存进来'],['文本抽取','textfmt · OCR'],
             ['08-阅读 · 02-媒体','长文 / 影视'],['8772 阅读 · 8773','双工具 · 关页退'],
             ['标注 · 观看进度','1–10 分制'],['_已读 · 我的观看','整份覆盖写']]},
-    {id:'follow', name:'关注情报', color:'var(--c-follow)', card:'关注 · 新闻', cardSub:'11-关注追踪 · 8780', tag:'FOLLOW',
-     stops:[['微博 · B站','小红书 · 抖音'],['8780 关注追踪','常驻，一直开'],
-            ['follow_scrape','只走公开主页'],['11-关注追踪','_书签 · 摘要'],
-            ['4B 摘要','只陈述，不评价'],['每日更新','巡检兜底']]},
+    /* 「关注情报」这条已退役（2026-12-02）：抓取不再跑、服务不再常驻，地图上
+       还画着「常驻，一直开 / 巡检兜底 / 每日更新」，跟现状正好相反，索性撤掉。
+       数据仍在 11-关注追踪/，要接回来把下面这段加回去：
+       {id:'follow', name:'关注情报', color:'var(--c-follow)', card:'关注 · 新闻',
+        cardSub:'11-关注追踪 · 8780', tag:'FOLLOW',
+        stops:[['微博 · B站','小红书 · 抖音'],['8780 关注追踪','常驻，一直开'],
+               ['follow_scrape','只走公开主页'],['11-关注追踪','_书签 · 摘要'],
+               ['4B 摘要','只陈述，不评价'],['每日更新','巡检兜底']]}, */
     {id:'dev', name:'智能设备', color:'var(--c-dev)', card:'设备', cardSub:'13-设备 · 8778', tag:'DEVICES',
      stops:[['顶栏插件','自己的 8778 进程'],['台账 · 开关','manual / pocket / miio / http'],
             ['扫码接米家','micloud 换 token'],['13-设备 · 设备','设备.json'],

@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-11-30a">
+<meta name="moshan-page" content="2026-12-02d">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -813,15 +813,15 @@
          备忘原本也在这列，四张卡会把中间列底部拉出 260px 空白；
          「随手记一句」本就属信息侧，挪去第二列，三列高度也齐了。 -->
     <div class="col">
-      <!-- 每日简报（2026-11-21）：五段账收在一张卡里 —— 中台 / 昨日 token /
-           工作与计划 / 新闻 / 关注。默认只展开第一段，其余点标题才展开（五段全铺
-           就是八百字，一屏看不完）。
+      <!-- 每日简报（2026-11-21）：六段账收在一张卡里 —— 中台运行 / 虫巢思维 /
+           昨日 token / 工作与计划 / 新闻 / 关注。默认只展开第一段，其余点标题才
+           展开（六段全铺就是八百字，一屏看不完）。虫巢那段展开是一台一张小卡。
            数据：/api/brief（当天算一次落盘在 10-系统记录/简报/，白天读同一份）。
            推送：/api/brief/push —— **一段一条微信**，不是一整篇：微信那头是 4B，
            一次灌五段会溢出上下文，所以 brief.py 里本来就是分条发的。 -->
       <section class="card" data-card="brief" data-title="每日简报"
                data-tool="每日简报" data-tool-glyph="brief"
-               data-tool-note="中台 / token / 工作 / 新闻 / 关注 · 早 8 点分条推微信">
+               data-tool-note="中台 / 虫巢 / token / 工作 / 新闻 / 关注 · 早 8 点分条推微信">
         <div class="card-h">
           <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5H6.5A1.5 1.5 0 0 0 5 5v14a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V9z"/><path d="M13.5 3.5V9H19"/><path d="M8.5 13h7M8.5 16.5h4.5"/></svg></span>
           每日简报

@@ -17,10 +17,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.applyStoredAppearance()      // 先把外观定下来，第一帧就是对的
+        // 预设壁纸随包发：换台机器装完，运行目录里没有那 17 张图，设置里就是一排空格子。
+        // 这儿把缺的补齐（已有的不动），服务端起没起都不影响 —— 它按需读文件。
+        Wallpapers.ensure()
         buildMenu()
         // 皮肤/强调色先按上次缓存的画一遍，再开窗 —— 否则第一眼是白卡靛紫，
         // 等接口回来才换成你的皮肤，那一下很跳。
         Appearance.shared.applyCached()
+
+        // **先拉服务，再建窗**：spawn 子进程那一下跟 AppKit 搭界面并行跑。
+        // 以前是在建完窗、装完托盘之后才 bootUp，白等了几百毫秒到一秒 ——
+        // 用户看到的就是「窗口出来了，左栏空的，过一会儿插件才冒出来」。
+        host = ServiceHost()
+        host.onChange = { [weak self] state in
+            guard let self else { return }
+            // tray 是后建的，服务状态可能先到（.launching）
+            if self.tray != nil {
+                self.tray.update(service: state, online: self.main?.isHubOnline ?? false)
+            }
+            // 端口刚通：立刻叫界面拉数据。否则要等 Hub 的轮询（2 秒），
+            // 那一小段空白就是用户说的「插件不刷新就显示没有」。
+            if state.isUp { self.main?.serviceCameUp() }
+        }
+        host.bootUp()
+
         buildWindow()
         buildTray()
         SettingsWindow.shared.onAppearanceChange = { [weak self] in self?.rebuildMain() }
@@ -29,11 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             SettingsWindow.shared.refreshLook()
         }
 
-        host = ServiceHost()
-        host.onChange = { [weak self] state in
-            guard let self else { return }
-            self.tray.update(service: state, online: self.main?.isHubOnline ?? false)
-        }
         main.onHubChange = { [weak self] online in
             guard let self else { return }
             self.tray.update(service: self.host.state, online: online)
@@ -43,9 +58,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
-
-        host.bootUp()
         Hub.log("启动本体：AppKit 界面 + 服务托管（\(host.state.short)）")
+
+        // 墨录窗口的启动口子：MOSHAN_MOLU=1（=notes 直接落在笔记页）时，开完主窗再把墨录调出来。
+        // 跟下面 MOSHAN_ADJUST / MOSHAN_TOPMOST 是同一套手法 —— 合成鼠标在这台机器上
+        // 发不出 HID 事件，点不了左栏，只能靠环境变量直达。
+        if let molu = ProcessInfo.processInfo.environment["MOSHAN_MOLU"],
+           !molu.isEmpty, molu != "0" {
+            // 0=日程 1=记账 2=摘录（跟三个一级入口一一对应）
+            let tab = molu == "notes" ? 0 : (molu == "clip" ? 2 : 1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                MoluWindowController.shared.show(tab: tab)
+            }
+            // =clip 且给了 MOSHAN_MOLU_FIRST：摘录页顺带选中第一条，截图能验到右栏
+            if molu == "clip",
+               ProcessInfo.processInfo.environment["MOSHAN_MOLU_FIRST"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                    MoluWindowController.shared.selfTestFirstClip()
+                }
+            }
+            // =clip 且给了 MOSHAN_MOLU_NEW：新建 + 粘一段，验时间戳标题
+            if molu == "clip",
+               let t = ProcessInfo.processInfo.environment["MOSHAN_MOLU_NEW"], !t.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    MoluWindowController.shared.selfTestNewClip(t)
+                }
+            }
+            // =notes 且给了 MOSHAN_MOLU_NEWNOTE：新建一条笔记，验时间戳标题
+            if molu == "notes",
+               ProcessInfo.processInfo.environment["MOSHAN_MOLU_NEWNOTE"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    MoluWindowController.shared.selfTestNewNote()
+                }
+            }
+            // 自测：截墨录窗口后退出（主窗那张截不到这个独立窗口）
+            if let shot = ProcessInfo.processInfo.environment["MOSHAN_MOLU_SHOT"], !shot.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                    self?.snap(MoluWindowController.shared.window, shot)
+                    NSApp.terminate(nil)
+                }
+            }
+            // =img：再把 MOSHAN_MOLU_IMG 指向的那张图真跑一遍「存图 → 认字 → 归类」。
+            // 这台机器点不了按钮（没有辅助功能权限），整条图片链路只能这么验。
+            if molu == "img",
+               let p = ProcessInfo.processInfo.environment["MOSHAN_MOLU_IMG"],
+               !p.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    MoluWindowController.shared.selfTestImage(path: p)
+                }
+            }
+            // =orders：一批订单截图（逗号分隔）走整理台，验「多图 → 多笔 → 汇总 → 待核对」
+            if molu == "orders",
+               let p = ProcessInfo.processInfo.environment["MOSHAN_MOLU_ORDER"],
+               !p.isEmpty {
+                let paths = p.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    MoluWindowController.shared.selfTestOrders(paths: paths)
+                }
+            }
+        }
 
         // 中台可能已经起来了；读一次服务端那一份（换机器 / 网页版改过也能同步过来）
         Appearance.shared.refresh()
@@ -178,8 +249,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // 自截：`MOSHAN_SHOT=1` 用 App 自己（NSView 渲染）截一张主窗口。
         // 不走系统抓屏：那是录屏权限的地盘，墨山不碰；NSView 自己画自己，颜色也不失真。
+        if let inhub = ProcessInfo.processInfo.environment["MOSHAN_INHUB"], !inhub.isEmpty {
+            // 合成点击点不了左栏：直接用 id 走一遍「在其中台里打开」（属于自测口子）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                self?.main.probeOpen(inhub)
+            }
+            // `MOSHAN_BACK=1`：打开后再点一下左栏那颗「回工作台」，验它真的把面板撤了
+            if ProcessInfo.processInfo.environment["MOSHAN_BACK"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                    let hit = self?.main.selfTestBack() ?? false
+                    Hub.log("自测：回工作台按钮 \(hit ? "已点" : "不可点（未显示）")")
+                }
+            }
+        }
+
+        if let tall = ProcessInfo.processInfo.environment["MOSHAN_TALL"], let h = Double(tall) {
+            // 自测：把窗口拉高，一屏看全所有卡片（板是滚动区，截图只能拿到可见部分）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let w = self?.window else { return }
+                var f = w.frame
+                f.size.height = h
+                w.setFrame(f, display: true)
+            }
+        }
+
+        if let sy = ProcessInfo.processInfo.environment["MOSHAN_SCROLL"], let y = Double(sy) {
+            // 自测：把板滚下去，一屏看下半部分的卡。
+            // 插件页要等数据铺完再滚（它比板慢：还要等 overview / workstat）。
+            let delay: Double = ProcessInfo.processInfo.environment["MOSHAN_INHUB"] != nil ? 9.0 : 3.4
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.main.selfTestScroll(to: CGFloat(y))
+            }
+        }
+
+        // 插件页的「卡片大小」：合成点击点不到顶栏那颗按钮，用环境变量直接进调整模式，
+        // 好截图验收（`MOSHAN_ADJUST=1` 进模式，`MOSHAN_DRAG=1` 再把第一张拖成半宽）。
+        if let adj = ProcessInfo.processInfo.environment["MOSHAN_ADJUST"], !adj.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 11.0) { [weak self] in
+                self?.main.selfTestPluginAdjust(on: adj != "off")
+            }
+        }
+        if ProcessInfo.processInfo.environment["MOSHAN_DRAG"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 11.7) { [weak self] in
+                self?.main.selfTestPluginDrag()
+            }
+        }
+
+        // 自测：点顶栏那颗「＋插件」（`MOSHAN_PLUGINS=1`，配合 MOSHAN_SHOT 截图）。
+        if ProcessInfo.processInfo.environment["MOSHAN_PLUGINS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                self?.main.selfTestPlugins()
+            }
+        }
+
+        // 自测：设置 → 关于 → 检查更新（`MOSHAN_UPDATE=1`：开面板、按一下、截状态）。
+        if ProcessInfo.processInfo.environment["MOSHAN_UPDATE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                SettingsWindow.shared.show()
+                Updater.shared.check()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.3) {
+                SettingsWindow.shared.selfTestScrollBottom()   // 「关于」在最下面
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.5) { [weak self] in
+                self?.snap(SettingsWindow.shared.debugWindow, "/tmp/update.png")
+                try? "\(Updater.shared.phase) | \(Updater.shared.message)"
+                    .write(toFile: "/tmp/update.txt", atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+            // 截晚了不行（卡片还没来），截早了也不行（加载中）。给个可调的延迟。
+            let d = Double(ProcessInfo.processInfo.environment["MOSHAN_SHOT_DELAY"] ?? "") ?? 5.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
                 let path = ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!.isEmpty
                     ? "/tmp/self-shot.png" : ProcessInfo.processInfo.environment["MOSHAN_SHOT"]!
                 self?.snap(self?.window, path)

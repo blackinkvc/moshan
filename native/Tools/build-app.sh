@@ -72,7 +72,7 @@ fi
 # 页面资源：网页模式（浏览器 / 手机）仍要用，服务端认 app_dir 靠它。
 # 取运行目录那份最新的（它就是线上在跑的那份），退回仓库里的。
 mkdir -p "${APP}/Contents/Resources/assets"
-for f in dash.html ui.html hostwork_ui.html; do
+for f in dash.html ui.html hostwork_ui.html molu.html; do
   for c in "$HOME/MoshanRT/_工作台/${f}" "${REPO}/moshan/${f}"; do
     if [ -f "$c" ]; then cp "$c" "${APP}/Contents/Resources/assets/${f}"; break; fi
   done
@@ -88,6 +88,15 @@ for f in article.py judge.py naming.py textfmt.py paths.py; do
   fi
 done
 echo "==> assets: $(ls "${APP}/Contents/Resources/assets" | tr '\n' ' ')"
+
+# 预设壁纸：服务端 `/__wall/<key>.jpg` 读的是 `<运行目录>/_工作台/wallpapers/`，
+# 那是手工放进去的，换个安装包/换台机器就全缺 —— 设置里「背景」变一排空格子。
+# 图随包走，App 启动时 `Wallpapers.ensure()` 把缺的补进运行目录。
+if [ -d "${HERE}/Resources/wallpapers" ]; then
+  mkdir -p "${APP}/Contents/Resources/wallpapers"
+  cp "${HERE}"/Resources/wallpapers/*.jpg "${APP}/Contents/Resources/wallpapers/" 2>/dev/null || true
+  echo "==> wallpapers: $(ls "${APP}/Contents/Resources/wallpapers" | wc -l | tr -d ' ') 张"
+fi
 
 # 装到固定路径：用户要在「系统设置 → 隐私与安全性 → 完全磁盘访问」里指认它，
 # 路径每次都变的话，授权过一次也会丢。

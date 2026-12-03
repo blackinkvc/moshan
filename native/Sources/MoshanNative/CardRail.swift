@@ -98,17 +98,34 @@ final class CardRail: NSView {
 
     // MARK: - 重建
 
+    /// 插件页（巡检 / Agent 监控 / 智能设备）开着时：列**这一页**的卡。
+    ///
+    /// 这列以前永远挂着当前板的 17 条 —— 进巡检页还写着「待办 / 记账 / 备忘」，
+    /// 等于告诉用户这一页有这些东西（2026-12-03 用户：「要根据实际情况来」）。
+    /// 插件页的卡是固定的，所以没有「编辑」也没有 ✕，就是一张目录。
+    func render(plugin: PluginPage) {
+        self.store = nil
+        editing = false
+        editButton.isHidden = true
+        editButton.title = "编辑"
+        let ids = plugin.cardKeys
+        countLabel.stringValue = "\(ids.count) 张"
+        clearStack()
+
+        append(cap("这一页 · \(Self.pageName(plugin))"))
+        for id in ids { append(row(id: id, added: true, title: plugin.label(id))) }
+        fadeIn()
+    }
+
     func render(store: BoardStore) {
         self.store = store
+        editButton.isHidden = false
         let board = store.active
         let cards = store.cards(of: board)
         let available = store.available(for: board)
         countLabel.stringValue = "\(cards.count) 张"
 
-        for v in stack.arrangedSubviews {
-            stack.removeArrangedSubview(v)
-            v.removeFromSuperview()
-        }
+        clearStack()
 
         if cards.isEmpty {
             append(pad(tx(editing ? "空的，从下面挑一张" : "这张板还没有卡片，点「编辑」添加",
@@ -127,12 +144,32 @@ final class CardRail: NSView {
                 append(row(id: id, added: false))
             }
         }
+        fadeIn()
+    }
 
-        // 切换编辑态 / 增删卡片时短淡入，别让列表硬切
+    private func clearStack() {
+        for v in stack.arrangedSubviews {
+            stack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+    }
+
+    /// 切换编辑态 / 增删卡片时短淡入，别让列表硬切
+    private func fadeIn() {
         stack.animator().alphaValue = 0.45
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             stack.animator().alphaValue = 1
+        }
+    }
+
+    /// 插件页叫什么：类名不够人话，按页面拿到左栏里那个名字
+    private static func pageName(_ p: PluginPage) -> String {
+        switch p {
+        case is InspectPage: return "系统巡检"
+        case is HostworkPage: return "Agent 监控"
+        case is DevicesPage: return "智能设备"
+        default: return String(describing: type(of: p))
         }
     }
 
@@ -196,9 +233,10 @@ final class CardRail: NSView {
         if let store { render(store: store) }
     }
 
-    private func row(id: String, added: Bool) -> NSView {
+    private func row(id: String, added: Bool, title: String? = nil) -> NSView {
+        let label = title ?? CardCatalog.title(id)
         let row = RowView(height: 28)
-        row.toolTip = added ? "\(CardCatalog.title(id)) · 点右侧 ✕ 拿掉" : "\(CardCatalog.title(id)) · 点一下加到本页"
+        row.toolTip = added ? "\(label) · 点右侧 ✕ 拿掉" : "\(label) · 点一下加到本页"
         if added {
             row.onClick = nil
         } else {
@@ -206,7 +244,7 @@ final class CardRail: NSView {
         }
 
         let mark = iconView(CardCatalog.icon(id), size: 11, color: added ? T.text2 : T.text3)
-        let name = tx(CardCatalog.title(id), size: 12, color: added ? T.text2 : T.text3)
+        let name = tx(label, size: 12, color: added ? T.text2 : T.text3)
         name.lineBreakMode = .byTruncatingTail
         var views: [NSView] = [mark, name, spacer()]
         if editing {

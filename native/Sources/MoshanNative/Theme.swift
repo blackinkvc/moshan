@@ -760,6 +760,8 @@ final class RowView: NSView {
     /// 注意别用「在 onDragBegan 里 return」来关 —— 那时 dragLive 已经是 true，
     /// 松手会走 onDragEnded，这次点击就被吞了。要在 mouseDown 之前拦。
     var dragEnabled = true
+    /// 这一行的顺序不是用户拖出来的（一级入口按清单 `nav` 排）—— 收起再展开也别把拖动打开
+    var dragLocked = false
     private var pressPoint: NSPoint = .zero
     private var dragLive = false
 

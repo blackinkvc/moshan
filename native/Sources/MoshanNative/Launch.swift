@@ -18,6 +18,20 @@ enum AppLauncher {
             Toast.show("「\(app.name)」先占个位，还没做", in: window)
             return
         }
+        // 墨录：界面是 AppKit 自己画的（Molu.swift），不装引擎、不开浏览器。
+        // 后端仍然是中台里的 `/molu/api/*`，跟网页版共用一份数据。
+        // 2026-12-01 拆成三个入口：墨录（日程）/ 记账 / 摘录，都落同一个窗口的不同页。
+        if app.id == "molu" || app.id.hasPrefix("molu-") {
+            let tab: Int
+            switch app.id {
+            case "molu-notes": tab = 0
+            case "molu-clip":  tab = 2
+            default:           tab = 1     // molu / molu-money
+            }
+            MoluWindowController.shared.show(tab: tab)
+            onFinished?()
+            return
+        }
         // 第三方桌面程序（scope=ext）：它没有我们的 web 端口，点一下就是「把它启动起来」。
         // 不能拿 port 去拼 http 地址 —— LocalSend 的 53317 是它自己的协议口，浏览器只会报无法连接。
         let isExternal = (app.scope ?? "") == "ext" || app.ext?.isEmpty == false
@@ -52,9 +66,25 @@ enum AppLauncher {
     // 两类插件走两条路：
     //   · 炼化插件（id 以 `-refined` 结尾，装配台 transmute 出来的）→ `RefinedPanel`：
     //     拉 `/api/cards` 与 `/api/items`，**AppKit 自己画**，不装引擎、不碰录屏。
-    //   · 其余（看图 / 阅读 / 影音 / 巡检…）→ 仍然是网页，暂时交给系统浏览器（有提示）。
-    // 后者会一个个按 cards/items 契约重做完，重做完就自动落进第一条路。
+    //   · 其余（看图 / 阅读 / 影音 / 巡检…）→ `WebPanel`：**墨山自己的窗口**里装一页
+    //     WKWebView，关窗回工作台。2026-12-02 之前这里是 `NSWorkspace.open`，一点就跳浏览器
+    //     （页面上还留「还是网页版，临时用浏览器打开」的提示），用户明确不要那样。
     static func present(_ app: AppEntry, _ url: URL, in window: NSWindow?) {
+        // 巡检 / Agent 监控 / 智能设备：数据本来就是 JSON，界面自己画。
+        // 这三页以前是「主窗里塞一张网页」，现在换成一页 AppKit，顶栏与左栏不变。
+        if let page = nativePage(app) {
+            let cfg = MoshanConfig.load()
+            let back: URL? = app.id == "devices"
+                ? URL(string: "http://127.0.0.1:8778/")
+                : hubURL(page.webPath, cfg: cfg)
+            InHubWeb.shared.showNative(
+                page, title: app.name, subtitle: nativeSubtitle(app),
+                webFallback: back,
+                reload: { [weak page] in page?.reload() })
+            page.reload()
+            return
+        }
+
         // 炼化插件（装配台 transmute 出来的，id 以 `-refined` 结尾）：界面由墨山自己画。
         // 它只给 `/api/cards` 与 `/api/items` 两段 JSON，不装浏览器引擎、不跳浏览器。
         if RefinedPanel.handles(app) {
@@ -63,9 +93,40 @@ enum AppLauncher {
         }
         let scheme = url.scheme?.lowercased() ?? ""
         if scheme == "http" || scheme == "https" {
-            Toast.show("「\(app.name)」还是网页版，临时用浏览器打开", in: window)
+            // 看图 / 阅读 / 影音：页面是全屏看图看片的，浮窗合适（浮窗上有「嵌入中台」）。
+            // 其余网页插件（巡检 / 关注 / 评审 / 虫巢…）：直接开在中台主窗里，左栏不丢。
+            let floating: Set<String> = ["gallery", "reader", "media"]
+            if floating.contains(app.id) || !InHubWeb.shared.available {
+                WebPanel.shared.show(app: app, base: url)
+            } else {
+                // 中台自己的页面（/dash?v=ops 这种）要补 embed=1：页面会把左栏与顶栏收掉，
+                // 否则外面一层原生左栏、里面又一条网页左栏，看着像开了两个 App。
+                let cfg = MoshanConfig.load()
+                let hubPage = url.host == "127.0.0.1" && url.port == cfg.localPort
+                InHubWeb.shared.show(hubPage ? withEmbed(url) : url, title: app.name)
+            }
+            return
         }
         NSWorkspace.shared.open(url)
+    }
+
+    /// 已经原生化过的插件页。加新的只加一条 case —— 分流、顶栏、兜底都自动接上。
+    static func nativePage(_ app: AppEntry) -> PluginPage? {
+        switch app.id {
+        case "inspect":  return InspectPage()
+        case "hostwork": return HostworkPage()
+        case "devices":  return DevicesPage()
+        default:         return nil
+        }
+    }
+
+    private static func nativeSubtitle(_ app: AppEntry) -> String {
+        switch app.id {
+        case "inspect":  return "本机 · 巡检状态 / 服务网格"
+        case "hostwork": return "本机 · agent 账本 / 流水"
+        case "devices":  return "127.0.0.1:8778 · 设备台账"
+        default:         return ""
+        }
     }
 
     // MARK: - 地址
@@ -95,6 +156,17 @@ enum AppLauncher {
         // 既没地址也没端口（口袋那种 `url:/`）—— 直接开中台首页
         if app.url != nil { return hubURL("/", cfg: cfg) }
         return nil
+    }
+
+    /// 给中台自己的页面补 `embed=1`：页面据此收掉左栏与顶栏（外面已经有了）。
+    /// 插件自己的页面不吃这个参数，所以只对 host=本机中台 的地址用。
+    private static func withEmbed(_ u: URL) -> URL {
+        guard var c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return u }
+        var q = c.queryItems ?? []
+        q.removeAll { $0.name == "embed" }
+        q.append(URLQueryItem(name: "embed", value: "1"))
+        c.queryItems = q
+        return c.url ?? u
     }
 
     /// `/dash?v=ops` 这类是**中台自己**的路径，要拼回中台端口并补上 `k`，

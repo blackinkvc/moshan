@@ -1156,3 +1156,14 @@ body.editing .topzone.is-empty{
 }
 .libwarn .x:hover{background:color-mix(in srgb,var(--bad) 10%,transparent);color:var(--bad)}
 body[data-libhidden="1"] .libwarn{display:none}
+
+/* ---------- 被原生壳包着时（?embed=1）----------
+   墨山 App 把这一页塞进主窗的内容区，左栏和标题外面已经有了。
+   不收掉自己这一套，左边就会并排两条导航（2026-12-02 现场：
+   「巡检」打开后左栏出现两次）。 */
+body.embed{padding-left:0;padding-right:0}
+body.embed .side,
+body.embed .side-mask{display:none}
+body.embed .rail{display:none}
+body.embed .top{display:none}
+body.embed main{padding-top:16px}

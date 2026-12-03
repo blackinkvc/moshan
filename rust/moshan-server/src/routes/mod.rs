@@ -3,6 +3,7 @@
 // `common` 与各波次常驻；泳道（lane_*）是分批施工期的临时分区，
 // 每条泳道用同名特性单独编译，互不阻塞 —— 一条泳道写坏了不影响别人干活。
 pub mod common;
+pub mod molu;
 pub mod w1;
 pub mod w2;
 pub mod w3;

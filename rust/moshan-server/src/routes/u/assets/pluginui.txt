@@ -1,6 +1,15 @@
 
 <style id="mpk-css">
 /* 全部走工作台自己的变量：换皮肤时这里不用跟着改 */
+
+/* 原生 App 的「＋插件」把这一页当**面板**用（`#plugins`）：网页自己的左栏和顶栏
+   跟原生那套完全重复，一块屏上两份「工作台 / 墨录 / 记账」。收起来只留内容与抽屉。
+   只在 embed 时生效，浏览器里打开网页版一切照旧。 */
+body.mpk-embed .side, body.mpk-embed .side-mask, body.mpk-embed .appbar{display:none!important}
+body.mpk-embed{--side-w:0px!important;padding-left:0!important}
+body.mpk-embed #mpk-panel{width:min(560px,calc(100vw - 32px))}
+body.mpk-embed #mpk-panel{top:16px}
+
 /* 右下角这颗撤了（2026-11-25）：入口并到顶栏「＋插件」。节点留着 —— 下面的脚本还在
    往 #mpk-launch-t 写更新数、切 .hot，删节点会让那几行抛错。 */
 #mpk-launch{display:none!important}
@@ -265,6 +274,17 @@
     b.addEventListener('click', function () { setTab(b.dataset.t); });
   });
   $('mpk-launch').addEventListener('click', function () { open(TAB); });
+
+  /* 深链 `#plugins`：原生 App 顶栏那颗「＋插件」没有网页的顶栏可点，
+     它就直接把这一页当面板用（2026-12-03）。顺便留个 `__mpkOpen`，
+     将来要在同一个页面里再打开一次不必重载。 */
+  window.__mpkOpen = open;
+  if ((location.hash || '').replace(/^#/, '') === 'plugins') {
+    // 收掉网页自己的左栏/顶栏（跟原生那套重复），只当一块面板用
+    document.body.classList.add('mpk-embed');
+    // 等首屏画完再摊开：面板的量尺寸要拿到真实宽度，太早开会算错
+    setTimeout(function () { open('install'); }, 120);
+  }
   $('mpk-x').addEventListener('click', close);
   SCRIM.addEventListener('click', close);
   document.addEventListener('keydown', function (e) {

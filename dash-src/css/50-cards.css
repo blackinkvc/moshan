@@ -451,6 +451,23 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 }
 .bf-dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--ok)}
 .bf-dot.warn{background:var(--warn)}
+/* ---- 播报小喇叭（2026-12-02）----
+   每段头上一只：亮 = 会发到微信，灰 + 斜杠 = 不发。放在摘要和状态点之间，
+   靠右但不顶边；关掉时连序号也变灰空心，扫一眼就知道哪几段不会响。 */
+.bf-push{
+  flex:0 0 auto;position:relative;width:20px;height:20px;padding:0;border:0;border-radius:6px;
+  background:transparent;color:var(--pri);display:grid;place-items:center;cursor:pointer;
+  opacity:.85;transition:opacity .12s,background .12s;
+}
+.bf-push svg{width:13px;height:13px}
+.bf-push:hover{background:var(--pri-soft);opacity:1}
+.bf-push.off{color:var(--tx3);opacity:.7}
+.bf-push.off::after{
+  content:'';position:absolute;left:3px;right:3px;top:50%;height:1.5px;border-radius:2px;
+  background:currentColor;transform:rotate(-45deg);
+}
+.bf-sec.mute .bf-n{background:transparent;color:var(--tx3);box-shadow:inset 0 0 0 1px var(--line)}
+.bf-sec.mute .bf-t{color:var(--tx2)}
 .bf-l{
   display:none;padding:1px 10px 9px 35px;font-size:12px;line-height:1.66;
   color:var(--tx2);white-space:pre-wrap;word-break:break-word;
@@ -458,6 +475,28 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 }
 .bf-sec.on .bf-l{display:block}
 .bf-sec.on .bf-h{background:var(--card);border-bottom:1px solid var(--line2)}
+/* ---- 虫巢思维：一台设备一张小卡（2026-12-02）----
+   微信那边是**一整条**播报（一段一条，不拆），页面上拆成小卡更好扫：
+   谁在线、盘剩多少、昨天花了多少，一眼一台。展开规则跟 .bf-l 一样。 */
+.bf-nest{display:none;grid-template-columns:repeat(auto-fill,minmax(152px,1fr));gap:6px;padding:1px 10px 9px 35px}
+.bf-sec.on .bf-nest{display:grid}
+.bf-nc{
+  min-width:0;border:1px solid var(--line2);border-radius:9px;
+  background:var(--card);padding:7px 9px;
+}
+.bf-nc-top{display:flex;align-items:center;gap:5px;margin-bottom:3px}
+.bf-nc-dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:var(--tx3);opacity:.55}
+.bf-nc-dot.on{background:var(--ok);opacity:1}
+.bf-nc-name{
+  font-size:11.5px;font-weight:600;color:var(--tx);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bf-nc-run{font-size:10.5px;line-height:1.6;color:var(--tx2);word-break:break-word}
+.bf-nc-cost{
+  margin-top:3px;font-size:10.5px;color:var(--tx3);
+  font-variant-numeric:tabular-nums;
+}
+.bf-nc-cost b{color:var(--pri);font-weight:600}
 .bf-empty{padding:16px 10px;text-align:center;color:var(--tx3);font-size:12px;line-height:1.8}
 
 /* ============ 节奏卡组（2026-11-22）============

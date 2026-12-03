@@ -18,6 +18,8 @@ final class SidebarView: NSView {
     var onUninstallApp: ((AppEntry) -> Void)?
     /// 头部那把折叠按钮：展开 ↔ 收成图标条
     var onToggleCompact: (() -> Void)?
+    /// 头部那颗「回工作台」：只在主窗里开着插件面板时出现
+    var onBack: (() -> Void)?
     /// 底栏齿轮
     var onSettings: (() -> Void)?
 
@@ -26,6 +28,10 @@ final class SidebarView: NSView {
     private let brandSub = tx("AI 项目 · 本机", size: 11, color: T.text3)
     private let logoView = GradientTile(symbol: "square.grid.2x2.fill")
     private let foldBtn = GhostButton(symbol: "sidebar.leading", tip: "收起左栏")
+    /// 「回工作台」跟折叠按钮并排放在头部 —— 2026-12-02 从内容区顶栏搬过来的。
+    /// 那颗按钮原来占着插件页左上角，可左栏本来就在旁边、板上也写着「工作台」，
+    /// 两处说同一件事；收进这里之后内容区第一行直接是插件自己的标题。
+    private let backBtn = GhostButton(symbol: "chevron.backward", tip: "回工作台")
     private let gearBtn = GhostButton(symbol: "gearshape", tip: "设置")
     private let scroll = NSScrollView()
     private let stack = NSStackView()
@@ -69,7 +75,9 @@ final class SidebarView: NSView {
         // 网页版 .logo：32×32、紫渐变、圆角 10
         let titles = vstack([brandName, brandSub], spacing: 1)
         foldBtn.onClick = { [weak self] in self?.onToggleCompact?() }
-        let brand = hstack([logoView, titles, spacer(), brandDot, foldBtn], spacing: 10)
+        backBtn.onClick = { [weak self] in self?.onBack?() }
+        backBtn.isHidden = true          // 没开插件面板时不该出现
+        let brand = hstack([logoView, titles, spacer(), brandDot, backBtn, foldBtn], spacing: 8)
         brand.translatesAutoresizingMaskIntoConstraints = false
         addSubview(brand)
 
@@ -161,14 +169,32 @@ final class SidebarView: NSView {
         foldBtn.setSymbol(on ? "sidebar.trailing" : "sidebar.leading")
         foldBtn.setTip(on ? "展开左栏" : "收起左栏")
         foldBtn.alwaysChrome = on
+        // 收成图标条时给「回工作台」也描个边：64px 里两颗裸图标挨着，
+        // 不描边就看不出是两个可以点的格子。
+        backBtn.alwaysChrome = on
 
         for v in stack.arrangedSubviews { applyCompact(to: v) }
+    }
+
+    /// 插件面板开着时点亮头部那颗「回工作台」。
+    /// 面板关掉要收回去 —— 否则板上没东西可「回」，那颗按钮就是死的。
+    func setShowsBack(_ on: Bool) {
+        backBtn.isHidden = !on
+        backBtn.alwaysChrome = on && compact
+    }
+
+    /// 自测：真点一下那颗按钮（验证它接的闭包确实把面板关了）
+    @discardableResult
+    func selfTestBackButton() -> Bool {
+        guard !backBtn.isHidden else { return false }
+        backBtn.onClick?()
+        return true
     }
 
     private func applyCompact(to v: NSView) {
         if let r = v as? RowView {
             r.setCompact(compact)
-            r.dragEnabled = !compact
+            r.dragEnabled = !compact && !r.dragLocked
         }
         else if let c = v as? SectionCap { c.setCompact(compact) }
         else { v.isHidden = compact }   // 「没读到插件清单」这种整句说明，64px 里没地方放
@@ -202,9 +228,37 @@ final class SidebarView: NSView {
         if apps.isEmpty {
             append(tx(status.isOnline ? "没读到插件清单" : "中台没连上", size: 11.5, color: T.text3))
         }
-        for app in ordered(apps) {
+        // 一级入口（`group:core` / `nav>0`）排最前、按 nav 走，跟网页底栏同一份清单、同一个顺序。
+        // 剩下的插件（看图 / 阅读 / 影音…）在下面，仍按用户拖出来的顺序。
+        // 以前全揉在一起按 appOrder 排：老的顺序里没有 molu-* 的 id，
+        // 五个一级入口就被排到最底下，跟底栏顺序对不上，看着像两套东西。
+        let core = apps.filter(Self.isCore).sorted { ($0.nav ?? 0) < ($1.nav ?? 0) }
+        let rest = ordered(apps.filter { !Self.isCore($0) })
+        for app in core {
+            append(appRow(app, locked: true))
+        }
+        if !core.isEmpty && !rest.isEmpty {
+            append(sectionRule())
+        }
+        for app in rest {
             append(appRow(app))
         }
+    }
+
+    /// 一级入口的判据跟网页端一致：`nav>0` 就是底栏那一格；`group:core` 是新清单的写法。
+    /// 两个都认，旧清单（只有 group）也不会漏。
+    static func isCore(_ a: AppEntry) -> Bool {
+        (a.nav ?? 0) > 0 || (a.group ?? "") == "core"
+    }
+
+    /// 一级入口与普通插件之间那一条细线（网页版 `body.side-off .side-sec+.side-sec` 的分隔）
+    private func sectionRule() -> NSView {
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = T.lineSoft.cgColor
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return v
     }
 
     private static let orderKey = "moshan.appOrder.v1"
@@ -282,10 +336,15 @@ final class SidebarView: NSView {
         return row
     }
 
-    private func appRow(_ app: AppEntry) -> NSView {
+    private func appRow(_ app: AppEntry, locked: Bool = false) -> NSView {
         let row = RowView(height: 31)
         row.onClick = { [weak self] in self?.onOpenApp?(app) }
         row.toolTip = app.note ?? app.name
+        // 一级入口的顺序由清单 nav 决定，不给拖 —— 拖了下一轮也会按 nav 排回来，白拖
+        if locked {
+            row.dragLocked = true
+            row.dragEnabled = false
+        }
 
         // 图标走 glyph（网页版 GLYPH 表那套线性图标的 SF Symbol 对应），
         // 不再拿名字首字当图标 —— 插件名是「口袋」「看图」这种，首字做图标既不像图标、

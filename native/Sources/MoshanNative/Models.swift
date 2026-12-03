@@ -20,6 +20,28 @@ struct DashSnapshot: Decodable {
     var files: DashFiles?
     var health: DashHealth?
     var library: DashLibrary?
+    var trends: DashTrends?
+    var report: DashReport?
+    var worklog: DashWorklog?
+    var storm: DashStorm?
+}
+
+/// 风暴看门狗（`/api/dash` 的 storm 段）：机器有没有被一堆进程拖住。
+struct DashStorm: Decodable {
+    var items: [Item]?
+    var total: Int?
+    var nowMb: Double?
+    var baseMb: Double?
+    var thresholdMb: Double?
+    var at: String?
+    var sampled: Bool?
+    struct Item: Decodable, Identifiable {
+        var name: String?
+        var n: String?
+        var mb: Double?
+        var at: String?
+        var id: String { (name ?? n ?? "") + (at ?? "") }
+    }
 }
 
 /// 资料库（`library_dir`）这一轮能不能读。
@@ -65,6 +87,16 @@ struct DashReader: Decodable {
     var pct: Double?
     var charsH: String?
     var weekNew: Int?
+    var unreadList: [ReaderItem]?
+}
+
+struct ReaderItem: Decodable, Identifiable {
+    var rel: String?
+    var title: String
+    var topic: String?
+    var chars: Int?
+    var read: Bool?
+    var id: String { rel ?? title }
 }
 
 struct DashMedia: Decodable {
@@ -81,20 +113,121 @@ struct DashLLMCost: Decodable {
     var age: Int?
     var nApi: Int?
     var nPlans: Int?
+    var nRigs: Int?
     var nSources: Int?
     var obs: Int?
+    var cheapest: LLMOffer?
+    var cheapestAny: LLMOffer?
+    var bestPlan: LLMOffer?
+}
+
+struct LLMOffer: Decodable {
+    var name: String
+    var cny: Double?
+    var status: String?
 }
 
 struct DashFiles: Decodable {
     var inbox: Int?
     var today: Int?
     var todayH: String?
+    var recent: [FileItem]?
+}
+
+struct FileItem: Decodable, Identifiable {
+    var name: String
+    var size: String?
+    var rel: String?
+    var id: String { rel ?? name }
 }
 
 struct DashHealth: Decodable {
     var status: String?
     var anomalyCount: Int?
     var newItems: Int?
+    var ageMinutes: Double?
+    var lastRunAt: String?
+    var anomalies: [HealthIssue]?
+}
+
+struct HealthIssue: Decodable, Identifiable {
+    var id: String
+    var category: String?
+    var severity: String?
+    var summary: String
+    var suggestion: String?
+}
+
+// MARK: - 日报 / 趋势 / 中台在做的事
+
+struct DashReport: Decodable {
+    var count: Int?
+    var latest: Latest?
+    var updatedAt: String?
+    struct Latest: Decodable {
+        var key: String?
+        var file: String?
+        var head: String?
+    }
+}
+
+struct DashTrends: Decodable {
+    var date: String?
+    var status: String?
+    var stats: Stats?
+    var sources: [Source]?
+    var failedSources: [String]?
+    struct Stats: Decodable {
+        var new: Int?
+        var dayTotal: Int?
+        var news: Int?
+        var github: Int?
+        var hf: Int?
+        var crowd: Int?
+    }
+    struct Source: Decodable, Identifiable {
+        var source: String
+        var ok: Bool?
+        var items: Int?
+        var id: String { source }
+    }
+}
+
+struct DashWorklog: Decodable {
+    var items: [Item]?
+    struct Item: Decodable, Identifiable {
+        var id: String
+        var plugin: String?
+        var task: String?
+        var detail: String?
+        var status: String?
+        var start: String?
+        var secs: Double?
+    }
+}
+
+// MARK: - /api/ledger
+
+struct LedgerPayload: Decodable {
+    var summary: Summary?
+    var items: [LedgerItem]?
+    struct Summary: Decodable {
+        var total: Int?
+        var owned: Int?
+        var spent: Double?
+        var net: Double?
+        var pnl: Double?
+    }
+}
+
+struct LedgerItem: Decodable, Identifiable {
+    var id: String
+    var name: String
+    var platform: String?
+    var boughtAt: String?
+    var price: Double?
+    var category: String?
+    var status: String?
 }
 
 // MARK: - /api/apps
@@ -119,6 +252,8 @@ struct AppEntry: Decodable, Identifiable {
     var up: Bool?          // 服务端有时带上运行态
     var ext: String?       // 第三方程序：非空表示这条是「外部应用」（值是 exe / app 名）
     var installed: Bool?   // 第三方程序装没装
+    var nav: Int?          // >0 表示占底栏一格（网页端按这个排序、改名）
+    var shell: String?     // frame=内嵌 iframe / native=本页自己画
 }
 
 /// 插件图标：网页版有一张 `GLYPH` 表（每个插件一个 24×24 线性 SVG）。
@@ -137,6 +272,15 @@ enum Glyph {
         case "hostwork": return "waveform.path.ecg"
         case "llmcost":  return "yensign"
         case "ledger":   return "receipt"
+        // 墨录（记账 + 笔记）。不用 ext 那个下载箭头 —— 它跟 LocalSend 之类的
+        // 外部程序撞图，左栏里两条一模一样的图标分不清谁是谁。
+        case "molu":     return "square.and.pencil"
+        // 三个一级入口各有各的图标。以前只补了 `molu` 一个，`money` / `clip` 全落到
+        // 兜底的拼图块 —— 底栏五个入口里四个长一样，认不出谁是谁。
+        case "money":    return "yensign.circle"
+        case "clip":     return "scissors"
+        case "save":     return "tray.and.arrow.down"
+        case "nest":     return "hexagon"
         case "flow":     return "line.3.horizontal"
         case "devices":  return "power"
         case "games":    return "gamecontroller"
@@ -241,6 +385,43 @@ struct EventItem: Identifiable {
     var done: Bool
 }
 
+// MARK: - /api/brief · /api/plan
+
+struct BriefPayload: Decodable {
+    var day: String?
+    var weekday: String?
+    var generatedAt: String?
+    var sections: [Section]?
+    struct Section: Decodable, Identifiable {
+        var id: String
+        var title: String
+        var head: String?
+        var badge: String?
+        /// 用户勾的「这段发不发微信」（`/api/brief` 的 push 字段）。缺字段 = 发，
+        /// 判空必须按 true 走 —— 老服务端/旧缓存里没有这个键。
+        var push: Bool?
+    }
+}
+
+struct PlanPayload: Decodable {
+    var ok: Bool?
+    var updatedAt: String?
+    var projects: [Project]?
+    var inboxN: Int?
+    struct Project: Decodable, Identifiable {
+        var id: String
+        var name: String
+        var status: String?
+        var tasks: [Task]?
+    }
+    struct Task: Decodable, Identifiable {
+        var id: String
+        var t: String
+        var done: Bool?
+        var due: String?
+    }
+}
+
 // MARK: - 工作台卡片目录
 
 /// 卡片 id 沿用网页版那套（data-card），这样两边的板可以一一对上。
@@ -253,8 +434,20 @@ enum CardCatalog {
         "ops", "svcgrid", "trends", "media", "llmcost", "apps"
     ]
 
-    /// 已经用 SwiftUI 重画过的卡（P1-a 先做这几张）
-    static let native: Set<String> = ["todo", "event", "flowlog", "svcgrid", "collect", "hostwork"]
+    /// 已经用 AppKit 重画过的卡
+    static let native: Set<String> = [
+        "todo", "event", "flowlog", "svcgrid", "collect", "hostwork",
+        // 2026-12-02 第二批：板上这一屏不该再有「还在网页版里跑」
+        "pocketwork", "transfer", "read", "ops", "trends", "media",
+        "llmcost", "apps", "memo", "diary", "ledger", "moon",
+        "brief", "aiplan",
+        // 2026-12-02 第三批：巡检页 / Agent 监控页的那批卡（用户报「很多卡片丢了」）
+        "hwkpi", "mspec", "diskbrowse", "inspLog", "sysmap", "fdocs", "storm",
+        "hwproc", "hwmemday",
+        "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent", "hwprm",
+        "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime", "hwhour",
+        "hwstrat", "hwindex"
+    ]
 
     static let titles: [String: String] = [
         "pocketwork": "中台在做的事",
@@ -276,7 +469,34 @@ enum CardCatalog {
         "apps": "我的应用",
         "moon": "月相",
         "brief": "每日简报",
-        "aiplan": "AI 工作计划"
+        "aiplan": "AI 工作计划",
+        // 巡检页
+        "hwkpi": "这台机器",
+        "mspec": "机器规格",
+        "diskbrowse": "磁盘文件",
+        "inspLog": "巡检日志",
+        "sysmap": "系统地图",
+        "fdocs": "功能文档",
+        "storm": "风暴看门狗",
+        "hwproc": "进程消耗",
+        "hwmemday": "今天内存曲线",
+        // Agent 监控页
+        "hwtask": "母任务",
+        "hwtok": "花费与用量",
+        "hwbill": "计费账号",
+        "hwptok": "每条 token",
+        "hwpsec": "每条耗时",
+        "hwagent": "分 agent",
+        "hwprm": "提示词",
+        "hwphr": "提示词分时",
+        "hwlink": "链接与图片",
+        "hwcal": "活跃度",
+        "hwhod": "分小时",
+        "hwscreen": "屏幕时间",
+        "hwtime": "时间投入",
+        "hwhour": "活跃时段",
+        "hwstrat": "知识地层",
+        "hwindex": "知识指数"
     ]
 
     static let icons: [String: String] = [
@@ -286,7 +506,17 @@ enum CardCatalog {
         "trends": "chart.line.uptrend.xyaxis", "media": "film", "llmcost": "tag",
         "apps": "square.grid.2x2", "flowlog": "list.bullet.rectangle",
         "hostwork": "cpu", "pocketwork": "shippingbox", "transfer": "arrow.left.arrow.right",
-        "moon": "moon.stars", "brief": "text.redaction", "aiplan": "target"
+        "moon": "moon.stars", "brief": "text.redaction", "aiplan": "target",
+        "hwkpi": "desktopcomputer", "mspec": "cpu", "diskbrowse": "internaldrive",
+        "inspLog": "doc.text.magnifyingglass", "sysmap": "map", "fdocs": "book",
+        "storm": "shield.lefthalf.filled", "hwproc": "chart.bar",
+        "hwmemday": "waveform.path.ecg",
+        "hwtask": "point.3.connected.trianglepath.dotted", "hwtok": "yensign.circle",
+        "hwbill": "doc.text", "hwptok": "number", "hwpsec": "timer",
+        "hwagent": "person.2", "hwprm": "text.bubble", "hwphr": "clock",
+        "hwlink": "link", "hwcal": "calendar", "hwhod": "chart.bar.xaxis",
+        "hwscreen": "display", "hwtime": "hourglass", "hwhour": "clock.badge.checkmark",
+        "hwstrat": "square.3.layers.3d", "hwindex": "chart.line.uptrend.xyaxis"
     ]
 
     static func title(_ id: String) -> String { titles[id] ?? id }
