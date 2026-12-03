@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-04a">
+<meta name="moshan-page" content="2026-12-04d">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -5755,20 +5755,20 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
            （boot 后面没跟 quit 就又 boot 了 = 上一段没善终，见 Rust lifecycle.rs）。
        数据来自 /api/dash 的 lifecycle 段，源头 _本机工作/本体事件.jsonl。
        桌面壳（原生 app）的开关由 Swift 侧 POST /api/lifecycle 补记。 -->
-  <section class="card lc" data-card="lifecyc" data-hostonly="ops" data-title="本体启停" data-h="7">
+  <section class="card lc" data-card="lifecyc" data-hostonly="ops" data-title="本体启停" data-h="8">
     <div class="card-h">
       <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v8"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0"/></svg></span>
       本体启停
-      <span class="r"><span id="lcStat">—</span></span>
+      <span class="r"><span id="lifeStat">—</span></span>
     </div>
-    <div class="lc-kpi" id="lcKpi"></div>
+    <div class="lc-kpi" id="lifeKpi"></div>
     <div class="lc-bandwrap">
-      <div class="lc-bandh"><span>每天在线（30 天）</span><span id="lcBandTip">—</span></div>
-      <div class="lc-band" id="lcBand"></div>
-      <div class="lc-axis" id="lcAxis"></div>
+      <div class="lc-bandh"><span>每天在线（30 天）</span><span id="lifeBandTip">—</span></div>
+      <div class="lc-band" id="lifeBand"></div>
+      <div class="lc-axis" id="lifeAxis"></div>
     </div>
-    <div class="lc-list" id="lcList"></div>
-    <div class="lc-foot" id="lcFoot"></div>
+    <div class="lc-list" id="lifeList"></div>
+    <div class="lc-foot" id="lifeFoot"></div>
   </section>
 
   <!-- 本机工作：这台电脑除了口袋还在干什么。
@@ -15044,8 +15044,8 @@ function lcYmd(d) {
 }
 function renderLife() {
   const L = (S && S.lifecycle) || null;
-  const kpi = $('lcKpi'), band = $('lcBand'), axis = $('lcAxis');
-  const list = $('lcList'), foot = $('lcFoot'), stat = $('lcStat'), tip = $('lcBandTip');
+  const kpi = $('lifeKpi'), band = $('lifeBand'), axis = $('lifeAxis');
+  const list = $('lifeList'), foot = $('lifeFoot'), stat = $('lifeStat'), tip = $('lifeBandTip');
   if (!kpi) return;
   if (!L) {
     kpi.innerHTML = '';
@@ -18804,7 +18804,7 @@ const PAGE_SZ = {
   // 它们都是「一条主图 + 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
   ops:  { ops: [6, 6], svcgrid: [6, 4], hwkpi: [6, 6], mspec: [6, 7], storm: [3, 5],
           inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7],
-          lifecyc: [6, 7] },
+          lifecyc: [6, 8] },
   // Agent 监控页：原 PAGE_SZ.host 那一套（数值一个没改，2026-11-29 并页时搬走过一次，
   // 现在原样搬回来）。顺序跟 PAGES.host.ids 对齐：谁在跑 → 钱 → 说了什么 → 节奏 → 知识。
   host: { hostwork: [6, 10], hwtask: [6, 9],
@@ -22795,6 +22795,21 @@ function buildMorePage() {
         writeJSON(LS_PGSZ, all);
       }
       localStorage.setItem('dash_hwp_grow', '1');
+    }
+  } catch (e) { /* 存档读不出来就按默认尺寸 */ }
+  // 本体启停 2026-12-04 补了事件列表（9 行），7 格高装不下——card 是 overflow:hidden，
+  // 最后一行会被裁掉半截。跟上面同一个手法：只替它长这一次。
+  // 不按 pageKey 找：这张卡只在巡检页，但用户当时可能在首页，标记一样要打上。
+  try {
+    if (!localStorage.getItem('dash_life_grow')) {
+      const all = readJSON(LS_PGSZ, null) || {};
+      let dirty = false;
+      Object.keys(all).forEach(k => {
+        const b = all[k] && all[k].lifecyc;
+        if (b && b[1] < 8) { all[k].lifecyc = [b[0], 8]; dirty = true; }
+      });
+      if (dirty) writeJSON(LS_PGSZ, all);
+      localStorage.setItem('dash_life_grow', '1');
     }
   } catch (e) { /* 存档读不出来就按默认尺寸 */ }
   // 2026-11-29 并页迁移：本机工作那一页存过的「每卡尺寸」跟着搬到巡检页。
