@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-02d">
+<meta name="moshan-page" content="2026-12-03a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -8704,6 +8704,9 @@ function renderOps() {
       ${a.suggestion ? `<br><span style="color:var(--tx3)">${esc(a.suggestion)}</span>` : ''}</span></div>`).join('');
 
   const srcBad = (hl.sources && hl.sources.failed) ? hl.sources.failed : 0;
+  // 服务停掉之后 latest.json 就不动了（中台按文件 mtime 判，36 小时没更新
+  // 就标 paused）。这时候「上次运行」「抓取源」都是历史快照，不能当现状说。
+  const hlPaused = hl.status === 'paused';
 
   setHTML($('opsList'), `
     <details>
@@ -8711,16 +8714,17 @@ function renderOps() {
         心跳自检（${(hb.checks || []).filter(c => c.ok).length}/${(hb.checks || []).length} 通过）</summary>
       ${checks || '<div class="empty">还没有跑过</div>'}
     </details>
-    <details ${hl.anomaly_count ? 'open' : ''}>
+    <details ${hl.anomaly_count && !hlPaused ? 'open' : ''}>
       <summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
-        采集体检 · <span style="color:${hl.anomaly_count ? 'var(--warn)' : 'var(--ok)'}">${esc(hl.status || '未知')}</span>
-        ${hl.anomaly_count ? ' · ' + hl.anomaly_count + ' 条异常' : ''}</summary>
+        采集体检 · <span style="color:${hlPaused ? 'var(--tx3)' : (hl.anomaly_count ? 'var(--warn)' : 'var(--ok)')}">${esc(hlPaused ? '已停用' : (hl.status || '未知'))}</span>
+        ${hlPaused ? ` · ${hl.stopped_days || ''} 天前停的` : (hl.anomaly_count ? ' · ' + hl.anomaly_count + ' 条异常' : '')}</summary>
       <div class="kv" style="padding:10px 15px 6px">
+        ${hlPaused ? `<div class="row"><span class="k">说明</span><span class="v" style="color:var(--tx3)">采集服务已停，最后一份体检是 ${esc(hl.stopped_at || '')} 的；下面的数字都是那一次的</span></div>` : ''}
         <div class="row"><span class="k">上次运行</span><span class="v">${esc((hl.last_run_at || '').replace('T', ' ').slice(0, 16))}
-          ${hl.age_minutes != null ? `（${Math.round(hl.age_minutes)} 分钟前）` : ''}</span></div>
+          ${!hlPaused && hl.age_minutes != null ? `（${Math.round(hl.age_minutes)} 分钟前）` : ''}</span></div>
         <div class="row"><span class="k">本轮新增</span><span class="v">${hl.new_items == null ? '—' : hl.new_items} 条（上轮 ${hl.prev_new_items == null ? '—' : hl.prev_new_items}）</span></div>
         <div class="row"><span class="k">知识库</span><span class="v">${hl.qdrant_ok ? '在线' : '离线'} · ${hl.qdrant_points == null ? '—' : hl.qdrant_points} 个向量点</span></div>
-        <div class="row"><span class="k">抓取源</span><span class="v">${srcBad ? srcBad + ' 个失败' : '全部正常'}${hl.sources && hl.sources.duplicate != null ? ' · 去重 ' + hl.sources.duplicate : ''}</span></div>
+        <div class="row"><span class="k">抓取源</span><span class="v">${hlPaused ? '—' : (srcBad ? srcBad + ' 个失败' : '全部正常')}${hl.sources && hl.sources.duplicate != null ? ' · 去重 ' + hl.sources.duplicate : ''}</span></div>
       </div>
       ${an}
     </details>

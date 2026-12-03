@@ -361,10 +361,23 @@ private func makeReadCard(_ hub: Hub) -> NSView {
 private func makeOpsCard(_ hub: Hub) -> NSView {
     let h = hub.dash?.health
     let state = h?.status ?? "—"
-    let tint: NSColor = state == "ok" ? T.ok : (state == "fail" ? T.bad : T.warn)
+    // 采集服务停了之后，那份 latest.json 全是历史快照。中台会把它标成
+    // paused 并把异常清零，这里就别再显示「0 条异常」—— 那不是「没事」，
+    // 是「没人看了」。
+    let paused = state == "paused"
+    let tint: NSColor = paused ? T.tx3 : (state == "ok" ? T.ok : (state == "fail" ? T.bad : T.warn))
     let (panel, body) = cardShell("系统巡检", icon: CardCatalog.icon("ops"),
-                                  trailing: tx(state == "ok" ? "全部正常" : "\(h?.anomalyCount ?? 0) 条异常",
+                                  trailing: tx(paused
+                                               ? "已停 \(h?.stoppedDays ?? 0) 天"
+                                               : (state == "ok" ? "全部正常" : "\(h?.anomalyCount ?? 0) 条异常"),
                                                size: 10.5, color: tint, mono: true))
+    if paused {
+        body.addArrangedSubview(hstack([
+            iconView("pause.circle", size: 10.5, color: T.tx3),
+            tx("采集服务已停，最后一份体检是 \(h?.stoppedAt ?? "——") 的", size: 11.5, color: T.tx3, lines: 2)
+        ], spacing: 6))
+        return panel
+    }
     for a in Array((h?.anomalies ?? []).prefix(2)) {
         body.addArrangedSubview(hstack([
             iconView("exclamationmark.triangle", size: 10.5, color: T.warn),
