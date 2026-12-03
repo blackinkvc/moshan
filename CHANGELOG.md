@@ -6,6 +6,15 @@
 ## [未发布]
 
 ### 修复
+- **进程消耗卡的「内存」比活动监视器小两三倍**（12-03 报）：采集一直取 RSS
+  （`pti_resident_size`），而活动监视器那一列是 `phys_footprint` —— 含压缩页、
+  IOKit 与共享的 dirty 页。实测 WorkBuddy Helper (Renderer) RSS 986MB /
+  footprint 3402MB，卡片显示 1432 而活动监视器 3.19GB。改成读
+  `proc_pid_rusage(RUSAGE_INFO_V6)` 的 `ri_phys_footprint`，读不到才退回 RSS；
+  Windows 用 psutil 的 `private`（专用工作集），Linux 用 `VmRSS`。
+  两处配套：卡头「合计」改报整机已用 —— footprint 逐进程相加会把共享页重复计一遍，
+  16GB 的机器能加出 22.9GB；`进程.jsonl` 加口径版本号，回灌时跳过老行，
+  免得在切换点画出一个两三倍的假台阶。
 - **11-06 那天 EVO 的 token 没进账**（0.3.18 里自己记下的「已知缺口」）：那份日志
   13.45 MB，超过接入程序单文件 12 MB 的硬线，以前是直接跳过。现在超过这条线的不再跳过 ——
   对端先 gzip 再取。LM Studio 的 server-log 是纯文本，13.45 MB 压完 2.7 MB，

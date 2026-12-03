@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-03a">
+<meta name="moshan-page" content="2026-12-03a1">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -13365,8 +13365,12 @@ function renderHWProc() {
   if (stat) {
     const tt = (d.tokens || {}).totals || {};
     const tok = (tt.total || 0);
-    stat.textContent = pool.length + ' 个进程在册 · 合计 '
-      + (m.rss_total_gb != null ? m.rss_total_gb + ' GB' : '—')
+    const mm = m.mem || {};
+    // 这里不能再用「按进程相加」：footprint 的共享页会在每个进程里各记一遍，
+    // 这台 16GB 的机器能加出 22.9GB。改报整机已用（active + wired + 压缩器）。
+    stat.textContent = pool.length + ' 个进程在册 · 已用 '
+      + (mm.mem_gb != null ? mm.mem_gb : '—') + ' / '
+      + (mm.mem_total_gb != null ? mm.mem_total_gb : '—') + ' GB'
       + (tok ? ' · ' + hwTokN(tok) + ' tok' : '');
   }
 
@@ -13436,8 +13440,10 @@ function renderHWProc() {
       + '<span class="bar"><u style="width:' + w.toFixed(1) + '%"></u></span>'
       + '<span class="v">' + M.f(a[M.field] || 0) + '</span></div>';
   }).join('') + '</div>'
-    + '<div class="hw-note"><span>按' + M.label + '排 · 条形相对第一名</span>'
-    + '<span>按进程名合并（一个应用十几个 helper 算一个）</span></div>';
+    + '<div class="hw-note"><span>按' + M.label + '排 · 按进程名合并 · 条形相对第一名</span>'
+    + (M.k === 'mem'
+      ? '<span>内存取 phys_footprint（含压缩页）· 单行读数与活动监视器相同</span>'
+      : '') + '</div>';
 }
 
 /* ---- token 这一档：谁把这些电换成了 token -------------------------------------

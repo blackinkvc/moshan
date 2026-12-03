@@ -641,14 +641,18 @@ pub fn proc_bsdinfo(pid: i32) -> Option<(i32, i32, u64, String)> {
     }
 }
 
-/// `proc_pid_rusage(pid, RUSAGE_INFO_V6)` 里的 (磁盘读字节, 磁盘写字节, 能耗纳焦)。
-/// Python 侧按 `<53Q` 从偏移 16 解，索引 16/17/40 —— 这里按同一份偏移取。
+/// `proc_pid_rusage(pid, RUSAGE_INFO_V6)` 里的
+/// (物理占用 footprint, 磁盘读字节, 磁盘写字节, 能耗纳焦)。
+///
+/// 第 0 项 `ri_phys_footprint` 正是活动监视器「内存」列的口径 —— RSS 只有它的
+/// 三分之一（WorkBuddy Helper 986MB vs 3402MB，2026-12-03 实测）。
+/// Python 侧按 `<53Q` 从偏移 16 解，索引 7 / 16 / 17 / 40 —— 这里按同一份偏移取。
 #[cfg(all(
     target_os = "macos",
     not(feature = "sim_linux"),
     not(feature = "sim_windows")
 ))]
-pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64)> {
+pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64, u64)> {
     unsafe {
         let mut buf = vec![0u8; 8192];
         let rc = mac::proc_pid_rusage(pid, 6, buf.as_mut_ptr() as *mut std::ffi::c_void);
@@ -660,7 +664,7 @@ pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64)> {
             let b = buf.get(off..off + 8)?;
             Some(u64::from_le_bytes(b.try_into().ok()?))
         };
-        Some((at(16)?, at(17)?, at(40)?))
+        Some((at(7)?, at(16)?, at(17)?, at(40)?))
     }
 }
 
@@ -891,17 +895,23 @@ pub fn proc_bsdinfo(pid: i32) -> Option<(i32, i32, u64, String)> {
     Some((pid, info.ppid, started, name))
 }
 
-/// (磁盘读字节, 磁盘写字节, 能耗纳焦)。
+/// (物理占用, 磁盘读字节, 磁盘写字节, 能耗纳焦)。
 ///
-/// 与 macOS 版**同形**：前两项是 I/O 累计字节，第三项是能耗。
-/// Linux 没有 `ri_energy_nj` 的对应物，第三项恒为 0（不是「测到 0」，是「没有这个口径」）；
-/// 调用方 `procs_state` 里它只进一个旁路字段。
+/// 与 macOS 版**同形**：第 0 项是内存口径，Linux 上改用 `/proc/<pid>/status` 的
+/// VmRSS（没有 phys_footprint 这个东西，RSS 就是最接近的）。后两项是 I/O 累计
+/// 字节与能耗 —— Linux 没有 `ri_energy_nj` 的对应物，第四项恒为 0（不是「测到 0」，
+/// 是「没有这个口径」）；调用方 `procs_state` 里它只进一个旁路字段。
 #[cfg(any(target_os = "linux", feature = "sim_linux"))]
-pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64)> {
+pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64, u64)> {
     let io = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
     let r = linux::io_bytes(&io, "read_bytes")?;
     let w = linux::io_bytes(&io, "write_bytes")?;
-    Some((r, w, 0))
+    let foot = std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|t| linux::meminfo_kb(&t, "VmRSS:"))
+        .map(|kb| kb * 1024)
+        .unwrap_or(0);
+    Some((foot, r, w, 0))
 }
 
 /// 开机时刻（epoch 秒），取自 `/proc/stat` 的 btime。
@@ -1325,13 +1335,15 @@ pub fn proc_bsdinfo(pid: i32) -> Option<(i32, i32, u64, String)> {
     ))
 }
 
-/// (磁盘读字节, 磁盘写字节, 能耗纳焦)。
+/// (专用工作集, 磁盘读字节, 磁盘写字节, 能耗纳焦)。
 ///
 /// 前两项来自 `GetProcessIoCounters`（`ReadTransferCount` / `WriteTransferCount`），
 /// 语义是「本进程发起的读写传输量」，比 macOS 的 `ri_diskio_bytes*` 稍宽（含网络/设备）。
-/// 能耗没有 Windows 对应物，第三项恒 0 —— 是「没有这个口径」，不是「测到 0」。
+/// 能耗没有 Windows 对应物，第四项恒 0 —— 是「没有这个口径」，不是「测到 0」。
+/// 第 0 项让 0 —— Windows 的「专用工作集」已经在 `proc_taskinfo` 的 RSS 里，
+/// 放这里就重复了，调用方见 0 会退回 RSS。
 #[cfg(any(windows, feature = "sim_windows"))]
-pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64)> {
+pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64, u64)> {
     let h = win::open(pid)?;
     let mut io: win::IoCounters = win::IoCounters::default();
     let ok = unsafe { win::GetProcessIoCounters(h, &mut io) } != 0;
@@ -1339,7 +1351,7 @@ pub fn proc_rusage(pid: i32) -> Option<(u64, u64, u64)> {
     if !ok {
         return None;
     }
-    Some((io.ReadTransferCount, io.WriteTransferCount, 0))
+    Some((0, io.ReadTransferCount, io.WriteTransferCount, 0))
 }
 
 /// 开机时刻（epoch 秒）：`GetTickCount64` 是开机以来的毫秒数。
