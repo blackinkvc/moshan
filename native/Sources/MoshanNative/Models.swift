@@ -147,6 +147,8 @@ struct DashHealth: Decodable {
     var newItems: Int?
     var ageMinutes: Double?
     var lastRunAt: String?
+    var stoppedDays: Int?      // 采集服务停了多久（中台按 latest.json 的 mtime 判）
+    var stoppedAt: String?
     var anomalies: [HealthIssue]?
 }
 

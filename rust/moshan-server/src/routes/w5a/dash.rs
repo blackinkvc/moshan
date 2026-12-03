@@ -44,9 +44,34 @@ fn now_weekday() -> String {
 
 // ------------------------------------------------------------------ 健康
 
+// 采集体检多久没更新就算「这台机器的采集已经停了」。
+// 采集器正常情况下一天跑几十轮（体检/runs 下按小时分文件），36 小时没动
+// 只可能是服务被停了 —— 2026-11-30 那几个 launchd 就是这样整体退役的。
+const HEALTH_STALE_HOURS: f64 = 36.0;
+
+/// 体检产出的落点有过两个：数据根下的 `05-采集`（运行目录那份，停在 11-25），
+/// 和采集器真身 `~/Documents/AI项目/05-采集`（跟着进程跑，最后一份是 11-30）。
+/// 两边都认、取 mtime 新的那份：不猜哪边对，也不去改任何一边的文件。
+fn health_latest_path(root: &Path) -> PathBuf {
+    let mut best = root.join("05-采集").join("体检").join("latest.json");
+    if let Some(home) = std::env::var_os("HOME") {
+        let alt = PathBuf::from(home)
+            .join("Documents")
+            .join("AI项目")
+            .join("05-采集")
+            .join("体检")
+            .join("latest.json");
+        if alt.exists() && mtime(&alt) > mtime(&best) {
+            best = alt;
+        }
+    }
+    best
+}
+
 fn health(root: &Path) -> Value {
-    let base = root.join("05-采集").join("体检");
-    let latest = load_obj(&base.join("latest.json"));
+    let latest_p = health_latest_path(root);
+    let base = latest_p.parent().unwrap_or(Path::new("."));
+    let latest = load_obj(&latest_p);
     let checks = match latest.get("checks") {
         Some(Value::Object(m)) => m.clone(),
         _ => Map::new(),
@@ -136,6 +161,27 @@ fn health(root: &Path) -> Value {
         }),
     );
     m.insert("history".into(), Value::Array(hist_tail));
+    // 服务停了就别再拿最后那份当现状。这里不改 latest.json 本身（它是采集器
+    // 的产物，重启采集后要能立刻回到真数据），只在出口把「文件多久没动」
+    // 这件事说清楚：异常清零、状态标 paused、顺带给出停了多少天。
+    // 否则卡片会一直报 11 月那次「search-gov-official 连续 112 次失败」，
+    // 而那个源早就跟着服务一起停了。
+    let age_h = (Local::now().timestamp() as f64 - mtime(&latest_p)).max(0.0) / 3600.0;
+    if latest_p.exists() && age_h >= HEALTH_STALE_HOURS {
+        m.insert("status".into(), sval("paused"));
+        m.insert("anomaly_count".into(), json!(0));
+        m.insert("anomalies".into(), json!([]));
+        m.insert("overdue".into(), Value::Bool(false));
+        m.insert("stopped_days".into(), json!((age_h / 24.0).floor().max(1.0) as i64));
+        m.insert("stopped_at".into(), sval(&{
+            let ts = mtime(&latest_p);
+            Local
+                .timestamp_opt(ts as i64, 0)
+                .single()
+                .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_default()
+        }));
+    }
     Value::Object(m)
 }
 
