@@ -76,7 +76,9 @@ class PluginPage: NSView, CardFitHost {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = T.page.cgColor
+        // 不铺底色：壁纸在主窗最底下，这一页要让它透出来（跟网页版的层次一致）。
+        // 滚动区、网格也都是透明的，只有卡片是白的。
+        layer?.backgroundColor = NSColor.clear.cgColor
 
         doc.translatesAutoresizingMaskIntoConstraints = false
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -261,6 +263,8 @@ class PluginPage: NSView, CardFitHost {
             self.grid.setGuides(false)
             let s = self.grid.snap(pxW: w, pxH: h)
             self.geoms[id] = CardGeom(w: s.w, h: s.rows)
+            // 这是用户亲手定的尺寸：之后内容变少也不许自动缩回去
+            self.manual.insert(id)
             PluginLayout.save(self.pageKey, self.geoms)
             self.layoutGrid(animated: true)
         }
@@ -334,14 +338,33 @@ class PluginPage: NSView, CardFitHost {
 
     /// 卡里换了档、内容变高了：把这张卡的行数撑上去。
     /// 只往上长、不往下缩 —— 用户拖过的高度不该被一次换档打回去。
+    ///
+    /// 用户**没**拖过的卡（默认尺寸、自动量的）反过来：内容少了就该矮下来。
+    /// 母任务那张六个视角里，甘特 10 行、排行 9 行，`build` 出来的高度差一倍，
+    /// 一律只长不缩的话，从甘特切到排行底下就是一整块白 —— 网页版没这个白。
     func ensureFit(_ card: NSView) {
         guard let id = ids.first(where: { grid.boxes[$0]?.subviews.first === card }),
               let box = grid.boxes[id], box.frame.width > 100 else { return }
         let need = naturalRows(box, id)
-        guard need > rowsOf(id) else { return }
-        geoms[id] = CardGeom(w: CardGridSpec.cols, h: need)
+        let cur = rowsOf(id)
+        if manual.contains(id) {
+            guard need > cur else { return }   // 手拖过的：只长不缩
+        } else {
+            guard need != cur else { return }  // 自动的：跟着内容走，长了缩了都跟
+        }
+        // 宽度保留（用户只改高度的卡别被拉成整行）
+        geoms[id] = CardGeom(w: geomOf(id).w, h: need)
         PluginLayout.save(pageKey, geoms)
         layoutGrid(animated: true)
+    }
+
+    /// 用户亲手拖过尺寸的卡。有这一条才守「只长不缩」——
+    /// 否则换个视角回来，用户调好的高度会被自动量打回去。
+    private var manual: Set<String> {
+        get {
+            Set(UserDefaults.standard.stringArray(forKey: "moshan.pluginManual.\(pageKey)") ?? [])
+        }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "moshan.pluginManual.\(pageKey)") }
     }
 
     /// 一张卡：标题 + 若干行，白底圆角描边。
@@ -451,7 +474,8 @@ final class InspectPage: PluginPage {
 
     /// 网页内嵌是现在的主路径，右栏还得靠这份清单列「这一页的卡」。
     static let pageIDs = ["ops", "svcgrid", "hwkpi", "mspec", "diskbrowse", "inspLog",
-                          "sysmap", "fdocs", "storm", "hwproc", "hwmemday", "pocketwork"]
+                          "sysmap", "fdocs", "storm", "hwproc", "hwmemday", "pocketwork",
+                          "lifecyc"]
 
     override var cardIDs: [String] { Self.pageIDs }
 

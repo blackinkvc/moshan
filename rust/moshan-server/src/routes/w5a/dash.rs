@@ -1175,6 +1175,9 @@ pub fn payload(ctx: &Ctx) -> Value {
     m.insert("dedupe".into(), dedupe_block());
     m.insert("ocr".into(), ocr_block());
     m.insert("worklog".into(), wlmod::worklog(ctx));
+    // 本体启停：启动次数 / 崩溃 / 平均在线 / 每日运行带。原生端也从这里读，
+    // 不用再开一条请求（`/api/dash` 本来就是它唯一的数据口）。
+    m.insert("lifecycle".into(), crate::lifecycle::payload(ctx, 30));
     m.insert("flow".into(), flow_summary(ctx));
     m.insert("report".into(), report(&rt));
     m.insert("inspect".into(), inspect(&rt));

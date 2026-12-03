@@ -34,7 +34,10 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = T.page.cgColor
+        // 这一层要透：壁纸铺在主窗最底下，壳子再铺一层 T.page 就把它全挡死了
+        // （网页版里顶栏和卡片之间的缝都能看到壁纸，这边得是同一个层次）。
+        // 网页自己有 `underPageBackgroundColor`，不影响；原生面板也自己铺透明。
+        layer?.backgroundColor = NSColor.clear.cgColor
         translatesAutoresizingMaskIntoConstraints = false
         build()
     }

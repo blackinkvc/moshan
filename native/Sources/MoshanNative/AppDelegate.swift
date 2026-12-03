@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var tray: Tray!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Lifecycle.note("app_open")        // 启停账：桌面壳打开（跟服务的 boot 分开记）
         Self.applyStoredAppearance()      // 先把外观定下来，第一帧就是对的
         // 预设壁纸随包发：换台机器装完，运行目录里没有那 17 张图，设置里就是一排空格子。
         // 这儿把缺的补齐（已有的不动），服务端起没起都不影响 —— 它按需读文件。
@@ -448,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        Lifecycle.note("app_close")
         sender.orderOut(nil)
         return false
     }
@@ -459,6 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// ⌘Q：服务留着（手机那端还要用），退出前只记一行。
     func applicationWillTerminate(_ notification: Notification) {
+        Lifecycle.note("app_close")       // 启停账：桌面壳关闭（服务不跟着关，那是另一笔）
         Hub.log("退出本体：服务保持 \(host.state.short)")
     }
 
@@ -521,6 +524,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showWindow() {
+        // 关掉窗口只是藏起来（App 还在托盘），再点开是同一件事的两半 ——
+        // 用户看到的「打开 / 关闭」就是这两下，所以也记进启停账。
+        Lifecycle.note("app_open")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
