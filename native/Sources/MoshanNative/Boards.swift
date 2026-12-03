@@ -309,3 +309,40 @@ final class BoardStore {
         writeGeom(card, g, in: boardID, notify: notify)
     }
 }
+
+/// 插件页（巡检 / Agent 监控 / 智能设备）自己的卡片几何。
+///
+/// 为什么不复用 `BoardStore`：插件页的卡片是**固定的一批**（`cardIDs`），没有「加/删」，
+/// 也不该混进某块工作台的版式里 —— 换个思路，它就是「这一页上每张卡多大」，
+/// 跟板无关。所以另存一个键，格式跟板上那份一样（`"6:4"` = 跨 6 列 4 行）。
+///
+/// 存在本机 UserDefaults：插件页不是共享内容，尺寸属于「这台机器看得顺不顺眼」。
+@MainActor
+enum PluginLayout {
+    static func key(_ page: String) -> String { "moshan.pluginGeom.\(page)" }
+
+    static func load(_ page: String) -> [String: CardGeom] {
+        let raw = UserDefaults.standard.dictionary(forKey: key(page)) as? [String: String] ?? [:]
+        var out: [String: CardGeom] = [:]
+        for (id, s) in raw {
+            let p = s.split(separator: ":")
+            guard p.count == 2, let w = Int(p[0]), let h = Int(p[1]) else { continue }
+            out[id] = CardGeom(w: max(1, min(CardGridSpec.cols, w)),
+                               h: max(0, min(CardGridSpec.maxRows, h)))
+        }
+        return out
+    }
+
+    static func save(_ page: String, _ g: [String: CardGeom]) {
+        var raw: [String: String] = [:]
+        for (id, geom) in g {
+            raw[id] = "\(max(1, min(CardGridSpec.cols, geom.w))):\(max(0, min(CardGridSpec.maxRows, geom.h)))"
+        }
+        UserDefaults.standard.set(raw, forKey: key(page))
+    }
+
+    /// 没存过 → 整行宽 + 这张卡在工作台上的默认行数（同一张卡两处高度一致）
+    static func geom(_ id: String, _ g: [String: CardGeom]) -> CardGeom {
+        g[id] ?? CardGeom(w: CardGridSpec.cols, h: 0)
+    }
+}

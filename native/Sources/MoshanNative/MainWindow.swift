@@ -5,7 +5,9 @@ import AppKit
 @MainActor
 final class MainViewController: NSViewController {
 
-    private let hub = Hub()
+    /// 一份数据源，左栏 / 板 / 右栏 / 插件页共用。
+    /// 插件页（`PluginPage`）也要读它 —— 同一批卡片在两处显示，数据只该有一份。
+    let hub = Hub()
     private let store = BoardStore()
     private let sidebar = SidebarView()
     private let board = BoardArea()
@@ -13,6 +15,10 @@ final class MainViewController: NSViewController {
     private var railDivider = NSView()
     private var railWidth: NSLayoutConstraint!
     private var railOpen = true
+    /// 「在中台里面打开」的那层网页（见 InHubWeb.swift）
+    private var webHost: InHubWebView?
+    /// 当前占着内容区的原生插件页（nil = 板 / 网页）。右栏与顶栏按钮按它分派。
+    private weak var currentPlugin: PluginPage?
     /// 最底下的壁纸层（外观设置里的「背景」）
     private var wallpaper: WallpaperView?
     /// 整窗重建（换深浅要重跑颜色表，光重绘不够）—— 由 AppDelegate 接上
@@ -44,6 +50,7 @@ final class MainViewController: NSViewController {
         build()
         wire()
         render()
+        InHubWeb.shared.host = self     // 插件入口找不到控制器时从这里进来
         hub.start()
     }
 
@@ -121,7 +128,12 @@ final class MainViewController: NSViewController {
         hub.onChange = { [weak self] in self?.render() }
         store.onChange = { [weak self] in self?.render() }
 
-        sidebar.onSelectBoard = { [weak self] id in self?.store.select(id) }
+        sidebar.onSelectBoard = { [weak self] id in
+            guard let self else { return }
+            // 点左栏的板 = 回工作台：插件页还盖着的话，换的那块板在底下没人看得见
+            if self.webHost != nil { self.closeWebHost() }
+            self.store.select(id)
+        }
         sidebar.onNewBoard = { [weak self] in
             guard let self else { return }
             if self.store.create() != nil { self.presentAddCards() }
@@ -153,6 +165,10 @@ final class MainViewController: NSViewController {
         }
 
         board.onAddCards = { [weak self] in self?.presentAddCards() }
+        // 加插件：直接落到网页版那个「插件」面板（装包 / 插件仓库 / 第三方 / 外部应用
+        // 四种装法 + 已装列表 + 更新）。原生不重造这一套 —— 拖包、选文件、粘网址
+        // 在网页里都现成，重画一遍只会两边规则慢慢跑偏。
+        board.onAddPlugin = { [weak self] in self?.openPluginManager() }
         board.onRefresh = { [weak self] in Task { await self?.hub.refresh() } }
         board.onToggleRail = { [weak self] in self?.toggleRail() }
         board.onSettings = { SettingsWindow.shared.show() }
@@ -165,6 +181,7 @@ final class MainViewController: NSViewController {
             SettingsWindow.shared.refreshLook()
         }
         sidebar.onToggleCompact = { [weak self] in self?.toggleSidebar() }
+        sidebar.onBack = { [weak self] in self?.closeWebHost() }
         sidebar.onSettings = { SettingsWindow.shared.show() }
         board.needsRender = { [weak self] in self?.render() }
 
@@ -176,6 +193,8 @@ final class MainViewController: NSViewController {
             guard let self else { return }
             self.store.remove(id, from: self.store.active)
         }
+        board.onRefreshPlugin = { [weak self] in self?.currentPlugin?.reload() }
+        board.onToggleAdjustPlugin = { [weak self] in self?.currentPlugin?.toggleAdjust() }
     }
 
     // MARK: - 左栏开合
@@ -221,8 +240,90 @@ final class MainViewController: NSViewController {
         Task { await hub.refresh() }
     }
 
+    /// 服务端口刚通（ServiceHost 报告 running）：立刻拉一轮，不要等轮询间隔。
+    /// 冷启动时这一下能把「插件不出现」的空白从 5 秒压到 1 秒内。
+    func serviceCameUp() {
+        Task { await hub.refresh() }
+    }
+
+    /// 在中台里面打开一个网页：盖住「左栏右侧」整块，左栏还留着，顺手能切板/切插件。
+    /// 看图 / 阅读 / 影音不走这里（它们用浮窗，页面大；浮窗上那颗「嵌入中台」也落到这儿）。
+    private func ensureWebHost() -> InHubWebView {
+        if let cur = webHost { return cur }
+        let n = InHubWebView()
+        view.addSubview(n)
+        NSLayoutConstraint.activate([
+            n.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            // 只占「板」那块：右边那列「本页卡片」要一直留着 —— 插件页开着的时候
+            // 同样要能看这一页有哪些卡（2026-12-03 起显示的是**这一页**的卡）。
+            n.trailingAnchor.constraint(equalTo: railDivider.leadingAnchor),
+            // 上沿压在「问候 / 日期 / 在线 / 那排图标」下面：这条顶栏是常驻的，
+            // 进插件页也不该消失（原来从 view.top 铺，一开插件整条被盖掉）。
+            n.topAnchor.constraint(equalTo: board.topRowBottom, constant: 12),
+            n.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        webHost = n
+        return n
+    }
+
+    /// 加插件 = 打开网页版插件面板。
+    ///
+    /// `#plugins` 是给原生留的深链：dash 里那段脚本看到它就把面板摊开
+    /// （和 `#card=` 同一套办法，不额外加接口）。装完插件左栏会在下一轮
+    /// 轮询里自己冒出来，不用手动刷新。
+    private func openPluginManager() {
+        // 地址里塞一个时间戳：同一个 URL 再点一次时 WKWebView 不会重载，
+        // 面板早被关掉就什么都不发生。换个 query 就重走一遍页面加载。
+        let n = Int(Date().timeIntervalSince1970)
+        guard let dash = hub.api.cfg.dashURL,
+              let url = URL(string: dash.absoluteString + "&pn=\(n)#plugins") else { return }
+        presentWeb(url: url, title: "插件")
+    }
+
+    /// 「回工作台」= 把盖在内容区上的那一层撤掉，露出下面的板。
+    private func closeWebHost() {
+        webHost?.removeFromSuperview()
+        webHost = nil
+        sidebar.setShowsBack(false)
+        currentPlugin = nil
+        board.setPluginMode(false)
+        rail.render(store: store)
+    }
+
+    func presentWeb(url: URL, title: String) {
+        sidebar.setShowsBack(true)
+        currentPlugin = nil
+        board.setPluginMode(false)
+        rail.render(store: store)
+        ensureWebHost().show(url, title: title)
+    }
+
+    /// 原生面板走同一条通道：同一块内容区、同一条顶栏，只是舞台里换成 AppKit 视图。
+    func presentNative(_ panel: NSView, title: String, subtitle: String,
+                       webFallback: URL?, reload: @escaping () -> Void) {
+        sidebar.setShowsBack(true)
+        let page = panel as? PluginPage
+        currentPlugin = page
+        board.setPluginMode(page != nil)
+        if let page {
+            // 卡是异步铺的：铺完让右栏跟着更新（进来时它还只有 0 张）
+            page.onCardsChanged = { [weak self] in
+                guard let self, let p = self.currentPlugin else { return }
+                self.rail.render(plugin: p)
+            }
+            rail.render(plugin: page)
+        } else {
+            rail.render(store: store)
+        }
+        ensureWebHost().showNative(panel, title: title, subtitle: subtitle,
+                                   webFallback: webFallback, reload: reload)
+    }
+
     /// 自测用：进调整模式（验证手柄是否常显）
     func selfTestAdjust() { board.toggleAdjust() }
+
+    /// 自测用：点顶栏那颗「＋插件」（看面板是否真的摊开）
+    func selfTestPlugins() { openPluginManager() }
 
     /// 自测用：每张卡的手柄可见度
     func selfTestReport() -> String { board.debugGripReport() }
@@ -233,6 +334,28 @@ final class MainViewController: NSViewController {
 
     /// 自测用：左栏收成图标条 / 展开回整列
     func selfTestSidebarFold() { toggleSidebar() }
+
+    /// 自测用：点左栏那颗「回工作台」（验证它确实把面板撤掉）
+    @discardableResult
+    func selfTestBack() -> Bool { sidebar.selfTestBackButton() }
+
+    /// 自测用：插件页进/出调整模式、把第一张卡拖成半宽，验证尺寸真的落到存储
+    func selfTestPluginAdjust(on: Bool) {
+        guard let p = currentPlugin else { return }
+        if p.isAdjusting != on { p.toggleAdjust() }
+    }
+
+    func selfTestPluginDrag() {
+        guard let p = currentPlugin, let (id, box) = p.selfTestFirstBox() else { return }
+        p.selfTestResize(id: id, box: box, w: 3, rows: 4)
+    }
+
+    /// 自测用：把板滚到某个位置（看下面的卡）
+    func selfTestScroll(to y: CGFloat) {
+        // 插件页开着的时候滚的是插件页 —— 那一页有十几张卡，一屏看不完
+        if let host = webHost { host.selfTestScroll(to: y); return }
+        board.selfTestScroll(to: y)
+    }
 
     /// 自测用：把手全点亮 / 弹尺寸气泡
     func selfTestShowHandles() { board.selfTestShowHandles() }
@@ -246,7 +369,9 @@ final class MainViewController: NSViewController {
                        status: hub.status,
                        lastRefresh: hub.lastRefresh)
         board.render(hub: hub, store: store)
-        rail.render(store: store)
+        // 右栏跟着页面走：插件页开着就列这一页的卡，否则列当前板的卡。
+        // 一直挂着板的 17 条，就等于告诉用户「巡检页也有待办和记账」。
+        if let p = currentPlugin { rail.render(plugin: p) } else { rail.render(store: store) }
         onHubChange?(hub.status.isOnline)
     }
 

@@ -13,7 +13,7 @@ use crate::paths::Ctx;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TEXT_MAX: usize = 900;
 const MEM_TTL_SECS: f64 = 120.0;
@@ -33,6 +33,74 @@ fn brief_root(ctx: &Ctx) -> PathBuf {
 fn brief_dir(root: &Path) -> PathBuf {
     let d = root.join("10-系统记录").join("简报");
     util::ensure_dir(&d);
+    d
+}
+
+// ---------------------------------------------------------------- 播报选卡
+
+/// 「哪几段真的发到微信」—— 用户 2026-12-02 要的手动勾选。
+///
+/// 存 `_工作台/brief-push.json`，**没有这个文件 = 全段都播**。默认值必须等于老行为，
+/// 否则升级后没点过设置的人会突然少收几条。
+/// 存服务端而不是 localStorage：微信是服务端在发，网页和原生两个前端也得看同一份。
+fn sel_file(ctx: &Ctx) -> PathBuf {
+    ctx.runtime_dir.join("_工作台").join("brief-push.json")
+}
+
+pub fn push_sel(ctx: &Ctx) -> Option<Vec<String>> {
+    let v = util::load_json(&sel_file(ctx))?;
+    let a = v.get("ids").and_then(|x| x.as_array())?;
+    Some(a.iter().map(s_or).filter(|x| !x.is_empty()).collect())
+}
+
+pub fn set_push_sel(ctx: &Ctx, ids: &[String]) -> Value {
+    let p = sel_file(ctx);
+    if let Some(d) = p.parent() {
+        util::ensure_dir(d);
+    }
+    let ok = util::write_json(&p, &json!({"ids": ids, "at": util::now_stamp()}), 1).is_ok();
+    json!({"ok": ok, "ids": ids})
+}
+
+fn in_sel(sel: &Option<Vec<String>>, id: &str) -> bool {
+    sel.as_ref().map_or(true, |v| v.iter().any(|x| x == id))
+}
+
+/// 把选卡落到一份已生成的简报上：每段补 `push` 真/假，`text` 按**选中**的段重编号。
+/// 只发 3 条却写着 1/5、2/5，收的人会以为漏了两条 —— 编号得跟着实际条数走。
+pub fn apply_sel(ctx: &Ctx, data: &Value) -> Value {
+    let sel = push_sel(ctx);
+    let mut d = data.clone();
+    let day = s_or(get(&d, "day"));
+    let secs = match d.get_mut("sections").and_then(|x| x.as_array_mut()) {
+        Some(a) => a,
+        None => return d,
+    };
+    let total = secs.iter().filter(|s| in_sel(&sel, &s_or(get(s, "id")))).count();
+    let mut n = 0usize;
+    for s in secs.iter_mut() {
+        let sid = s_or(get(s, "id"));
+        let on = in_sel(&sel, &sid);
+        let text = if on {
+            n += 1;
+            render_text(s, &day, n, total)
+        } else {
+            String::new()
+        };
+        if let Some(o) = s.as_object_mut() {
+            o.insert("push".to_string(), json!(on));
+            o.insert("text".to_string(), json!(text));
+        }
+    }
+    if let Some(o) = d.as_object_mut() {
+        o.insert(
+            "push_sel".to_string(),
+            match &sel {
+                Some(v) => json!(v),
+                None => Value::Null,
+            },
+        );
+    }
     d
 }
 
@@ -75,6 +143,9 @@ struct Middle {
     svcs: Vec<Value>,
     disk: Value,
     gal: Value,
+    /// 08-阅读 那一套（存文章）。「存图」是 04-存图，「存文章」是这里 —— 播报里
+    /// 两项分开报，用户看的是「我昨天存了图还是存了文」。
+    reader: Value,
     hb: Value,
     g_day: i64,
     img_day: i64,
@@ -84,6 +155,7 @@ fn middle(ctx: &Ctx, root: &Path) -> Middle {
     let svcs = dashrs::services();
     let disk = dashrs::disk(root);
     let gal = dashrs::gallery(root);
+    let reader = crate::routes::w5a::images::reader(root);
     let hb_file = crate::paths::rt_join(ctx, "10-系统记录").join("心跳").join("最新.json");
     let hb = match util::load_json(&hb_file) {
         Some(v) if truthy(&v) => v,
@@ -103,7 +175,7 @@ fn middle(ctx: &Ctx, root: &Path) -> Middle {
         })
     };
     let _ = ctx;
-    Middle { svcs, disk, gal, hb, g_day: 0, img_day: 0 }
+    Middle { svcs, disk, gal, reader, hb, g_day: 0, img_day: 0 }
 }
 
 fn gallery_day(root: &Path, day: &str) -> (i64, i64) {
@@ -405,6 +477,9 @@ fn news(root: &Path, day: &str) -> Value {
     json!({"items": top, "n": total, "ai": ai, "day": used})
 }
 
+/// 关注追踪的昨日账 —— **已退役**（2026-12-02），当前没有调用点。
+/// 留着是因为抓取脚本、页面、数据都还在，接回来不用重写一遍取数。
+#[allow(dead_code)]
 fn follow(root: &Path, day: &str) -> Value {
     let feed = util::load_json(&root.join("11-关注追踪").join("feed.json")).unwrap_or(json!({}));
     let items = feed.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default();
@@ -481,7 +556,68 @@ fn follow(root: &Path, day: &str) -> Value {
 
 // ---------------------------------------------------------------- 组装成段
 
-fn sec_middle(m: &Middle, _yest: &str) -> Value {
+/// 小时数说成人话：`不到 1 分钟` / `45 分钟` / `3.2 小时` / `2.4 天`。
+fn span_h(h: f64) -> String {
+    if !(h > 0.0) {
+        return "—".to_string();
+    }
+    if h < 1.0 {
+        // 中台刚起来时是 0.0006 小时 —— 写「0 分钟」像没算，写「不到 1 分钟」才是人话
+        let m = (h * 60.0).round() as i64;
+        if m < 1 {
+            "不到 1 分钟".to_string()
+        } else {
+            format!("{} 分钟", m)
+        }
+    } else if h < 48.0 {
+        format!("{} 小时", util::f1(h))
+    } else {
+        format!("{} 天", util::f1(h / 24.0))
+    }
+}
+
+/// 中台（本进程）已经跑了多久。
+///
+/// 不用 `OnceLock<Instant>`：那玩意儿在**第一次调用时**才起表，于是每天第一份
+/// 简报永远写「中台已跑 0 分钟」。改成问系统「我这个 pid 是什么时候起的」。
+fn proc_up_h() -> f64 {
+    #[cfg(all(
+        target_os = "macos",
+        not(feature = "sim_linux"),
+        not(feature = "sim_windows")
+    ))]
+    {
+        let pid = std::process::id() as i32;
+        if let Some((_, _, start, _)) = crate::hostwork::platform::proc_bsdinfo(pid) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            if now > start && start > 0 {
+                return (now - start) as f64 / 3600.0;
+            }
+        }
+        0.0
+    }
+    #[cfg(not(all(
+        target_os = "macos",
+        not(feature = "sim_linux"),
+        not(feature = "sim_windows")
+    )))]
+    {
+        0.0
+    }
+}
+
+/// 本机中台那一段。
+///
+/// 播报口径（2026-12-02 用户指定）：日期星期 → 服务 → 磁盘 → 存图（如有）→
+/// 存文章（如有）→ 电脑运行时间 → 软件运行时间。
+///
+/// 以前是五行「服务 / 磁盘 / 存图 / 心跳 / 按需服务没开」，微信上读起来像体检
+/// 报告；现在收成三行：第一行「哪天、几台在线、盘还剩多少」，第二行库存，第三行
+/// 开了多久。心跳只在真出错时写一句 —— 每天一句「心跳正常」等于没说。
+fn sec_middle(m: &Middle, day: &str) -> Value {
     let svcs = &m.svcs;
     let up: Vec<&Value> = svcs.iter().filter(|s| truthy(get(s, "up"))).collect();
     let down: Vec<&Value> = svcs
@@ -494,6 +630,7 @@ fn sec_middle(m: &Middle, _yest: &str) -> Value {
         .collect();
     let disk = &m.disk;
     let gal = &m.gal;
+    let reader = &m.reader;
     let hb = &m.hb;
 
     let pct_v = {
@@ -502,49 +639,80 @@ fn sec_middle(m: &Middle, _yest: &str) -> Value {
     };
     let free = s_or(get(disk, "free_h"));
     let mut lines: Vec<String> = Vec::new();
-    let mut first = format!("服务 {}/{} 在线", up.len(), svcs.len());
+
+    // 第一行：日期星期 · 服务 · 磁盘
+    let day_tail: String = day.chars().skip(5).collect();
+    let mut l1 = format!(
+        "{} {} · 服务 {}/{} 在线",
+        day_tail,
+        weekday_cn(day),
+        up.len(),
+        svcs.len()
+    );
     if !down.is_empty() {
         let names: Vec<String> = down.iter().map(|s| s_or(get(s, "name"))).collect();
-        first.push_str(&format!("，离线：{}", names.join("、")));
+        l1.push_str(&format!("（离线：{}）", names.join("、")));
     }
-    lines.push(first);
     if let Some(pct) = &pct_v {
-        let mut l = format!("磁盘 {}%", util::pystr(pct));
+        l1.push_str(&format!(" · 磁盘 {}%", util::pystr(pct)));
         if !free.is_empty() {
-            l.push_str(&format!("，剩 {}", free));
+            l1.push_str(&format!("，剩 {}", free));
         }
-        lines.push(l);
     }
-    let bytes_h = {
-        let v = s_or(get(gal, "bytes_h"));
-        if v.is_empty() { "—".to_string() } else { v }
-    };
-    lines.push(format!(
-        "存图 {} 组 / {} 张（{}）· 昨日 +{} 组 {} 张",
-        int0(get(gal, "articles")),
-        int0(get(gal, "images")),
-        bytes_h,
-        m.g_day,
-        m.img_day
-    ));
+    lines.push(l1);
+
+    // 第二行：存图 / 存文章 —— 都没有就不写这行
+    let mut keep: Vec<String> = Vec::new();
+    let g_all = int0(get(gal, "articles"));
+    if g_all > 0 {
+        let bytes_h = {
+            let v = s_or(get(gal, "bytes_h"));
+            if v.is_empty() { "—".to_string() } else { v }
+        };
+        keep.push(format!(
+            "存图 {} 组 {} 张（{}）",
+            g_all,
+            int0(get(gal, "images")),
+            bytes_h
+        ));
+    }
+    let r_all = int0(get(reader, "total"));
+    if r_all > 0 {
+        keep.push(format!(
+            "存文章 {} 篇（已读 {}）",
+            r_all,
+            int0(get(reader, "read"))
+        ));
+    }
+    if !keep.is_empty() {
+        lines.push(keep.join(" · "));
+    }
+
+    // 第三行：电脑运行时间 / 软件运行时间
+    let mut l3 = format!("电脑已开 {}", span_h(crate::hostwork::machine::uptime_h()));
+    let p_h = proc_up_h();
+    if p_h > 0.0 {
+        l3.push_str(&format!(" · 中台已跑 {}", span_h(p_h)));
+    }
+    lines.push(l3);
+
+    // 心跳：只在异常时占一行
     if truthy(hb) {
-        let at = s_or(get(hb, "at"));
         let ok = get(hb, "ok");
-        if ok.is_null() {
-            lines.push("心跳 还没有跑过第一轮".to_string());
-        } else {
-            let bad = hb.get("bad").and_then(|x| x.as_array()).cloned().unwrap_or_default();
-            let when = if at.chars().count() > 10 {
+        let bad = hb
+            .get("bad")
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+        if !ok.is_null() && !truthy(ok) {
+            let at = s_or(get(hb, "at"));
+            let when: String = if at.chars().count() > 10 {
                 at.chars().skip(11).take(5).collect::<String>()
             } else {
                 at.clone()
             };
             let when = if when.is_empty() { "—".to_string() } else { when };
-            let mut l = format!(
-                "心跳 {} {}",
-                when,
-                if truthy(ok) { "正常" } else { "异常" }
-            );
+            let mut l = format!("心跳异常（{}）", when);
             if !bad.is_empty() {
                 let names: Vec<String> = bad
                     .iter()
@@ -560,6 +728,7 @@ fn sec_middle(m: &Middle, _yest: &str) -> Value {
         let names: Vec<String> = lazy.iter().take(5).map(|s| s_or(get(s, "name"))).collect();
         lines.push(format!("按需服务没开 {} 个：{}", lazy.len(), names.join("、")));
     }
+
     let head = format!(
         "{}/{} 服务在线 · 存图 {} 张",
         up.len(),
@@ -704,6 +873,8 @@ fn sec_news(n: &Value) -> Value {
     })
 }
 
+/// 简报里的「关注更新」段 —— **已退役**（2026-12-02），不再进 sections。
+#[allow(dead_code)]
 fn sec_follow(f: &Value) -> Value {
     if int0(get(f, "n")) == 0 && s_or(get(f, "text")).is_empty() {
         return json!({
@@ -764,15 +935,432 @@ fn sec_follow(f: &Value) -> Value {
     })
 }
 
-fn render_text(sec: &Value, day: &str, total: usize) -> String {
-    let n = match s_or(get(sec, "id")).as_str() {
-        "middle" => 1,
-        "token" => 2,
-        "work" => 3,
-        "news" => 4,
-        "follow" => 5,
-        _ => 0,
+// ---------------------------------------------------------------- 虫巢思维
+
+/// 虫巢里**除本机以外**的设备，一台一行（本机上面那段「中台运行」已经报过了）。
+///
+/// 三条数据腿：
+///   1) `fleet.db` —— 名字、在线没在线、快照里的磁盘与开机时长；
+///   2) nest 服务 `:8782/api/fleet/dash?device=` —— 那台的 服务 / 存图 / 存文章。
+///      nest 自己做了端口映射（Windows 中台只听 127.0.0.1，靠 portproxy 转）和
+///      降级，这里不重复实现，问它最省事；
+///   3) 那台中台 `/api/overview` 的 `tokens.by_day` —— 昨日消耗。
+///
+/// 「没 agent 的机器不写昨日消耗」是用户定的口径：win798 还没接上、办公室那台
+/// 只有读权限的 agent，报 0 token 会被当成「昨天没干活」，比不写更误导。
+fn sec_nest(ctx: &Ctx, yest: &str) -> Value {
+    let dir = crate::routes::w6a::util::data_dir(ctx);
+    let cfg = util::load_json(&dir.join("nest.json")).unwrap_or(json!({}));
+    let self_id = {
+        let s = s_or(get(&cfg, "fleet_self_id"));
+        if s.is_empty() { "mac-mini".to_string() } else { s }
     };
+    let probes = get(&cfg, "dash_probe").clone();
+    let db = dir.join("fleet.db");
+
+    let rows = crate::routes::w6a::util::query(
+        &db,
+        "SELECT id,name,alias,os,ip,agent_ver,access,last_seen FROM devices",
+    )
+    .unwrap_or_default();
+
+    let mut list: Vec<NestOne> = Vec::new();
+    for r in rows {
+        let id = s_or(get(&r, "id"));
+        if id.is_empty() || id == self_id {
+            continue;
+        }
+        // 别名优先：办公室那台在虫巢里叫 NUCBOX_M8，主人认的是「办公室电脑」
+        let name = {
+            let alias = s_or(get(&r, "alias"));
+            let n = s_or(get(&r, "name"));
+            if !alias.is_empty() {
+                alias
+            } else if n.is_empty() {
+                id.clone()
+            } else {
+                n
+            }
+        };
+        let last_seen = s_or(get(&r, "last_seen"));
+        let age = age_of(&last_seen);
+        let online = age.map(|a| a <= 90).unwrap_or(false);
+        let agent = s_or(get(&r, "agent_ver"));
+        let has_agent = !agent.is_empty() && agent != "builtin";
+        let snap = crate::routes::w6a::util::query(
+            &db,
+            &format!(
+                "SELECT cpu,disk_used,disk_total,uptime,ts FROM snapshots \
+                 WHERE device_id={} ORDER BY ts DESC LIMIT 1",
+                crate::routes::w6a::util::lit(&id)
+            ),
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+        .unwrap_or(json!({}));
+        let du = util::as_f64(get(&snap, "disk_used")).unwrap_or(0.0);
+        let dt = util::as_f64(get(&snap, "disk_total")).unwrap_or(0.0);
+        let disk_pct = if dt > 0.0 {
+            (du * 100.0 / dt * 10.0).round() / 10.0
+        } else {
+            0.0
+        };
+        let uptime_h = util::as_f64(get(&snap, "uptime")).unwrap_or(0.0) / 3600.0;
+
+        // 那台中台：问 nest（它有缓存、会降级），不自己拼端口映射
+        let mut dash = json!({});
+        let mut base = String::new();
+        let mut key = String::new();
+        let mut dash_only = String::new();
+        let host_vt = s_or(get(&cfg, "view_token"));
+        let probe = get(&probes, &id);
+        let has_probe = probe.is_object();
+        if has_probe {
+            key = s_or(get(probe, "key"));
+            let mut u = format!("http://127.0.0.1:8782/api/fleet/dash?device={}", id);
+            if !host_vt.is_empty() {
+                u.push_str(&format!("&k={}", host_vt));
+            }
+            if let Some(d) = http_get_json(&u, 20) {
+                if truthy(get(&d, "ok")) {
+                    dash = get(&d, "dash").clone();
+                    base = s_or(get(&d, "base"));
+                    dash_only = s_or(get(&dash, "only"));
+                }
+            }
+        }
+
+        list.push(NestOne {
+            id,
+            name,
+            online,
+            age,
+            last_seen,
+            has_agent,
+            has_probe,
+            disk_pct,
+            uptime_h,
+            dash,
+            dash_only,
+            base,
+            key,
+        });
+    }
+    // 在线的排前面，其余按最后出现时间从近到远
+    list.sort_by(|a, b| match (a.online, b.online) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.age.unwrap_or(i64::MAX).cmp(&b.age.unwrap_or(i64::MAX)),
+    });
+
+    if list.is_empty() {
+        return json!({
+            "id": "nest", "title": "虫巢思维", "glyph": "nest",
+            "head": "还没接别的机器", "badge": "ok",
+            "lines": ["虫巢里只有本机；在别的电脑上装 agent 就会出现在这里"],
+            "items": [],
+        });
+    }
+
+    let online_n = list.iter().filter(|d| d.online).count();
+    let mut lines: Vec<String> = Vec::new();
+    let mut items: Vec<Value> = Vec::new();
+    for d in &list {
+        let run = nest_run_text(d);
+        let cost = nest_cost_text(d, yest);
+        // 用户定的格式：`虫巢思维·<设备>：中台运行：…；昨日消耗：…`
+        let line = if cost.is_empty() {
+            format!("虫巢思维·{}：中台运行：{}", d.name, run)
+        } else {
+            format!("虫巢思维·{}：中台运行：{}；昨日消耗：{}", d.name, run, cost)
+        };
+        lines.push(line);
+        items.push(json!({
+            "name": d.name, "online": d.online, "run": run, "cost": cost,
+            "age": d.age, "last_seen": d.last_seen,
+        }));
+    }
+
+    json!({
+        "id": "nest", "title": "虫巢思维", "glyph": "nest",
+        "head": format!("{} 台 · {} 在线", list.len(), online_n),
+        "badge": "ok",
+        "lines": lines,
+        "items": items,
+    })
+}
+
+struct NestOne {
+    /// 虫巢里的设备 id（问本机 LLM 账本时要用）
+    id: String,
+    name: String,
+    online: bool,
+    age: Option<i64>,
+    last_seen: String,
+    has_agent: bool,
+    /// 配了中台入口（`nest.json` 的 dash_probe）—— 配了却拿不到，说明中台没开
+    has_probe: bool,
+    disk_pct: f64,
+    uptime_h: f64,
+    /// nest 那边 `/api/fleet/dash` 的 dash 段（有中台才有内容）
+    dash: Value,
+    /// `dash.only`：`work` 表示中台没连上、nest 退回「本机工作」那份
+    dash_only: String,
+    /// 那台中台的内网地址（用来补拉 /api/overview 算昨日消耗）
+    base: String,
+    key: String,
+}
+
+/// 这台设备的「中台运行」那半句。
+///
+/// 两套口径，按「中台通不通」二选一：
+///   - 通（nest 拿到整包 dash）：服务 / 磁盘 / 存图 / 存文章 / 开机 —— 跟本机同口径；
+///   - 不通（只有 agent 快照）：在线或离线 / 磁盘 / 开机，并注明「中台没开」。
+/// 以前把「开机」无条件塞进 bits，结果快照那条永远走不到，盘和在线都没了 ——
+/// 2026-12-02 实测 EVO 那行只剩「开机 7.8 天」，就是这个 bug。
+fn nest_run_text(d: &NestOne) -> String {
+    let ds = d.dash.get("disk").cloned().unwrap_or(json!({}));
+    let g = d.dash.get("gallery").cloned().unwrap_or(json!({}));
+    let rd = d.dash.get("reader").cloned().unwrap_or(json!({}));
+    let svc = d
+        .dash
+        .get("services")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut bits: Vec<String> = Vec::new();
+    if !svc.is_empty() {
+        let up = svc.iter().filter(|s| truthy(get(s, "up"))).count();
+        bits.push(format!("服务 {}/{} 在线", up, svc.len()));
+    }
+    if truthy(get(&ds, "used_pct")) {
+        let p = util::as_f64(get(&ds, "used_pct")).unwrap_or(0.0);
+        let free = s_or(get(&ds, "free_h"));
+        if free.is_empty() {
+            bits.push(format!("磁盘 {}%", util::f1(p)));
+        } else {
+            bits.push(format!("磁盘 {}%（剩 {}）", util::f1(p), free));
+        }
+    }
+    if int0(get(&g, "articles")) > 0 {
+        bits.push(format!(
+            "存图 {} 组 {} 张",
+            int0(get(&g, "articles")),
+            int0(get(&g, "images"))
+        ));
+    }
+    if int0(get(&rd, "total")) > 0 {
+        bits.push(format!("存文章 {} 篇", int0(get(&rd, "total"))));
+    }
+
+    // ① 中台通了：按本机口径报完，再补开机
+    if !bits.is_empty() {
+        if d.uptime_h > 0.0 {
+            bits.push(format!("开机 {}", span_h(d.uptime_h)));
+        }
+        return bits.join(" · ");
+    }
+
+    // ② 没中台：退回 agent 快照。没 agent 的机器连快照都没有，就直说。
+    if !d.has_agent && !d.online {
+        return "还没接上（等你在这台装 agent）".to_string();
+    }
+    let mut b: Vec<String> = Vec::new();
+    if d.online {
+        b.push("在线".to_string());
+    } else {
+        let mut off = format!(
+            "离线 {}",
+            span_h(d.age.map(|a| a as f64 / 3600.0).unwrap_or(0.0))
+        );
+        if d.last_seen.chars().count() >= 16 {
+            let last: String = d.last_seen.chars().skip(5).take(11).collect();
+            off.push_str(&format!("（最后 {}）", last.replace('T', " ")));
+        }
+        b.push(off);
+    }
+    if d.disk_pct > 0.0 {
+        b.push(format!("磁盘 {}%", util::f1(d.disk_pct)));
+    }
+    if d.uptime_h > 0.0 {
+        b.push(format!("开机 {}", span_h(d.uptime_h)));
+    }
+    let mut out = b.join(" · ");
+    // 配了中台入口却只拿到 work 包 = 那台中台没开。说清楚，别让人以为是没数据。
+    if d.has_probe && (d.dash_only == "work" || d.dash_only.is_empty()) && d.online {
+        out.push_str("（中台没开）");
+    }
+    out
+}
+
+/// 昨日消耗：只认那台中台自己账上的 token。取不到就返回空 —— 接口那半句
+/// `；昨日消耗：…` 整段不写，不留个 0 在那儿。
+fn nest_cost_text(d: &NestOne, yest: &str) -> String {
+    // 一、那台机器自己有中台：问它的 /api/overview，账最全（进出分开、带次数）
+    if !d.base.is_empty() && !d.key.is_empty() {
+        if let Some(s) = nest_cost_remote(&d.base, &d.key, yest) {
+            return s;
+        }
+    }
+    // 二、没中台（EVO / 办公室电脑只跑 agent）：问本机虫巢的 LLM 账本。
+    // 那份账是 agent 转发调用时把上游响应里的 usage 抄下来的，不是估的 ——
+    // 以前这里直接返回空，远端那几台就永远「昨日消耗：」后面空着。
+    nest_cost_local(&d.id, yest)
+}
+
+/// 远端中台的账。拿不到（没开 / 没这个字段）返回 None，交给下一层。
+fn nest_cost_remote(base: &str, key: &str, yest: &str) -> Option<String> {
+    let url = format!("{}/api/overview?range=1d&k={}", base.trim_end_matches('/'), key);
+    let ov = http_get_json(&url, 12)?;
+    let rows = ov
+        .get("tokens")
+        .and_then(|t| t.get("by_day"))
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for r in rows {
+        if s_or(get(&r, "d")) != yest {
+            continue;
+        }
+        let total = int0(get(&r, "in")) + int0(get(&r, "out"));
+        if total <= 0 {
+            return None;
+        }
+        let calls = int0(get(&r, "calls"));
+        if calls > 0 {
+            return Some(format!("{} token · {} 次", wan(total), calls));
+        }
+        return Some(format!("{} token", wan(total)));
+    }
+    None
+}
+
+/// 本机虫巢的 LLM 账（`/api/fleet/tokens`）。本机端口不看令牌。
+fn nest_cost_local(id: &str, yest: &str) -> String {
+    if id.is_empty() {
+        return String::new();
+    }
+    let url = format!("http://127.0.0.1:8782/api/fleet/tokens?device={}", id);
+    let Some(t) = http_get_json(&url, 6) else {
+        return String::new();
+    };
+    let y = get(get(&t, "tokens"), "yest");
+    let by_day = get(&t, "by_day");
+    // 接口按自己的「昨天」给 yest；万一跨零点那一秒对不上，退回按日期查
+    let (total, calls) = if int0(get(y, "total")) > 0 {
+        (int0(get(y, "total")), int0(get(y, "calls")))
+    } else {
+        let v = get(by_day, yest);
+        (int0(get(v, "in")) + int0(get(v, "out")), int0(get(v, "calls")))
+    };
+    if total <= 0 {
+        return String::new();
+    }
+    if calls > 0 {
+        format!("{} token · {} 次", wan(total), calls)
+    } else {
+        format!("{} token", wan(total))
+    }
+}
+
+fn age_of(last_seen: &str) -> Option<i64> {
+    if last_seen.is_empty() {
+        return None;
+    }
+    let t = chrono::NaiveDateTime::parse_from_str(last_seen, "%Y-%m-%dT%H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(last_seen, "%Y-%m-%d %H:%M:%S"))
+        .ok()?;
+    let now = chrono::Local::now().naive_local();
+    Some((now - t).num_seconds().max(0))
+}
+
+/// 极简 HTTP/1.1 GET（只 http、一次读完）。
+///
+/// 不用 reqwest：`build()` 是同步函数（handler 直接调），async 上下文里
+/// `block_on` 会 panic；为拉一小段 JSON 单开 runtime 更不划算。这里就握一次手。
+fn http_get_json(url: &str, timeout: u64) -> Option<Value> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let rest = url.strip_prefix("http://")?;
+    let (hostport, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let addr = if hostport.contains(':') {
+        hostport.to_string()
+    } else {
+        format!("{}:80", hostport)
+    };
+    let sa: std::net::SocketAddr = addr.parse().ok()?;
+    let mut s = TcpStream::connect_timeout(&sa, Duration::from_secs(timeout.min(4))).ok()?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(timeout)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(timeout)));
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        path, hostport
+    );
+    s.write_all(req.as_bytes()).ok()?;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 16384];
+    let start = std::time::Instant::now();
+    loop {
+        match s.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if start.elapsed() > Duration::from_secs(timeout) {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let idx = find_sub(&buf, b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buf[..idx]).to_lowercase();
+    let body: Vec<u8> = if head.contains("transfer-encoding: chunked") {
+        dechunk(&buf[idx + 4..])
+    } else {
+        buf[idx + 4..].to_vec()
+    };
+    serde_json::from_slice::<Value>(&body).ok()
+}
+
+fn find_sub(h: &[u8], n: &[u8]) -> Option<usize> {
+    if n.is_empty() || h.len() < n.len() {
+        return None;
+    }
+    h.windows(n.len()).position(|w| w == n)
+}
+
+fn dechunk(b: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < b.len() {
+        let Some(j) = find_sub(&b[i..], b"\r\n") else {
+            break;
+        };
+        let line = String::from_utf8_lossy(&b[i..i + j]).to_string();
+        let size = usize::from_str_radix(
+            line.trim().split(';').next().unwrap_or("0").trim(),
+            16,
+        )
+        .unwrap_or(0);
+        i += j + 2;
+        if size == 0 {
+            break;
+        }
+        let end = (i + size).min(b.len());
+        out.extend_from_slice(&b[i..end]);
+        i = (end + 2).min(b.len());
+    }
+    out
+}
+/// 一段 = 一条微信。编号按 sections 的顺序走（不按 id 写死）——
+/// 2026-12-02 加「虫巢思维」时才发现写死的 1..5 会让所有编号错位。
+fn render_text(sec: &Value, day: &str, n: usize, total: usize) -> String {
     let day_tail: String = day.chars().skip(5).collect();
     let mut lines: Vec<String> = vec![format!(
         "{}（{}/{}）· {} {}",
@@ -809,9 +1397,11 @@ fn mem_set(day: &str, data: &Value) {
 
 pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
     let day = if day.is_empty() { util::today() } else { day.to_string() };
+    // 缓存里存的是「全播」原始版：选卡是展示层的事（改一下不该重扫会话流水），
+    // 所以三个出口都在返回前过一遍 apply_sel。
     if !force {
         if let Some(hit) = mem_get(&day) {
-            return hit;
+            return apply_sel(ctx, &hit);
         }
     }
     let root = brief_root(ctx);
@@ -820,7 +1410,7 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
         if let Some(cached) = util::load_json(&out_path) {
             if cached.is_object() && truthy(get(&cached, "sections")) {
                 mem_set(&day, &cached);
-                return cached;
+                return apply_sel(ctx, &cached);
             }
         }
     }
@@ -835,14 +1425,18 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
     let mut sections: Vec<Value> = Vec::new();
     let mut errs: Vec<String> = Vec::new();
     let builders: Vec<(&str, Box<dyn Fn() -> Result<Value, String> + '_>)> = vec![
-        ("middle", Box::new(|| Ok(sec_middle(&m, &yest)))),
+        ("middle", Box::new(|| Ok(sec_middle(&m, &day)))),
+        ("nest", Box::new(|| Ok(sec_nest(ctx, &yest)))),
         ("token", Box::new(|| Ok(sec_token(&tok, &yest)))),
         (
             "work",
             Box::new(|| Ok(sec_work(&works(&root, &yest, &day, &tok), &yest, &day))),
         ),
         ("news", Box::new(|| Ok(sec_news(&news(&ctx.runtime_dir, &yest))))),
-        ("follow", Box::new(|| Ok(sec_follow(&follow(&root, &yest))))),
+        // 「关注更新」这一段已退役（2026-12-02 用户：「先永久停用…也不要播报了」）。
+        // `follow()` / `sec_follow()` 原样留着 —— 抓取脚本一停，feed.json 会停在
+        // 最后那天，再播就是拿旧料冒充今天的新闻。要接回来只需在这一行取消注释，
+        // 并把 `retired::RETIRED` 里的 "follow" 删掉。
     ];
     for (sid, f) in builders {
         match f() {
@@ -857,8 +1451,9 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
             }
         }
     }
-    for s in sections.iter_mut() {
-        let text = render_text(s, &day, 5);
+    let total = sections.len();
+    for (i, s) in sections.iter_mut().enumerate() {
+        let text = render_text(s, &day, i + 1, total);
         if let Some(o) = s.as_object_mut() {
             o.insert("text".to_string(), json!(text));
         }
@@ -875,7 +1470,7 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
     let _ = util::write_json(&out_path, &data, 1);
     let _ = write_md(&ctx.runtime_dir, &data);
     mem_set(&day, &data);
-    data
+    apply_sel(ctx, &data)
 }
 
 fn write_md(root: &Path, data: &Value) -> std::io::Result<()> {
@@ -939,11 +1534,20 @@ pub fn push(data: &Value, dry: bool) -> Value {
 
 /// 定时补推用：只发 `only` 里的段（其余已发成功的不重发）。
 pub fn push_only(data: &Value, dry: bool, only: Option<&[String]>) -> Value {
-    let sections = data
+    // 两道闸：`push` = 用户勾的「发不发」（选卡关掉的段直接跳过，`only` 也解不开），
+    // `only` = 定时补推里已经发成功的段不再重发。
+    let sections: Vec<Value> = data
         .get("sections")
         .and_then(|x| x.as_array())
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| get(s, "push").as_bool().unwrap_or(true))
+        .filter(|s| match only {
+            Some(list) => list.iter().any(|x| x == &s_or(get(s, "id"))),
+            None => true,
+        })
+        .collect();
     if dry {
         let sent: Vec<Value> = sections
             .iter()
@@ -956,11 +1560,6 @@ pub fn push_only(data: &Value, dry: bool, only: Option<&[String]>) -> Value {
     let mut first = true;
     for s in &sections {
         let sid = s_or(get(s, "id"));
-        if let Some(list) = only {
-            if !list.iter().any(|x| x == &sid) {
-                continue;
-            }
-        }
         if !first {
             // Python 在每段（含失败那段）之后都 sleep(1.2)。
             std::thread::sleep(std::time::Duration::from_millis(1200));

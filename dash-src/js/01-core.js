@@ -1,4 +1,11 @@
 /* ---- 令牌：与口袋页面共用同一个 localStorage 键，从 ?k= 进来一次就够 ---- */
+/* ---- 被原生壳包着（?embed=1）：收掉自己的左栏与顶栏 ----
+   墨山 App 主窗里已经有入口列和标题，这里再长一套就是「左边两条导航」。
+   必须尽早执行（这份脚本在 body 末尾），否则首帧会先闪一下双列。 */
+if (new URLSearchParams(location.search).get('embed') === '1' && document.body) {
+  document.body.classList.add('embed');
+}
+
 const KEY = 'pocket_token';
 const $ = (id) => document.getElementById(id);
 let TOKEN = new URLSearchParams(location.search).get('k') || localStorage.getItem(KEY) || '';
@@ -347,20 +354,78 @@ function renderBrief() {
 
   // 展开状态跟着卡片的 id 走：重建一次不要把用户刚展开的那段收回去
   const open = new Set((window.__bfOpen || []).concat(['middle']));
-  setHTML(box, d.sections.map((s, i) => {
+  // 播报选卡（2026-12-02）：每段头右侧一只小喇叭。关掉的那段**不发微信**，
+  // 但页面上照样留着 —— 看见「今天不播这条」比看不见更好判断要不要开回来。
+  // 序号跟着「实际会发第几条」走，不然关掉中间一段后页面编号和手机上的对不上。
+  let pn = 0;
+  setHTML(box, d.sections.map(s => {
     const cls = open.has(s.id) ? ' on' : '';
-    return '<div class="bf-sec' + cls + '" data-sid="' + esc(s.id) + '">'
+    const on = s.push !== false;
+    if (on) pn++;
+    // 虫巢思维：一台设备一张小卡（微信那边是一整条播报，页面上分开更好扫）。
+    // 其余段落还是一段一段的文本。
+    const body = (Array.isArray(s.items) && s.items.length)
+      ? '<div class="bf-nest">' + s.items.map(it =>
+          '<div class="bf-nc">'
+          + '<div class="bf-nc-top">'
+          + '<span class="bf-nc-dot' + (it.online ? ' on' : '') + '"></span>'
+          + '<span class="bf-nc-name">' + esc(it.name || '') + '</span>'
+          + '</div>'
+          + '<div class="bf-nc-run">' + esc(it.run || '') + '</div>'
+          + (it.cost ? '<div class="bf-nc-cost">昨日 <b>' + esc(it.cost) + '</b></div>' : '')
+          + '</div>').join('') + '</div>'
+      : '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>';
+    return '<div class="bf-sec' + cls + (on ? '' : ' mute') + '" data-sid="' + esc(s.id) + '">'
       + '<div class="bf-h">'
-      + '<span class="bf-n">' + (i + 1) + '</span>'
+      + '<span class="bf-n">' + (on ? pn : '·') + '</span>'
       + '<span class="bf-t">' + esc(s.title) + '</span>'
       + '<span class="bf-s">' + esc(s.head || '') + '</span>'
+      + '<button type="button" class="bf-push' + (on ? '' : ' off') + '"'
+      + ' data-push="' + esc(s.id) + '" aria-pressed="' + on + '"'
+      + ' title="' + (on ? '这条会发到微信，点一下不播' : '这条不发微信，点一下播') + '">'
+      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+      + ' stroke-linecap="round" stroke-linejoin="round">'
+      + '<path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>'
+      + '</button>'
       + '<span class="bf-dot' + (s.badge === 'warn' ? ' warn' : '') + '"></span>'
       + '</div>'
-      + '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>'
+      + body
       + '</div>';
   }).join(''));
 
+  // 按钮上把条数带上：勾掉两段之后还写「发微信」会让人以为五条都会过去
+  const pb = $('bfPush');
+  if (pb) {
+    const n = pn;
+    pb.textContent = n === d.sections.length ? '发微信' : ('发微信 ' + n);
+    pb.title = n === d.sections.length
+      ? '一段一条发到微信'
+      : ('只发勾上的 ' + n + ' 段（点段落右侧的小喇叭改）');
+  }
+
   bindBrief();
+}
+
+/* 播报选卡：只改「发不发」，不重建简报 —— 关掉一段不需要重扫一遍会话流水。
+   存档在服务端（_工作台/brief-push.json），网页、原生、定时推送读的是同一份；
+   没有这份文件时等于全播，所以老用户不点也不会少收。 */
+async function togglePushSel(sid) {
+  const d = BF.data;
+  if (!d || !Array.isArray(d.sections) || !sid) return;
+  const on = new Set(d.sections.filter(s => s.push !== false).map(s => s.id));
+  if (on.has(sid)) on.delete(sid); else on.add(sid);
+  const ids = d.sections.map(s => s.id).filter(x => on.has(x));
+  if (!ids.length) { toast('至少留一段播报'); return; }
+  try {
+    const r = await api('/api/brief/pushsel', {
+      method: 'POST', body: JSON.stringify({ ids }), timeout: 60000
+    });
+    if (!r || r.ok === false) { toast((r && r.error) || '保存失败'); return; }
+    BF.data = r; BF.at = Date.now();
+    renderBrief();
+  } catch (e) {
+    toast('保存失败：' + e.message);
+  }
 }
 
 function bindBrief() {
@@ -369,6 +434,9 @@ function bindBrief() {
   box.dataset.bound = '1';
   // 事件委托：段落是每次重绘出来的，绑在容器上才不会绑丢
   box.addEventListener('click', ev => {
+    // 小喇叭在段头里面，先拦它 —— 否则点播报会顺带把这段折叠/展开
+    const p = ev.target.closest('.bf-push');
+    if (p) { ev.stopPropagation(); togglePushSel(p.dataset.push); return; }
     const h = ev.target.closest('.bf-h');
     if (!h) return;
     const sec = h.parentElement;

@@ -32,9 +32,22 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var accRow: NSStackView?
     private var accentNoteLabel: NSTextField?
     private var colorWell: NSColorWell?
+    /// 关于那段的「检查更新」按钮与状态行（状态一变就地改字，不重搭整页）
+    private var updBtn: NSButton?
+    private var updLine: NSTextField?
 
     /// 自测截图用
     var debugWindow: NSWindow? { window }
+
+    /// 自测用：把整页滚到底（「关于」在最下面，截一张图要看它）。
+    func selfTestScrollBottom() {
+        guard let page, let sv = page.enclosingScrollView else { return }
+        page.layoutSubtreeIfNeeded()
+        let h = page.fittingSize.height
+        let maxY = max(0, h - sv.contentView.bounds.height)
+        sv.contentView.scroll(to: NSPoint(x: 0, y: maxY))
+        sv.reflectScrolledClipView(sv.contentView)
+    }
 
     // MARK: - 打开
 
@@ -68,6 +81,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         cardSeg?.selectedSegment = heightIndex(UserDefaults.standard.double(forKey: BoardStore.defaultHeightKey))
         loginBox?.state = LoginItem.isEnabled ? .on : .off
         syncAppearance()
+        syncUpdater()
     }
 
     /// 深浅分段控件：暗场皮肤（机甲/岩石/深渊/血族/奇幻）没有浅版，整段置灰并指向「深色」，
@@ -114,6 +128,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         accRow = nil
         accentNoteLabel = nil
         colorWell = nil
+        updBtn = nil
+        updLine = nil
         glassLabels.removeAll()
         glassSaveWork?.cancel()
         glassSaveWork = nil
@@ -466,7 +482,43 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private func aboutSection() -> NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
         let text = v.map { "墨山 \($0) · 原生界面" } ?? "墨山 · 开发版（未打包）"
-        return section("关于", nil, [row("版本", tx(text, size: 11.5, color: T.text3))])
+        let ver = tx(text, size: 11.5, color: T.text3, mono: true)
+
+        // 一颗按钮随状态换字（检查 → 下载 → 安装），不摆四颗互相打架。
+        let btn = NSButton(title: Updater.shared.actionTitle, target: self,
+                           action: #selector(updateTapped))
+        btn.bezelStyle = .rounded
+        btn.controlSize = .small
+        btn.font = T.font(11.5)
+        updBtn = btn
+
+        let line = tx(Updater.shared.message, size: 11, color: T.text3, lines: 3)
+        line.isHidden = Updater.shared.message.isEmpty
+        updLine = line
+
+        Updater.shared.onChange = { [weak self] in self?.syncUpdater() }
+
+        let top = hstack([tx("版本", size: 12.5, color: T.text2), spacer(), ver, btn], spacing: 10)
+        top.translatesAutoresizingMaskIntoConstraints = false
+        return section("关于",
+                       "检查更新走 GitHub Release：下完自动换掉本体并重开；"
+                       + "不能原地换（在 dmg 里跑、目录不可写）时会打开安装包。",
+                       [top, line])
+    }
+
+    @objc private func updateTapped() {
+        Updater.shared.press()
+    }
+
+    /// 更新状态变了：按钮字、可用性、那行说明跟着换。
+    private func syncUpdater() {
+        guard let btn = updBtn, let line = updLine else { return }
+        btn.title = Updater.shared.actionTitle
+        btn.isEnabled = Updater.shared.actionEnabled
+        let msg = Updater.shared.message
+        line.stringValue = msg
+        line.isHidden = msg.isEmpty
+        line.textColor = (Updater.shared.phase == .failed) ? T.warn : T.text3
     }
 
     // MARK: - 动作

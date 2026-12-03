@@ -47,6 +47,8 @@ final class Tray: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         menu.addItem(NSMenuItem(title: "打开工作台", action: #selector(show), keyEquivalent: "").then { $0.target = self })
+        // 墨录是原生窗口，不依赖主窗开着 —— 从菜单栏直接调出来用。
+        menu.addItem(NSMenuItem(title: "墨录 · 记账 / 笔记", action: #selector(openMolu), keyEquivalent: "").then { $0.target = self })
         menu.addItem(NSMenuItem(title: "刷新数据", action: #selector(refresh), keyEquivalent: "").then { $0.target = self })
         menu.addItem(.separator())
 
@@ -115,6 +117,7 @@ final class Tray: NSObject, NSMenuDelegate {
     }
 
     @objc private func show() { onShowWindow?() }
+    @objc private func openMolu() { MoluWindowController.shared.show() }
     @objc private func refresh() { onRefresh?() }
     @objc private func start() { onStart?() }
     @objc private func stop() { onStop?() }

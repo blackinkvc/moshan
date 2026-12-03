@@ -6,6 +6,29 @@
 
 读到这里就不要跳过了。下面每一条都对应一次真实事故或一次险些发生的事故。
 
+## 仓位置 · 唯一真源（2026-11-30 起，所有窗口/所有 Agent 统一口径）
+
+**唯一在改的仓就是这里：`/Volumes/AI仓库/Moshan`**（当前 anchor `main @ 0b07bda`）。
+
+| 路径 | 是什么 | 能不能改 |
+|---|---|---|
+| `/Volumes/AI仓库/Moshan` | **唯一的源码仓**，所有窗口共用 | ✅ 只改这里 |
+| `…/Moshan/native/` | macOS 应用本体（Swift + AppKit） | ✅ 改这里，`bash native/Tools/build-app.sh` 出包 |
+| `~/Dev/MoshanNative` | 曾单开的副本，已并入 `native/` | ❌ 别改，会跟主仓分叉 |
+| `~/Documents/cuntu` | 同一仓库的旧副本，目录已坏（readdir 报 4） | ❌ 别读别改 |
+| `~/Documents/Moshan`、`~/MoshanRT` | **运行数据**，不是源码（前者多为指向后者的软链） | ⚠️ 那是中台数据，不是代码 |
+| `~/Applications/MoshanNative.app` | 装机产物 | ❌ 不要手改，跑 build-app.sh 覆盖 |
+
+三条连带纪律：
+
+1. **工作区里 `native/` 的未提交改动是活的**（有人正在改三栏/卡片尺寸）。不许
+   `git reset --hard`、`git checkout -- .`、`git stash`、`git clean` 去"收拾"
+   别人的改动；只 `git add <你确知的路径>`。
+2. 二进制取源顺序：打包脚本取 `~/Library/Caches/moshan-tauri-target/release/moshan-server`，
+   没有才回落 `rust/target/release/`。改了 Rust 要编到缓存那份才算进包。
+3. 远端 `github.com/blackinkvc/moshan` 是同一仓；`blackinkvc/moshan-native` 已归档只读，
+   **不要再往它推**。主仓 main 有 Ruleset，直推会被拒 → 走 `agent/*` 分支 + PR。
+
 ## 零、架构定论：服务端是 Rust，Python 只是对照卷（2026-11-28）
 
 **中台本体 = `rust/moshan-server/`（axum 0.8）。220 条 HTTP 路由全部由 Rust 直接应答，

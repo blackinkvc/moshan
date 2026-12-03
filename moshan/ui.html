@@ -42,16 +42,16 @@ header{
 main{flex:1 1 auto;position:relative;overflow:hidden}
 .view{position:absolute;inset:0;display:none;flex-direction:column}
 .view.active{display:flex}
-/* 虫巢思维（2026-11-29）：底栏一级页，整页内嵌 8782 那套页面。
-   不自己重画一份设备墙 —— 虫巢的卡片、权限、远程操作都在它自己页面里，
-   搬过来只会变成两份不同步的实现。iframe 走 /px/nest 同源反代（服务端去请求）。 */
-#v-nest .nest-h{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 14px;
+/* 一级入口（2026-11-30 重构）：墨录 / 记账 / 摘录 / 虫巢 共用一个 iframe 壳。
+   入口清单在中台 /api/apps 里，这里不认具体是谁 —— 图省事的代价是每加一个入口
+   就要复制一段 section，改一次名字要动三处。 */
+#v-frame .nest-h{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 14px;
   font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
-#v-nest .nest-h b{color:var(--text);font-size:12.5px}
-#v-nest .nest-h .grow{flex:1}
-#v-nest .nest-h button{font-size:12px;padding:5px 10px;border-radius:8px;
+#v-frame .nest-h b{color:var(--text);font-size:12.5px}
+#v-frame .nest-h .grow{flex:1}
+#v-frame .nest-h button{font-size:12px;padding:5px 10px;border-radius:8px;
   border:1px solid var(--line);background:var(--bg);color:var(--text)}
-#nestFrame{flex:1 1 auto;min-height:0;width:100%;border:0;background:var(--bg)}
+#frFrame{flex:1 1 auto;min-height:0;width:100%;border:0;background:var(--bg)}
 
 /* ---------- 通用按钮 ---------- */
 button{font-family:inherit;font-size:15px;border:none;border-radius:11px;cursor:pointer;
@@ -340,34 +340,19 @@ body.subpage nav{display:none}
 </header>
 
 <main>
-  <!-- ① 文件：浏览 / 选择 / 目录操作 -->
-  <section class="view active" id="v-files">
-    <div id="tidyBanner"></div>
-    <div class="crumbbar">
-      <button class="iconbtn" id="btnUp" title="上一级">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-      </button>
-      <div class="crumbs" id="crumbs"></div>
-    </div>
-    <div class="searchbar">
-      <input id="q" placeholder="搜文件名（会往下找四层）">
-      <button class="ghost" id="btnSelect">选择</button>
-    </div>
-    <div id="filelist"><div class="empty">加载中…</div></div>
-    <div class="selbar" id="selbar">
-      <button data-sel="zip">打包下载</button>
-      <button data-sel="move">移动</button>
-      <button data-sel="copy">复制</button>
-      <button data-sel="share">分享</button>
-      <button data-sel="rename">改名</button>
-      <button data-sel="delete">删除</button>
-    </div>
+  <!-- ① 一级入口：墨录 / 记账 / 摘录 / 虫巢 共用这一个 iframe 壳。
+       入口名、顺序、地址全部来自 /api/apps 的插件清单（nav/shell/order），
+       这里只负责把 url 装进框里 —— 以前一个插件一段 section，加一个就要改三处。 -->
+  <section class="view active" id="v-frame">
+    <div class="nest-h"><b id="frName">墨录</b><span id="frNote"></span>
+      <span class="grow"></span><button id="frReload">刷新</button></div>
+    <iframe id="frFrame" title="入口" referrerpolicy="no-referrer"></iframe>
   </section>
 
   <!-- ② 存：一个入口吃掉「粘链接 + 发文件」，下面接阅读库 -->
   <section class="view" id="v-save">
     <div class="pane">
+      <div id="tidyBanner"></div>
       <div class="linkbox">
         <div class="lbt">贴个链接</div>
         <div class="hint" id="linkHint">公众号 / 小红书抓图存文件夹，网页抓正文存阅读；分不清时会问你</div>
@@ -426,39 +411,29 @@ body.subpage nav{display:none}
     </div>
     <div id="tidyList"></div>
   </section>
-
-  <!-- ④ 对话 -->
-  <section class="view" id="v-chat">
-    <div id="msgs"></div>
-    <div class="composer">
-      <textarea id="input" rows="1" placeholder="说点什么，或者让它整理文件"></textarea>
-      <button class="send" id="btnSend">发送</button>
-    </div>
-  </section>
-
-  <!-- ⑤ 虫巢思维：整页内嵌（底栏一级页）。第一次点进来才设 src，
-       没人看就不下那 170KB。 -->
-  <section class="view" id="v-nest">
-    <div class="nest-h"><b>虫巢思维</b><span id="nestState">电脑巡检 / 软件清单 / 远程锁定</span>
-      <span class="grow"></span><button id="nestReload">刷新</button></div>
-    <iframe id="nestFrame" title="虫巢思维" referrerpolicy="no-referrer"></iframe>
-  </section>
 </main>
 
-<nav>
-  <button class="on" data-view="files">
-    <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-    <span>文件</span>
+<nav id="tabbar">
+  <!-- 五个一级入口：名字 / 顺序 / 地址都来自 /api/apps（nav>0 的插件）。
+       骨架写死五格是为了首屏不闪，loadApps() 拿到清单后按 nav 重排、按 name 改名；
+       想加第六个入口，改中台清单就行，这里不用动。 -->
+  <button class="on" data-app="molu-notes">
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+    <span>墨录</span>
   </button>
-  <button data-view="save">
+  <button data-app="molu-money">
+    <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10.5h18"/><circle cx="17" cy="15" r="1.2"/></svg>
+    <span>记账</span>
+  </button>
+  <button data-app="molu-clip">
+    <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/></svg>
+    <span>摘录</span>
+  </button>
+  <button data-app="save">
     <svg viewBox="0 0 24 24"><path d="M12 3v11m0 0l-4-4m4 4l4-4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
     <span>存</span>
   </button>
-  <button data-view="chat">
-    <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.6 9.6 0 0 1-3.4-.6L3 21l1.7-4.6A8.4 8.4 0 1 1 21 11.5z"/></svg>
-    <span>对话</span>
-  </button>
-  <button data-view="nest">
+  <button data-app="nest">
     <svg viewBox="0 0 24 24"><path d="M12 3l7.5 4.3v8.6L12 20.2 4.5 15.9V7.3z"/><path d="M12 8.6l3.4 2v3.9L12 16.5l-3.4-2v-3.9z"/></svg>
     <span>虫巢</span>
   </button>
@@ -574,6 +549,18 @@ $('#shBody').addEventListener('click',async e=>{
     else if(a==='revoke'){ await api('/api/shares/'+act.dataset.sid,{method:'DELETE'}); toast('已撤销'); openShares(); }
     else if(a==='genShare'){ await doShare(act.dataset.path,Number(act.dataset.hours)); }
     else if(a==='view'){ closeSheet(); goView(act.dataset.view); }
+    else if(a==='moluSettings'){
+      // 单入口模式把墨录自己的切页条收掉了，设置页只能从这儿进
+      closeSheet();
+      document.body.classList.remove('subpage');
+      $('#btnBack').hidden=true; $('#subTitle').textContent='';
+      document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+      $('#v-frame').classList.add('active');
+      $('#frName').textContent='墨录 · 设置';
+      $('#frNote').textContent='大模型 / 数据目录';
+      const f=$('#frFrame');
+      f.src='/molu/?v=settings&embed=1&k='+q(token); f.dataset.app='molu-settings';
+    }
     else if(a==='href'){
       // /dash 认 token=，其余页（/gray、/about）认 k=
       const hr=act.dataset.href;
@@ -644,6 +631,7 @@ function applySel(){
 }
 async function loadDir(p){
   const box=$('#filelist');
+  if(!box) return;                 // 文件页已下线：兜底，别让残留调用把整段脚本带崩
   box.innerHTML='<div class="empty">加载中…</div>';
   try{
     const d=await api('/api/browse?sort='+sortKey+($('#q').value.trim()?'&q='+q($('#q').value.trim()):'')
@@ -657,9 +645,14 @@ async function loadDir(p){
     box.innerHTML='<div class="empty">读不到：'+esc(e.message)+'</div>';
   }
 }
+/* 文件页已下线（2026-11-30 入口重构）：DOM 不在了，这里的绑定必须整块跳过。
+   不加守卫的话 `null.addEventListener` 会在顶层抛错，把后面所有脚本一起打断 ——
+   表现是底栏点了没反应，查半天才发现是前面一行炸了。 */
+const fileListEl=$('#filelist');
+if(fileListEl){
 $('#btnUp').onclick=()=>{ if(curData&&curData.parent) loadDir(curData.parent); };
 $('#btnSelect').onclick=()=>{ selecting=!selecting; if(!selecting) sel.clear(); applySel(); };
-$('#filelist').addEventListener('click',e=>{
+fileListEl.addEventListener('click',e=>{
   const up=e.target.closest('[data-up]');
   if(up){ loadDir(curData.parent); return; }
   const row=e.target.closest('.row[data-path]');
@@ -672,7 +665,7 @@ $('#filelist').addEventListener('click',e=>{
   if(isDir) loadDir(p); else openPreview(p);
 });
 let pressTimer=null;
-$('#filelist').addEventListener('touchstart',e=>{
+fileListEl.addEventListener('touchstart',e=>{
   const row=e.target.closest('.row[data-path]');
   if(!row) return;
   pressTimer=setTimeout(()=>{
@@ -680,7 +673,7 @@ $('#filelist').addEventListener('touchstart',e=>{
   },480);
 },{passive:true});
 ['touchend','touchmove','touchcancel'].forEach(ev=>
-  $('#filelist').addEventListener(ev,()=>clearTimeout(pressTimer),{passive:true}));
+  fileListEl.addEventListener(ev,()=>clearTimeout(pressTimer),{passive:true}));
 
 let qTimer;
 $('#q').addEventListener('input',()=>{clearTimeout(qTimer);qTimer=setTimeout(()=>loadDir(curPath),320);});
@@ -704,6 +697,7 @@ $('#selbar').addEventListener('click',async e=>{
     confirmDelete(paths);
   }
 });
+}
 
 /* ---------------- 预览 ---------------- */
 async function openPreview(p){
@@ -919,22 +913,15 @@ $('#btnMore').onclick=()=>{
     +'<div class="ms-l">'+esc(location.hostname)+'</div>'
     +'<div class="ms-s">'+esc(st||'状态未知')+(fr&&fr!=='--'?' · '+esc(fr):'')+'</div></div>';
   h+='<div class="menu-item" data-act="view" data-view="tidy"><span class="mi-ic">⧉</span>存图归整<span class="mi-s">每天 03:00</span></div>'
+    +'<div class="menu-item" data-act="moluSettings"><span class="mi-ic">⚙</span>墨录 · 模型设置<span class="mi-s">本地/线上</span></div>'
     +'<div class="menu-item" data-act="href" data-href="/gray"><span class="mi-ic">灰</span>灰色 · 扫码下载</div>'
     +'<div class="menu-item" data-act="href" data-href="/dash"><span class="mi-ic">▦</span>工作台<span class="mi-s">桌面版</span></div>'
-    +'<div class="menu-item" data-act="href" data-href="/about"><span class="mi-ic">ⓘ</span>关于与版本</div>';
-  if(curView==='files'){
-    h+='<div class="menu-sec">当前目录</div>'
-      +'<div class="menu-item" data-act="mkdir"><span class="mi-ic">+</span>新建文件夹</div>'
-      +'<div class="menu-item" data-act="sort" data-key="name"><span class="mi-ic">A</span>按名称排序</div>'
-      +'<div class="menu-item" data-act="sort" data-key="mtime"><span class="mi-ic">◷</span>按时间排序</div>'
-      +'<div class="menu-item" data-act="sort" data-key="size"><span class="mi-ic">▤</span>按大小排序</div>'
-      +'<div class="menu-item" data-act="finder"><span class="mi-ic">⌘</span>在 Mac 上打开这个目录</div>'
-      +'<div class="menu-item" data-act="sortInbox"><span class="mi-ic">⊞</span>把收件箱按类型整理</div>'
-      +'<div class="menu-sec">其他</div>'
-      +'<div class="menu-item" data-act="trash"><span class="mi-ic">♻</span>回收站</div>'
-      +'<div class="menu-item" data-act="shares"><span class="mi-ic">↗</span>分享链接管理</div>'
-      +'<div class="menu-item" data-act="dav"><span class="mi-ic">⛨</span>加密访问与传输说明</div>';
-  }
+    +'<div class="menu-item" data-act="href" data-href="/about"><span class="mi-ic">ⓘ</span>关于与版本</div>'
+    +'<div class="menu-item" data-act="trash"><span class="mi-ic">♻</span>回收站</div>'
+    +'<div class="menu-item" data-act="shares"><span class="mi-ic">↗</span>分享链接管理</div>'
+    +'<div class="menu-item" data-act="dav"><span class="mi-ic">⛨</span>加密访问与传输说明</div>';
+  // 「文件」页已下线（2026-11-30 入口重构），原来那一段「当前目录」的菜单项跟着一起收掉：
+  // 没有目录可看了，留着「新建文件夹 / 按大小排序」只会点出一片错误。
   openSheet('更多',h);
 };
 
@@ -963,12 +950,9 @@ function lkRow(state,title,sub,dir){
   el.querySelector('.ic').textContent=LK_IC[state]||'·';
   el.querySelector('.t1').textContent=title;
   el.querySelector('.t2').textContent=sub||'';
-  if(dir){
-    const go=document.createElement('span');
-    go.className='go'; go.textContent='打开 ›';
-    go.onclick=()=>{ goView('files',dir); };
-    el.appendChild(go);
-  }
+  // 原来这里有个「打开 ›」跳文件页看存下来的东西。文件页 2026-11-30 下线了，
+  // 目录预览没有替代品（/api/preview 只认文件，不认目录），与其留个点了报错的按钮，
+  // 不如不显示 —— 存到哪已经写在下面那行 sub 里了。
   $('#upqueue').prepend(el);
   return el;
 }
@@ -1235,7 +1219,7 @@ async function loadReadList(){
     box.querySelectorAll('.art').forEach(el=>{
       el.onclick=e=>{
         if(e.target.closest('.art-go')) return;
-        goView('files',el.dataset.rel);   // 点文章进文件页看正文
+        goView('preview',el.dataset.rel);   // 点文章直接看正文（文件页下线后改走预览浮层）
       };
     });
     box.querySelectorAll('.art-go').forEach(el=>{
@@ -1474,87 +1458,114 @@ function restoreGroup(){
   paintGroup();
 }
 
-/* ---------------- 对话 ---------------- */
-function addBubble(role,text,cls){
-  const d=document.createElement('div');
-  d.className='bubble '+role+(cls?' '+cls:'');
-  d.textContent=text;
-  $('#msgs').appendChild(d); $('#msgs').scrollTop=$('#msgs').scrollHeight;
-  return d;
-}
-async function send(){
-  const text=$('#input').value.trim();
-  if(!text||!token) return;
-  addBubble('me',text);
-  const inp=$('#input'); inp.value=''; inp.style.height='auto';
-  const pending=addBubble('bot','正在想…','think');
-  try{
-    const data=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({text,history:chatLog})});
-    pending.remove();
-    const b=addBubble('bot',data.reply,data.error?'err':'');
-    if(data.trace&&data.trace.length){
-      const det=document.createElement('details');
-      det.className='trace';
-      const tools=data.trace.filter(t=>t.tool).map(t=>t.tool);
-      det.innerHTML='<summary>'+(tools.length?'调用了 '+esc([...new Set(tools)].join('、')):'没有调用工具')
-        +' · '+(data.ms/1000).toFixed(1)+'s</summary>';
-      const pre=document.createElement('pre');
-      pre.textContent=data.trace.map(t=>t.tool
-        ?('→ '+t.tool+' '+JSON.stringify(t.args).slice(0,150)+'\n  '+t.head.slice(0,200))
-        :('· 第'+t.round+'轮 '+t.ms+'ms')).join('\n');
-      det.appendChild(pre); b.appendChild(det);
-    }
-    chatLog.push({role:'user',content:text},{role:'assistant',content:data.reply});
-    chatLog=chatLog.slice(-8);
-  }catch(e){
-    pending.className='bubble bot err';
-    pending.textContent='没发出去：'+e.message;
-  }
-  $('#msgs').scrollTop=$('#msgs').scrollHeight;
-}
-$('#btnSend').onclick=send;
-$('#input').addEventListener('keydown',e=>{
-  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send();}
-});
-$('#input').addEventListener('input',()=>{
-  const t=$('#input'); t.style.height='auto'; t.style.height=Math.min(t.scrollHeight,110)+'px';
-});
+/* ---------------- 导航（入口 = 中台插件清单） ---------------- */
+/* 以前这里是 `data-view="files|molu|save|chat|nest"` 五个硬编码分支，
+   每加一个插件要动 DOM、CSS、JS 三处。现在只有一条规则：
+   `/api/apps` 里 nav>0 的插件就是要显示的入口，按 nav 排序，名字和地址都听它的。 */
+let APPS=[];            // nav>0 的插件，按 nav 升序
+let curApp='';          // 当前入口 id
 
-/* ---------------- 导航 ---------------- */
-let curView='files';
-function goView(name,path){
-  curView=name;
-  const sub=(name==='tidy');            // 二级页：底栏让位，顶栏出返回键
-  document.body.classList.toggle('subpage',sub);
-  $('#btnBack').hidden=!sub;
-  $('#subTitle').textContent=sub?({tidy:'存图归整'}[name]||''):'';
-  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.view===name));
+/* 插件地址拼上 embed/k：iframe 里的页面收掉自己的导航，并带上令牌。
+   已经有 ? 的就用 & —— /molu/?v=notes 这种带参数的地址直接拼会变成两个问号。 */
+function withEmbed(url){
+  const u=url||'/';
+  return u+(u.indexOf('?')>=0?'&':'?')+'embed=1&k='+q(token);
+}
+
+async function loadApps(tries=0){
+  try{
+    const d=await api('/api/apps');
+    const rows=(d.builtin||[]).filter(a=>Number(a.nav)>0)
+      .sort((a,b)=>Number(a.nav)-Number(b.nav));
+    if(rows.length) APPS=rows;
+    // 清单是空的（服务刚起、清单还没生出来）也算没拿到：过一秒再问
+    if(!APPS.length && tries<6) setTimeout(()=>loadApps(tries+1), 1000);
+  }catch(e){
+    // 服务刚绑上端口那一下这一次可能失败。以前这里就 `catch` 完事了，
+    // 底栏一直停在骨架名字上、点了还没反应，只能手动刷新 —— 现在自己退避重试。
+    if(tries<6) setTimeout(()=>loadApps(tries+1), 1000*(tries+1));
+  }
+  renderNav();
+}
+
+/* 按清单校正底栏：改名、重排、丢掉清单里没有的那几个。
+   不重建按钮 —— 保住已有的事件绑定，改完只动文字和顺序。 */
+function renderNav(){
+  const bar=$('#tabbar'); if(!bar) return;
+  for(const a of APPS){
+    const b=bar.querySelector('[data-app="'+a.id+'"]');
+    if(!b) continue;
+    const s=b.querySelector('span');
+    if(s&&a.name) s.textContent=a.name;
+    b.title=a.note||a.name||'';
+    bar.appendChild(b);                  // append 到末尾 = 按 nav 顺序重排
+  }
+  // 清单里没有的（下线的插件）从底栏摘掉，别留一个点了没反应的格子
+  bar.querySelectorAll('[data-app]').forEach(b=>{
+    if(!APPS.length) return;             // 清单没拿到：全都留着
+    if(!APPS.some(a=>a.id===b.dataset.app)) b.remove();
+  });
+}
+
+function openApp(id){
+  const a=APPS.find(x=>x.id===id)
+       || {id:id, name:(document.querySelector('[data-app="'+id+'"] span')||{}).textContent||id,
+           url:{save:'/', nest:'/px/nest/fleet'}[id]||'/molu/', shell:id==='save'?'native':'frame'};
+  curApp=id;
+  document.body.classList.remove('subpage');
+  $('#btnBack').hidden=true;
+  $('#subTitle').textContent='';
+  document.querySelectorAll('#tabbar button').forEach(b=>b.classList.toggle('on',b.dataset.app===id));
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
-  $('#v-'+name).classList.add('active');
-  // 只发一次请求：同时开两个 loadDir 会互相覆盖（慢的那个后到）
-  if(name==='files') loadDir(path||curPath);
-  if(name==='chat') setTimeout(()=>$('#input').focus(),80);
-  if(name==='tidy') loadTidy();
-  if(name==='nest') loadNest();
-  if(name==='save'){ loadReadTopics(); loadReadList(); }
+
+  if((a.shell||'frame')==='native'){       // 存：上传/链接/阅读库都在本页，没必要套 iframe
+    $('#v-save').classList.add('active');
+    loadReadTopics(); loadReadList();
+    return;
+  }
+  $('#v-frame').classList.add('active');
+  $('#frName').textContent=a.name||'';
+  $('#frNote').textContent=a.note||'';
+  // 虫巢的地址在 plugins.json 里被覆盖成了 http://127.0.0.1:8782/fleet ——
+  // 那是 Mac 自己的回环，手机上打开就是「连不上」。走同源反代 /px/nest，
+  // 由服务端去请求 8782，手机不用能直连那个端口。
+  const url=a.id==='nest'?'/px/nest/fleet':(a.url||'/');
+  const f=$('#frFrame');
+  // 同一个入口再点一次不重载（iframe 里可能正在填东西）；换入口才设 src。
+  // 懒加载还在：第一次点才发请求，虫巢那 170KB 不点不下载。
+  if(f.dataset.app!==id){ f.src=withEmbed(url); f.dataset.app=id; }
 }
-/* 虫巢思维：底栏一级页，整页内嵌。地址走 /px/nest 同源反代 ——
-   服务端去请求 8782，所以手机上不需要能直连那个端口，也不会有混合内容拦截。
-   第一次进来才设 src：页面本体 170KB，不点不下载。 */
-let nestOn=false;
-function loadNest(){
-  const f=$('#nestFrame'); if(!f) return;
-  if(!nestOn){ f.src='/px/nest/fleet?k='+q(token); nestOn=true; }
-}
-$('#nestReload').onclick=()=>{
-  const f=$('#nestFrame');
-  if(!f||!nestOn) return;
-  f.src='/px/nest/fleet?k='+q(token)+'&_='+Date.now();
+
+$('#frReload').onclick=()=>{
+  const a=APPS.find(x=>x.id===curApp); if(!a) return;
+  const url=a.id==='nest'?'/px/nest/fleet':(a.url||'/');
+  $('#frFrame').src=withEmbed(url)+'&_='+Date.now();
 };
-$('#btnBack').onclick=()=>goView('files');
-document.querySelectorAll('nav button').forEach(b=>{
-  b.onclick=()=>goView(b.dataset.view);
+
+/* 二级页（只有「存图归整」）：底栏让位、顶栏出返回键。
+   保留 goView 这个名字 —— 更多菜单和归整提示条都是 `data-act="view"` 进来的。 */
+function goView(name,arg){
+  // 阅读库点一篇 → 直接弹预览。以前是跳文件页再点一次，文件页没了，这一步正好省掉。
+  if(name==='preview'){ if(arg) openPreview(arg); return; }
+  if(name==='tidy'){
+    curView='tidy';
+    document.body.classList.add('subpage');
+    $('#btnBack').hidden=false;
+    $('#subTitle').textContent='存图归整';
+    document.querySelectorAll('#tabbar button').forEach(x=>x.classList.remove('on'));
+    document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+    $('#v-tidy').classList.add('active');
+    loadTidy();
+    return;
+  }
+  openApp(name);
+}
+let curView='';               // 只用来判断「现在是不是二级页」
+$('#btnBack').onclick=()=>{   // 归整是从「存」进来的，退回存
+  curView='save'; goView('save');
+};
+document.querySelectorAll('#tabbar button').forEach(b=>{
+  b.onclick=()=>openApp(b.dataset.app);
 });
 
 /* ---------------- 归整：存图去重清单 ---------------- */
@@ -1711,7 +1722,17 @@ function offlinePanel(e,wait){
   const proto=location.protocol.replace(':','');
   const port=location.port||(proto==='https'?'443':'80');
   const showPlain=!onPlain() && !!tsIp();
-  $('#filelist').innerHTML=
+  // 以前这张面板塞在文件页的 #filelist 里，文件页下线后无处可塞 ——
+  // 改成一层盖住整页的浮层。连不上时本来也没有别的东西可看。
+  let el=document.getElementById('offline');
+  if(!el){
+    el=document.createElement('div');
+    el.id='offline';
+    el.style.cssText='position:fixed;inset:0;z-index:170;background:var(--bg);color:var(--text);'
+      +'padding:calc(env(safe-area-inset-top) + 30px) 20px 24px;overflow:auto';
+    document.body.appendChild(el);
+  }
+  el.innerHTML=
     '<div class="empty" style="text-align:left;line-height:1.85">'
     +'<div style="font-weight:600;color:var(--text);margin-bottom:4px">连不上服务</div>'
     +'<div style="font-size:13px">'+esc(e.message||'Failed to fetch')+'</div>'
@@ -1781,10 +1802,11 @@ async function boot(){
     $('#dot').className='dot '+(s.gateway_ok?'ok':'bad');
     $('#stat').textContent=s.gateway_ok?(s.tools+' 个工具'):'网关离线';
     if(s.usage&&s.usage.free_h) $('#free').textContent=s.usage.free_h+' 可用';
-    if(!$('#msgs').children.length){
-      addBubble('bot','连上了。三格就够用：\n· 「文件」浏览、改名、移动、删除本机目录\n· 「存」粘链接 + 发手机文件，下面直接看已存文章\n· 「对话」让它整理文件、找东西、查资料\n右上 ⋯ 里有归整、灰色、工作台、回收站');
-    }
-    await loadDir('');
+    const off=document.getElementById('offline'); if(off) off.remove();
+    // 入口由中台插件清单决定：先拉清单，再打开第一个（nav 最小的那个 = 墨录）。
+    // 以前这里是 `loadDir('')` + 往对话里塞一段欢迎语，两样都随「文件/对话」下线了。
+    await loadApps();
+    if(!curApp) openApp((APPS[0]&&APPS[0].id)||'molu-notes');
     restoreGroup();
     tidyBanner();
   }catch(e){

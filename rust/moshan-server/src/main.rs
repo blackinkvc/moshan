@@ -19,8 +19,11 @@ mod ledger;
 mod live;
 mod mem;
 mod migrate;
+mod molu;
+mod molu_ai;
 mod paths;
 mod proxy;
+mod retired;
 mod routes;
 mod storage;
 mod sysopen;
@@ -441,7 +444,9 @@ fn build_app(ctx: Arc<paths::Ctx>) -> Router {
         .route("/api/ledger/item", get(routes::w4::one))
         .route("/api/ledger/img", get(routes::w4::img))
         .route("/api/ledger/update", post(routes::w4::update))
-        .route("/api/ledger/remove", post(routes::w4::remove));
+        .route("/api/ledger/remove", post(routes::w4::remove))
+        // ---- 墨录：记账 + 笔记。整页 /molu/，接口 /molu/api/*
+        .merge(routes::molu::router());
 
     // ---- 泳道：分批施工时各开一个特性，单独编译单独对拍。
     //      全部迁完后把这些 cfg 拆掉、直接 merge 即可。
