@@ -449,10 +449,11 @@ class PluginPage: NSView, CardFitHost {
 final class InspectPage: PluginPage {
     override var webPath: String { "/dash?v=ops" }
 
-    override var cardIDs: [String] {
-        ["ops", "svcgrid", "hwkpi", "mspec", "diskbrowse", "inspLog",
-         "sysmap", "fdocs", "storm", "hwproc", "hwmemday", "pocketwork"]
-    }
+    /// 网页内嵌是现在的主路径，右栏还得靠这份清单列「这一页的卡」。
+    static let pageIDs = ["ops", "svcgrid", "hwkpi", "mspec", "diskbrowse", "inspLog",
+                          "sysmap", "fdocs", "storm", "hwproc", "hwmemday", "pocketwork"]
+
+    override var cardIDs: [String] { Self.pageIDs }
 
     override func summary(_ hub: Hub) -> String {
         let r = (hub.inspectRaw["repair"] as? [String: Any])?["result"] as? [String: Any] ?? [:]
@@ -473,11 +474,11 @@ final class InspectPage: PluginPage {
 final class HostworkPage: PluginPage {
     override var webPath: String { "/dash?v=host" }
 
-    override var cardIDs: [String] {
-        ["hostwork", "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent",
-         "hwprm", "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime",
-         "hwhour", "hwstrat", "hwindex"]
-    }
+    static let pageIDs = ["hostwork", "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent",
+                          "hwprm", "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime",
+                          "hwhour", "hwstrat", "hwindex"]
+
+    override var cardIDs: [String] { Self.pageIDs }
 
     override func summary(_ hub: Hub) -> String {
         let rows = hub.workstatRaw["rows"] as? [[String: Any]] ?? []
