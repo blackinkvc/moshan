@@ -122,8 +122,33 @@ class PluginPage: NSView, CardFitHost {
             grid.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -26),
         ])
         geoms = PluginLayout.load(pageKey)
+        // 「进程榜 ↗」这类卡内跳转：只有本页真有那张卡才动（同一张卡在工作台和
+        // 插件页都长一样，通知是全局的，别的页面不该跟着滚）
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(onJumpCard(_:)),
+            name: .moshanJumpCard, object: nil)
     }
     required init?(coder: NSCoder) { fatalError("no nib") }
+
+    /// 滚到某张卡。卡片可能还在建（`reload` 是异步的），所以落到下一轮 runloop
+    /// 再量位置；量不到就再来一次，最多几次。
+    @objc private func onJumpCard(_ n: Notification) {
+        guard let id = n.object as? String, ids.contains(id) else { return }
+        jump(to: id, tries: 6)
+    }
+
+    private func jump(to id: String, tries: Int) {
+        guard let box = grid.boxes[id] else {
+            guard tries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.jump(to: id, tries: tries - 1)
+            }
+            return
+        }
+        let r = box.convert(box.bounds, to: doc)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, r.minY - 14)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
 
     func reload() {
         guard !cardIDs.isEmpty else { return }

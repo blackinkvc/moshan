@@ -390,6 +390,79 @@ final class HwKpiGrid: NSView {
     }
 }
 
+/// 「这张卡里的东西在别处有完整版」—— 卡头上那颗跳转链接用。
+/// 由 `PluginPage` 收：只有当前这页真有那张卡时才滚过去（页面之间互不打扰）。
+extension Notification.Name {
+    static let moshanJumpCard = Notification.Name("moshan.jumpCard")
+}
+
+/// 卡头那排时间范围（今天 / 7 天 / 30 天 / 全部）。
+///
+/// 网页版是四个 `<button>`，点了 `/api/overview?range=` 重拉；原生这边同理 ——
+/// 点击只把 key 交给 `Hub.setOverviewRange`，重画由 `hub.onChange` 统一触发
+/// （跟 25 秒轮询走同一条路，不另开一套刷新）。
+/// 自绘而不是四个 NSButton：默认按钮的内边距会把 20px 高的胶囊撑成 26px，
+/// 整条卡头就得跟着变高。
+final class HwChips: NSView {
+    struct Seg { let key: String; let label: String }
+
+    var segs: [Seg] = []
+    var current: String = "7d" { didSet { needsDisplay = true } }
+    var onPick: ((String) -> Void)?
+    private let segW: CGFloat = 34
+    private let boxH: CGFloat = 20
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: CGFloat(segs.count) * segW + 2, height: boxH)
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !segs.isEmpty else { return }
+        let outer = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5,
+                                                     width: bounds.width - 1, height: boxH - 1),
+                                 xRadius: (boxH - 1) / 2, yRadius: (boxH - 1) / 2)
+        T.line.setStroke()
+        outer.lineWidth = 1
+        outer.stroke()
+        for (i, s) in segs.enumerated() {
+            let x = 0.5 + CGFloat(i) * segW
+            let on = s.key == current
+            if on {
+                NSGraphicsContext.saveGraphicsState()
+                outer.addClip()
+                T.priSoft.setFill()
+                NSBezierPath(rect: NSRect(x: x, y: 0.5, width: segW, height: boxH - 1)).fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            if i > 0 {
+                T.line.setStroke()
+                let p = NSBezierPath()
+                p.lineWidth = 1
+                p.move(to: NSPoint(x: x, y: 4))
+                p.line(to: NSPoint(x: x, y: boxH - 5))
+                p.stroke()
+            }
+            let ss = NSAttributedString(string: s.label, attributes: [
+                .font: T.font(9.5, on ? .semibold : .regular),
+                .foregroundColor: on ? T.pri : T.text3,
+            ])
+            let w = ss.size().width
+            ss.draw(at: NSPoint(x: x + (segW - w) / 2, y: (boxH - 12) / 2))
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let x = convert(event.locationInWindow, from: nil).x
+        let i = Int(x / segW)
+        guard i >= 0, i < segs.count, segs[i].key != current else { return }
+        current = segs[i].key
+        onPick?(segs[i].key)
+    }
+}
+
 /// 机器走势：磁盘 / 内存两条线，固定 0–100 纵轴。
 /// 网页版这张图有完整刻度，原生格子矮（46px 画区），只画 0 / 50 / 100 三条
 /// 参考线 + 首尾时间，读得出「趋势和量级」就够 —— 精确值在图例上。
@@ -579,17 +652,31 @@ func makeHwKpiCard(_ hub: Hub) -> NSView {
         return (0..<30).map { raw[min(raw.count - 1, Int(Double($0) * step))] }
     }
 
-    // 卡头右侧：「10 核 · 读于 00:05」—— 网页版把「这份读数是什么时候的」写在
-    // 核数后面，不然 25 秒之后看这屏已经不知道是不是实时的。
+    // 卡头右侧：时间范围 + 「10 核 · 读于 00:05」—— 网页版把「这份读数是什么时候的」
+    // 写在核数后面，不然 25 秒之后看这屏已经不知道是不是实时的。
     let now = cjS(hub.overviewRaw, "now")
     let hhmm = now.count >= 16 ? String(now.dropFirst(11).prefix(5)) : ""
     var head: [String] = []
     if cpus > 0 { head.append("\(cpus) 核") }
     if !hhmm.isEmpty { head.append("读于 \(hhmm)") }
 
-    let (panel, body) = cardShell("这台机器", icon: "desktopcomputer",
-                                  trailing: tx(head.joined(separator: " · "), size: 10.5,
-                                               color: T.text3, mono: true))
+    // 时间范围是要真用的：服务端的 series 天数跟着它走（今天=1 天、7/30 天、全部），
+    // 以前原生写死 `range=1d` 谁也没法改。
+    let chips = HwChips()
+    chips.segs = [.init(key: "today", label: "今天"), .init(key: "7d", label: "7 天"),
+                  .init(key: "30d", label: "30 天"), .init(key: "all", label: "全部")]
+    chips.current = hub.overviewRange
+    chips.onPick = { [weak hub] k in hub?.setOverviewRange(k) }
+
+    // 「进程榜 ↗」：巡检页第 10 张就是它，点了滚过去（跨页也能用，收不到就当没点）
+    let proc = BlockButton("进程榜 ↗", size: 10.5) {
+        NotificationCenter.default.post(name: .moshanJumpCard, object: "hwproc")
+    }
+    proc.contentTintColor = T.text3
+
+    let trail = hstack([chips, proc, tx(head.joined(separator: " · "), size: 10.5,
+                                        color: T.text3, mono: true)], spacing: 9)
+    let (panel, body) = cardShell("这台机器", icon: "desktopcomputer", trailing: trail)
     guard !m.isEmpty else {
         body.addArrangedSubview(mEmpty("没读到机器状态（/api/overview 无响应）"))
         return panel

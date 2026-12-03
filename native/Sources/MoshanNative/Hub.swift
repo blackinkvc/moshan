@@ -163,16 +163,37 @@ final class Hub {
         onChange?()
 
         // 慢的那一路：回来了再补一次重画，不挡上面任何东西
-        if let d = await loadRaw("/api/overview", query: ["range": "1d"]) {
-            overviewRaw = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
-            // 注意：这里的 JSONDecoder 必须自己带 `convertFromSnakeCase` ——
-            // `api.get` 里那一层是做在方法里的，直接 new 一个 decoder 不带，
-            // 解出来全是 nil（卡片上就是 CPU 0%、内存 0.0/0G）。
-            let dec = JSONDecoder()
-            dec.keyDecodingStrategy = .convertFromSnakeCase
-            if let ov = try? dec.decode(OverviewPayload.self, from: d) { overview = ov }
-            onChange?()
-        }
+        await reloadOverview()
+    }
+
+    /// 机器指标卡头上那排时间范围（今天 / 7 天 / 30 天 / 全部）。
+    ///
+    /// 服务端 `overview(ctx, range_key, …)` 是真吃这个参数的：
+    /// `series_days` = 对应的天数，`machine::snapshots` 只吐这么多天的快照点。
+    /// 以前这里写死 `range=1d`（不匹配任何 key，服务端落回 7 天），
+    /// 所以换范围这件事在原生上一直是「点了没反应」—— 现在存一份，
+    /// 用户在卡头上点的档位跨重启也留着。
+    private(set) var overviewRange: String =
+        UserDefaults.standard.string(forKey: "moshan.ovrange") ?? "7d"
+
+    /// 换范围：存下来 → 只重拉 overview 这一路（2–5 秒，不牵扯别的接口）。
+    func setOverviewRange(_ key: String) {
+        guard ["today", "7d", "30d", "all"].contains(key), key != overviewRange else { return }
+        overviewRange = key
+        UserDefaults.standard.set(key, forKey: "moshan.ovrange")
+        Task { await reloadOverview() }
+    }
+
+    private func reloadOverview() async {
+        guard let d = await loadRaw("/api/overview", query: ["range": overviewRange]) else { return }
+        overviewRaw = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+        // 注意：这里的 JSONDecoder 必须自己带 `convertFromSnakeCase` ——
+        // `api.get` 里那一层是做在方法里的，直接 new 一个 decoder 不带，
+        // 解出来全是 nil（卡片上就是 CPU 0%、内存 0.0/0G）。
+        let dec = JSONDecoder()
+        dec.keyDecodingStrategy = .convertFromSnakeCase
+        if let ov = try? dec.decode(OverviewPayload.self, from: d) { overview = ov }
+        onChange?()
     }
 
     /// 插件页专用的三路：`/api/pulse`（节奏）、`/api/workstat`（账本）、

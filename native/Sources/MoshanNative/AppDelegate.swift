@@ -283,6 +283,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 自测：卡内跳转（`MOSHAN_JUMP=hwproc`）—— 模拟点「进程榜 ↗」，
+        // 验「通知 → 页面滚到那张卡」。合成鼠标在这台机器上发不出事件。
+        if let j = ProcessInfo.processInfo.environment["MOSHAN_JUMP"], !j.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 11.0) {
+                NotificationCenter.default.post(name: .moshanJumpCard, object: j)
+            }
+        }
+
         // 插件页的「卡片大小」：合成点击点不到顶栏那颗按钮，用环境变量直接进调整模式，
         // 好截图验收（`MOSHAN_ADJUST=1` 进模式，`MOSHAN_DRAG=1` 再把第一张拖成半宽）。
         if let adj = ProcessInfo.processInfo.environment["MOSHAN_ADJUST"], !adj.isEmpty {
