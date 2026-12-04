@@ -134,10 +134,12 @@ final class Hub {
         // 表现就是「窗口出来了，插件半天不出现」。
         async let d: DashSnapshot? = load("/api/dash", DashSnapshot.self)
         async let a: AppsPayload? = load("/api/apps", AppsPayload.self)
-        async let f: FlowPayload? = load("/api/flow", FlowPayload.self)
+        async let f: FlowPayload? = load("/api/flow", FlowPayload.self,
+                                        query: Self.flowMonth.isEmpty ? [:] : ["month": Self.flowMonth])
         async let n: Data? = loadRaw("/api/notes")
         async let l: LedgerPayload? = load("/api/ledger", LedgerPayload.self)
-        async let b: BriefPayload? = load("/api/brief", BriefPayload.self)
+        async let b: BriefPayload? = load("/api/brief", BriefPayload.self,
+                                          query: Self.briefDay.isEmpty ? [:] : ["day": Self.briefDay])
         async let pl: PlanPayload? = load("/api/plan", PlanPayload.self)
 
         let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV) = await (d, a, f, n, l, b, pl)
@@ -303,6 +305,106 @@ final class Hub {
         rows[i]["done"] = !(rows[i]["done"] as? Bool ?? false)
         notesRaw["events"] = rows
         await pushNotes()
+    }
+
+    /// 加一条行程（行程卡下面的输入框）。日期默认今天、时间可空 —— 跟网页版
+    /// 「加一条行程」那一行等价：一句话 + 日期就够了，详细的再点侧栏改。
+    func addEvent(_ title: String, date: String, time: String?) async {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var rows = notesRaw["events"] as? [[String: Any]] ?? []
+        rows.append([
+            "id": "ev" + String(Int(Date().timeIntervalSince1970 * 1000)),
+            "title": t,
+            "date": date,
+            "time": time ?? "",
+            "place": "",
+            "done": false
+        ])
+        notesRaw["events"] = rows
+        await pushNotes()
+    }
+
+    /// 记一条备忘。放在卡里直接写，不用去侧栏。
+    func addMemo(_ text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var rows = notesRaw["memo"] as? [[String: Any]] ?? []
+        let df = DateFormatter(); df.dateFormat = "MM-dd HH:mm"
+        rows.insert([
+            "id": "me" + String(Int(Date().timeIntervalSince1970 * 1000)),
+            "text": t,
+            "at": df.string(from: Date())
+        ], at: 0)
+        notesRaw["memo"] = rows
+        await pushNotes()
+    }
+
+    // MARK: - 卡内筛选（换月 / 换日）
+
+    /// 工作流水选中的月份（空 = 最新那个月）。放静态是因为卡片会被整片重建，
+    /// 实例上的状态一次刷新就没了 —— 用户点了 11 月，下一轮刷新不能自己跳回 12 月。
+    static var flowMonth: String = ""
+    /// 工作流水的分类筛选（all / open / 项目名）
+    static var flowCat: String = "all"
+    /// 每日简报选中的那一天
+    static var briefDay: String = ""
+    /// 「展开」状态也同理：工作流水的项目 / 简报的段落，键是 卡id|项id
+    static var expanded: Set<String> = []
+
+    /// 卡片内部改了状态（筛选、展开）后重画一次，不重新拉接口
+    func rerender() { onChange?() }
+
+    /// 勾一条流水（网页版 `fwToggle`）：`done: false → true`。
+    /// 只认明确标了未完成的条目，`done == nil` 的点一下才变成 true。
+    func toggleFlow(_ item: FlowPayload.FlowItem) async {
+        let next = !(item.done == true)
+        do {
+            try await api.post("/api/flow", json: ["id": item.id, "done": next])
+            var days = flow?.days ?? []
+            for i in days.indices {
+                guard var items = days[i].items,
+                      let j = items.firstIndex(where: { $0.id == item.id }) else { continue }
+                items[j].done = next
+                days[i].items = items
+            }
+            if var f = flow {
+                f.days = days
+                var c = f.counts
+                let delta = next ? -1 : 1
+                let before = c?.open ?? 0
+                c?.open = max(0, before + delta)
+                f.counts = c
+                flow = f
+            }
+            onChange?()
+        } catch {
+            errorText = "勾选没保存上：\(error.localizedDescription)"
+            onChange?()
+        }
+    }
+
+    func selectFlowMonth(_ m: String) async {
+        guard m != Self.flowMonth else { return }
+        Self.flowMonth = m
+        if let f = await load("/api/flow", FlowPayload.self, query: ["month": m]) {
+            flow = f
+        }
+        onChange?()
+    }
+
+    func selectBriefDay(_ d: String) async {
+        guard d != Self.briefDay else { return }
+        Self.briefDay = d
+        if let b = await load("/api/brief", BriefPayload.self, query: ["day": d]) {
+            brief = b
+        }
+        onChange?()
+    }
+
+    func toggleExpanded(_ key: String) {
+        if Self.expanded.contains(key) { Self.expanded.remove(key) } else { Self.expanded.insert(key) }
+        onChange?()
     }
 
     private func pushNotes() async {

@@ -52,21 +52,23 @@ enum CardH {
 enum CardRows {
     static let table: [String: Int] = [
         // —— 工作台 ——（对着网页版 448×488 这种比例定的，不再一律 4 格）
-        "pocketwork": 6, "hostwork": 7, "flowlog": 6,
-        "moon": 6, "brief": 4, "aiplan": 4,
-        "transfer": 4, "todo": 4, "event": 3, "diary": 4,
-        "ledger": 5, "memo": 4, "collect": 6, "read": 5,
+        "pocketwork": 6, "hostwork": 7, "flowlog": 7,
+        "moon": 6, "brief": 5, "aiplan": 5,
+        "transfer": 5, "todo": 4, "event": 4, "diary": 4,
+        "ledger": 5, "memo": 5, "collect": 6, "read": 5,
         "ops": 5, "svcgrid": 5, "trends": 5, "media": 4,
         "llmcost": 4, "apps": 4,
         // —— 巡检 ——（插件页会按内容自动量，这里只是下限）
-        "hwkpi": 6, "mspec": 7, "diskbrowse": 8, "inspLog": 7,
-        "sysmap": 8, "fdocs": 5, "storm": 5, "hwproc": 8,
-        "hwmemday": 6, "lifecyc": 8,
+        // 插件页是**整行宽**（865）布局，内容比工作台的 418 宽矮一半 ——
+        // 高度按这个宽度定，否则底下空一大片（2026-12-04 对着截图一格一格调过）。
+        "hwkpi": 5, "mspec": 4, "diskbrowse": 4, "inspLog": 4,
+        "sysmap": 5, "fdocs": 4, "storm": 4, "hwproc": 4,
+        "hwmemday": 5, "lifecyc": 6,
         // —— Agent 监控 ——
-        "hwtask": 9, "hwtok": 7, "hwbill": 6, "hwptok": 4,
-        "hwpsec": 6, "hwagent": 6, "hwprm": 6, "hwphr": 6,
-        "hwlink": 6, "hwcal": 6, "hwhod": 6, "hwscreen": 6,
-        "hwtime": 6, "hwhour": 6, "hwstrat": 6, "hwindex": 6,
+        "hwtask": 9, "hwtok": 4, "hwbill": 4, "hwptok": 4,
+        "hwpsec": 5, "hwagent": 5, "hwprm": 5, "hwphr": 5,
+        "hwlink": 5, "hwcal": 6, "hwhod": 5, "hwscreen": 5,
+        "hwtime": 5, "hwhour": 5, "hwstrat": 5, "hwindex": 5,
     ]
     static let fallback = 5
 
@@ -346,7 +348,20 @@ final class BoardStore {
 enum PluginLayout {
     static func key(_ page: String) -> String { "moshan.pluginGeom.\(page)" }
 
+    /// 版面版本。改动默认行数表（`CardRows.table`）时 +1 ——
+    /// 老存档里那批「2 行 / 3 行」的小高度会把新表顶掉，卡里的正文就又被切了。
+    /// 每次升版把三个插件页的存档清一次，下次进来按新表重排。
+    private static let version = 4
+    private static let vkey = "moshan.pluginGeomV"
+
     static func load(_ page: String) -> [String: CardGeom] {
+        let seen = UserDefaults.standard.integer(forKey: vkey)
+        if seen < version {
+            for p in ["InspectPage", "HostworkPage", "DevicesPage"] {
+                UserDefaults.standard.removeObject(forKey: key(p))
+            }
+            UserDefaults.standard.set(version, forKey: vkey)
+        }
         let raw = UserDefaults.standard.dictionary(forKey: key(page)) as? [String: String] ?? [:]
         var out: [String: CardGeom] = [:]
         for (id, s) in raw {

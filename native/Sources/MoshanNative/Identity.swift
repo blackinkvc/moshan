@@ -52,18 +52,6 @@ enum Who {
         (["趋势", "trends"],          Ink(l: 0xb0642a, d: 0xe89b62)),
         (["关注", "follow"],          Ink(l: 0x8a5a3c, d: 0xd3a184)),
         (["传输", "transfer"],        Ink(l: 0x0d7f9c, d: 0x5cc8e8)),
-        // ---- 中台插件（工作流水 / 分组统计里的标签色）----
-        (["看图", "gallery"],         Ink(l: 0x1b7fdd, d: 0x74b9ff)),
-        (["阅读", "reader"],          Ink(l: 0x7752c4, d: 0xb197fc)),
-        (["影音", "media"],           Ink(l: 0xa8761c, d: 0xe8b45c)),
-        (["巡检", "inspect"],         Ink(l: 0x2f6f4e, d: 0x74c69d)),
-        (["设备", "devices"],         Ink(l: 0x4a72a8, d: 0x8fb4e0)),
-        (["虫巢", "nest"],            Ink(l: 0xbf4a6b, d: 0xf58fab)),
-        (["评审", "review"],          Ink(l: 0x4a54c8, d: 0x9aa0f5)),
-        (["算价", "llmcost"],         Ink(l: 0x0e7c86, d: 0x5fd6de)),
-        (["趋势", "trends"],          Ink(l: 0xb0642a, d: 0xe89b62)),
-        (["关注", "follow"],          Ink(l: 0x8a5a3c, d: 0xd3a184)),
-        (["传输", "transfer"],        Ink(l: 0x0d7f9c, d: 0x5cc8e8)),
         (["墨山", "moshan"],          Ink(l: 0x4f46e5, d: 0xa49dfb)),
         // ---- 模型 ----
         (["deepseek", "ds-"],        Ink(l: 0x3a5bd0, d: 0x8aa0ff)),
@@ -137,6 +125,71 @@ enum Who {
     static func text(_ raw: String) -> NSColor {
         let c = color(raw)
         return blend(c, T.text, 0.42)
+    }
+
+    /// 徽标上的两三个字。网页版 `idBadge` 是「品牌首字」：WorkBuddy 给 WB、
+    /// TRAE 给 TRA、pocket 给 pk、手记给「手」—— 原生照同一套，
+    /// 这样同一行左右两边的头像看起来才是同一个东西。
+    static func initials(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "?" }
+        let low = s.lowercased()
+        if low.contains("workbuddy") { return "WB" }
+        if low.contains("trae") { return "TR" }
+        if low.contains("cherry") { return "CH" }
+        if low.contains("cursor") { return "CU" }
+        if low.contains("claude") { return "CL" }
+        if low.contains("pocket") || s.contains("口袋") { return "pk" }
+        if s.contains("手记") { return "手" }
+        if low.contains("deepseek") { return "DS" }
+        if low.contains("qwen") || s.contains("通义") { return "QW" }
+        if low.contains("glm") || s.contains("智谱") { return "GL" }
+        if low.contains("hunyuan") || s.contains("混元") { return "HY" }
+        if low.contains("kimi") { return "KM" }
+        if low.contains("gpt") || low.contains("openai") { return "GP" }
+        // 中文取首字，英文取前两个字母（大写）
+        if let first = s.first, first.unicodeScalars.first.map({ $0.value > 0x2E80 }) == true {
+            return String(first)
+        }
+        let letters = s.prefix(2).uppercased()
+        return letters.isEmpty ? "?" : letters
+    }
+
+    /// 模型短名（网页版 `whShortModel`）：`DeepSeek-V4.1-Flash` → `DS-4.1`。
+    /// 半宽卡里 126pt 装不下全名，短名 + 悬停看全名（原生这边用 toolTip）。
+    static func shortModel(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        let low = s.lowercased()
+        func num(_ pattern: String) -> String {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return "" }
+            let ns = s as NSString
+            guard let m = re.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)),
+                  m.numberOfRanges > 1 else { return "" }
+            return ns.substring(with: m.range(at: 1))
+        }
+        if low.contains("deepseek") {
+            let v = num("(\\d+(?:\\.\\d+)?)")
+            return "DS" + (v.isEmpty ? "" : "-" + v)
+        }
+        if low.contains("hunyuan") || low.hasPrefix("hy") {
+            let v = num("(\\d+)")
+            let tail = low.contains("free") ? " Free" : (low.contains("flash") ? " Flash" : "")
+            return "HY" + v + tail
+        }
+        if low.hasPrefix("glm") {
+            let v = num("(\\d+(?:\\.\\d+)?)")
+            return "GLM" + (v.isEmpty ? "" : " " + v) + (low.contains("flash") ? " Flash" : "")
+        }
+        if low.hasPrefix("claude") {
+            let v = num("(\\d+(?:\\.\\d+)?)")
+            return "Claude" + (v.isEmpty ? "" : " " + v)
+        }
+        if low.hasPrefix("qwen") || low.contains("qwen") {
+            let v = num("qwen[^0-9]*(\\d+(?:\\.\\d+)?)")
+            return "QW" + (v.isEmpty ? "" : "-" + v)
+        }
+        return s.count > 12 ? String(s.prefix(11)) + "…" : s
     }
 
     private static func pick(_ i: Ink) -> NSColor {

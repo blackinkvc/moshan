@@ -210,6 +210,9 @@ final class HeatGrid: NSView {
 final class HourBars: NSView {
     /// (标签, 值)
     var values: [(String, Double)] = []
+    /// 第二序列（「叠一起」视图用）：跟 `values` 同长度，堆在同一根柱上
+    var second: [(String, Double)] = []
+    var secondTint: NSColor = T.ok
     var tint: NSColor = T.pri
     var showLabels = true
     var height: CGFloat = 78
@@ -230,12 +233,23 @@ final class HourBars: NSView {
         T.line.setFill()
         NSRect(x: 0, y: base - 0.5, width: bounds.width, height: 1).fill()
         let every = max(1, Int(ceil(Double(n) / 6.0)))
+        // 两序列时按「总高 = 第一段 + 第二段」归一，柱子从上往下堆：
+        // 上面是 AI，下面是「我在干」，两者共用一根柱才看得出「这段是谁在忙」。
+        let stackedMax = second.isEmpty ? maxV
+            : max(maxV, (0..<n).map { (values[$0].1) + (second[$0].1) }.max() ?? maxV)
         for (i, it) in values.enumerated() {
             let x = step * CGFloat(i) + (step - w) / 2
             if it.1 > 0 {
-                let h = CGFloat(it.1 / maxV) * max(1, base - 4)
+                let h = CGFloat(it.1 / stackedMax) * max(1, base - 4)
                 let r = NSRect(x: x, y: base - max(h, 2), width: w, height: max(h, 2))
                 tint.withAlphaComponent(0.88).setFill()
+                NSBezierPath(roundedRect: r, xRadius: min(3, w / 2), yRadius: min(3, w / 2)).fill()
+            }
+            if !second.isEmpty, i < second.count, second[i].1 > 0 {
+                let h1 = CGFloat(it.1 / stackedMax) * max(1, base - 4)
+                let h2 = CGFloat(second[i].1 / stackedMax) * max(1, base - 4)
+                let r = NSRect(x: x, y: base - max(h1, 0) - max(h2, 2), width: w, height: max(h2, 2))
+                secondTint.withAlphaComponent(0.85).setFill()
                 NSBezierPath(roundedRect: r, xRadius: min(3, w / 2), yRadius: min(3, w / 2)).fill()
             }
             if showLabels, i % every == 0 {
@@ -943,7 +957,7 @@ func makeDiskBrowseCard(_ hub: Hub) -> NSView {
     let main = cjD(m["disk"])
     let extra = cjA(m["extra_disks"])
     let d = hub.dash?.disk
-    let (panel, body) = cardShell("磁盘文件", icon: "internaldrive",
+    let (panel, body) = cardShell("磁盘容量", icon: "internaldrive",
                                   trailing: tx(d?.freeH.map { "可用 \($0)" } ?? "", size: 10.5,
                                                color: T.text3, mono: true))
 
@@ -953,27 +967,53 @@ func makeDiskBrowseCard(_ hub: Hub) -> NSView {
     }
     func tone(_ v: Double) -> NSColor { v >= 92 ? T.bad : (v >= 85 ? T.warn : T.accent) }
 
+    // 一个卷 = 「名字 ……… 75% · 172/228G」+ 一条容量条
+    func volRow(_ name: String, pct: Double, sub: String) -> [NSView] {
+        [mLine(name, right: String(format: "%.0f%% · ", pct) + sub,
+               tone: pct >= 90 ? T.warn : T.text),
+         BarView(value: pct / 100, tint: tone(pct))]
+    }
+
+    // 名字改成「磁盘容量」：这里只画容量，不做文件浏览 —— 原来叫「磁盘文件」，
+    // 人家点进来以为是能翻目录的。所有卷（含 4 个 1G 以上的安装盘）全列，
+    // 两栏摆开，不再用一句「另有 N 个没列」糊过去。
+    let vols = extra.filter { cjN($0, "total_gb") >= 1 }
+    var left: [NSView] = [], right: [NSView] = []
     if !main.isEmpty {
         let pct = cjN(main, "disk_pct")
-        body.addArrangedSubview(mLine("系统盘",
-                                      right: String(format: "%.0f%% · %.0f/%.0fG",
-                                                    pct, cjN(main, "used_gb"), cjN(main, "total_gb"))))
-        body.addArrangedSubview(BarView(value: pct / 100, tint: tone(pct)))
+        left += volRow("系统盘", pct: pct,
+                       sub: String(format: "%.0f/%.0fG", cjN(main, "used_gb"), cjN(main, "total_gb")))
     }
-    // 只列像样的卷：挂载点那些 0.1G 的 dmg 安装盘不算
-    let vols = extra.filter { cjN($0, "total_gb") >= 1 }
-    for v in vols {
-        let pct = cjN(v, "disk_pct")
-        let name = cjS(v, "name", cjS(v, "mount"))
-        let free = cjN(v, "free_gb")
-        body.addArrangedSubview(hairline())
-        body.addArrangedSubview(mLine(name, right: String(format: "%.0f%% · 可用 %.0fG", pct, free),
-                                      tone: pct >= 90 ? T.warn : T.text))
-        body.addArrangedSubview(BarView(value: pct / 100, tint: tone(pct)))
+    if vols.count <= 3 {
+        for v in vols {
+            left += volRow(cjS(v, "name", cjS(v, "mount")), pct: cjN(v, "disk_pct"),
+                           sub: String(format: "可用 %.0fG", cjN(v, "free_gb")))
+        }
+    } else {
+        let half = (vols.count + 1) / 2
+        for v in vols.prefix(half) {
+            left += volRow(cjS(v, "name", cjS(v, "mount")), pct: cjN(v, "disk_pct"),
+                           sub: String(format: "可用 %.0fG", cjN(v, "free_gb")))
+        }
+        for v in vols.dropFirst(half) {
+            right += volRow(cjS(v, "name", cjS(v, "mount")), pct: cjN(v, "disk_pct"),
+                            sub: String(format: "可用 %.0fG", cjN(v, "free_gb")))
+        }
     }
-    if vols.count < extra.count {
-        body.addArrangedSubview(tx("另有 \(extra.count - vols.count) 个安装盘 / 小卷没列", size: 10, color: T.text3))
+    if right.isEmpty {
+        for v in left { body.addArrangedSubview(v) }
+    } else {
+        let l = VStackFill(left, spacing: 4)
+        let r = VStackFill(right, spacing: 4)
+        let row = hstack([l, r], spacing: 26, align: .top)
+        row.distribution = .fillEqually
+        body.addArrangedSubview(row)
     }
+    let small = extra.count - vols.count
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(tx(small > 0
+        ? "\(vols.count) 个卷在列 · 另有 \(small) 个 dmg 安装盘（<1G，不算进来）"
+        : "\(vols.count) 个卷在列 · 容量按 APFS 卷算", size: 10, color: T.text3))
     return panel
 }
 
@@ -1500,6 +1540,26 @@ final class PulseLine: NSView {
         let dot = NSBezierPath(ovalIn: NSRect(x: d.x - 2.4, y: d.y - 2.4, width: 4.8, height: 4.8))
         tint.setFill()
         dot.fill()
+        // 纵轴刻度：贴数据窗口的时候，「线在中间」到底是多少必须写出来 ——
+        // 否则读者只能去脚注里找那个 66–76。三条（高 / 中 / 低）压在右侧，
+        // 低透明不抢线；`fit == false` 时只有 0 和顶，不必画。
+        if fit {
+            let ta: [NSAttributedString.Key: Any] = [
+                .font: T.mono(8, .regular), .foregroundColor: T.text3.withAlphaComponent(0.9)
+            ]
+            for k in [1.0, 0.5, 0.0] {
+                let v = lo + (hi - lo) * k
+                let y = base - CGFloat(k) * (base - 6)
+                if k > 0 {
+                    T.line.withAlphaComponent(0.5).setFill()
+                    NSRect(x: 0, y: y - 0.25, width: bounds.width, height: 0.5).fill()
+                }
+                let s = String(format: "%.0f", v) as NSString
+                let w = s.size(withAttributes: ta).width
+                s.draw(at: NSPoint(x: bounds.width - w - 1, y: min(base - 10, max(0, y - 9))),
+                       withAttributes: ta)
+            }
+        }
         // 首尾标签
         let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
         NSAttributedString(string: values[0].0, attributes: attr).draw(at: NSPoint(x: 0, y: base + 1))
@@ -2804,29 +2864,44 @@ func makeHwCalCard(_ hub: Hub) -> NSView {
 @MainActor
 func makeHwHodCard(_ hub: Hub) -> NSView {
     let hours = cjA(hub.workstatRaw["hours_win"])
-    let (panel, body) = cardShell("分小时", icon: "chart.bar.xaxis",
-                                  trailing: tx("24 小时", size: 10.5, color: T.text3, mono: true),
-                                  legend: MLegend("分小时", [
-                                      "把整窗每天的 24 小时叠在一起：这个钟点我通常在干什么。",
-                                      "上下两张分开画：上面是 AI 在干活的分钟数，下面是**我**在敲键盘的分钟数。"
-                                      + "两条一起看才知道是「我一直在催它」还是「它在跑、我在等」。",
-                                  ], swatches: [("AI 在干", T.pri), ("我在干", T.ok)]))
-    guard !hours.isEmpty else {
-        body.addArrangedSubview(mEmpty("还没有分时账"))
-        return panel
+    let legend = MLegend("分小时", [
+        "把整窗每天的 24 小时叠在一起：这个钟点我通常在干什么。",
+        "「分开」是上下两张：上面 AI 在干活的分钟数，下面**我**在敲键盘的分钟数；"
+        + "「叠一起」把它们摞成一根柱，看的是这个钟点总共忙了多久、其中多少是 AI。",
+    ], swatches: [("AI 在干", T.pri), ("我在干", T.ok)])
+    // 用户要「一个卡片两个视图」：默认还是分开（信息最全），切过去是原来那种
+    // 一根柱的整体感 —— 两个视图共用同一份 hours，切换不重拉接口。
+    return mSwitchCard("分小时", icon: "chart.bar.xaxis", legend: legend, key: "hwhod",
+                       chips: [("split", "分开"), ("one", "叠一起")]) { view in
+        guard !hours.isEmpty else { return ("", [mEmpty("还没有分时账")]) }
+        let aiVals = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "ai") / 60) }
+        let huVals = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "human") / 60) }
+        let total = aiVals.reduce(0.0) { $0 + $1.1 }
+        let human = huVals.reduce(0.0) { $0 + $1.1 }
+        if view == "one" {
+            let bar = HourBars()
+            bar.values = aiVals
+            bar.second = huVals
+            bar.secondTint = T.ok
+            bar.height = 118
+            let lead = hstack([dotView(T.pri, size: 6), tx("AI 在干", size: 9.5, color: T.text3),
+                               spacer(),
+                               dotView(T.ok, size: 6), tx("我在干", size: 9.5, color: T.text3)],
+                              spacing: 5)
+            return ("AI \(Int(total)) 分 · 我 \(Int(human)) 分", [lead, bar])
+        }
+        let ai = HourBars()
+        ai.values = aiVals
+        ai.height = 58
+        let hu = HourBars()
+        hu.values = huVals
+        hu.tint = T.ok
+        hu.height = 58
+        return ("AI \(Int(total)) 分 · 我 \(Int(human)) 分", [
+            tx("AI 在干（分钟）", size: 10, color: T.text3), ai,
+            tx("我在干（分钟）", size: 10, color: T.text3), hu
+        ])
     }
-    let ai = HourBars()
-    ai.values = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "ai") / 60) }
-    ai.height = 58
-    body.addArrangedSubview(tx("AI 在干（分钟）", size: 10, color: T.text3))
-    body.addArrangedSubview(ai)
-    let hu = HourBars()
-    hu.values = hours.enumerated().map { (String(format: "%02d", $0.offset), cjN($0.element, "human") / 60) }
-    hu.tint = T.ok
-    hu.height = 58
-    body.addArrangedSubview(tx("我在干（分钟）", size: 10, color: T.text3))
-    body.addArrangedSubview(hu)
-    return panel
 }
 
 /// 屏幕时间：哪个应用占了多少

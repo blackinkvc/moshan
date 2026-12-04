@@ -1,4 +1,5 @@
 import AppKit
+import ObjectiveC
 
 /// 卡内「栏目」构件（2026-12-04）。
 ///
@@ -178,6 +179,78 @@ func chipView(_ text: String, tone: NSColor, on: Bool) -> NSView {
     ])
     box.setContentHuggingPriority(.required, for: .horizontal)
     box.setContentCompressionResistancePriority(.required, for: .horizontal)
+    return box
+}
+
+// MARK: - 输入行（卡内直接写一条）
+
+/// 卡片底部的输入行：圆角输入框 + 一颗主色小按钮。
+///
+/// 网页版的「行程 / 备忘 / 传输」卡里都能直接写一条，原生原来只有列表 ——
+/// 想加东西得点开侧栏。这里补一个够用的输入行：回车或点按钮都提交，
+/// 提交后自己清空。
+@MainActor
+func inputRow(placeholder: String, action: String,
+              onSubmit: @escaping (String) -> Void) -> NSView {
+    let box = NSView()
+    box.wantsLayer = true
+    box.layer?.backgroundColor = T.card2.cgColor
+    box.layer?.cornerRadius = 8
+    box.layer?.borderWidth = 0.5
+    box.layer?.borderColor = T.line.cgColor
+    box.translatesAutoresizingMaskIntoConstraints = false
+
+    let field = NSTextField()
+    field.placeholderString = placeholder
+    field.isBordered = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.font = T.font(11)
+    field.textColor = T.text
+    field.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(field)
+
+    let btn = NSButton(title: action, target: nil, action: nil)
+    btn.bezelStyle = .inline
+    btn.isBordered = false
+    btn.wantsLayer = true
+    btn.layer?.backgroundColor = T.accent.cgColor
+    btn.layer?.cornerRadius = 6
+    btn.attributedTitle = NSAttributedString(string: action, attributes: [
+        .font: T.font(10.5, .semibold), .foregroundColor: NSColor.white
+    ])
+    btn.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(btn)
+
+    // 回车提交：NSTextField 的 action 就是回车触发的
+    final class Sink: NSObject {
+        var fire: (() -> Void)?
+        @objc func go() { fire?() }
+    }
+    let sink = Sink()
+    sink.fire = {
+        let t = field.stringValue
+        guard !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        field.stringValue = ""
+        onSubmit(t)
+    }
+    field.target = sink
+    field.action = #selector(Sink.go)
+    btn.target = sink
+    btn.action = #selector(Sink.go)
+    // sink 得活着：挂到按钮上（NSButton 的 target 是 weak，这里借用关联对象）
+    objc_setAssociatedObject(btn, "moshan.inputSink", sink, .OBJC_ASSOCIATION_RETAIN)
+
+    NSLayoutConstraint.activate([
+        box.heightAnchor.constraint(equalToConstant: 30),
+        field.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 9),
+        field.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        field.trailingAnchor.constraint(equalTo: btn.leadingAnchor, constant: -6),
+        btn.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -4),
+        btn.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        btn.widthAnchor.constraint(equalToConstant: 44),
+        btn.heightAnchor.constraint(equalToConstant: 22),
+    ])
     return box
 }
 

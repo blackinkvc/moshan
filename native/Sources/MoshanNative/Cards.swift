@@ -142,12 +142,20 @@ private func makeEventCard(_ hub: Hub) -> NSView {
     let (panel, body) = cardShell("行程", icon: CardCatalog.icon("event"),
                                   trailing: tx(hub.dash?.today ?? "", size: 10, color: T.tx3, mono: true))
     let list = hub.todayEvents
+    // 跟网页版一样，卡里能直接加一条（网页那边是「一句话 + 日期 + 时间 + 加」）。
+    // 这一行必须在「空状态」之前 —— 今天没行程的时候正是最想加一条的时候。
+    let today = hub.dash?.today ?? ""
+    body.addArrangedSubview(inputRow(placeholder: "加一条行程，如「取快递 18:30 菜鸟驿站」",
+                                     action: "加") { text in
+        Task { await hub.addEvent(text, date: today, time: nil) }
+    })
     if list.isEmpty {
         body.addArrangedSubview(tx("今天没有行程", size: 11.5, color: T.tx3))
         body.addArrangedSubview(hairline())
         body.addArrangedSubview(footBar("一天里要去的地方会列在这", right: "0 项"))
         return panel
     }
+
     body.addArrangedSubview(groupHead("今天", "\(list.count) 项"))
     for ev in list {
         let row = RowView(height: 32)
@@ -171,25 +179,120 @@ private func makeEventCard(_ hub: Hub) -> NSView {
 @MainActor
 private func makeFlowCard(_ hub: Hub) -> NSView {
     let counts = hub.flow?.counts
-    let trailing = tx("\(counts?.items ?? 0) 条 · \(counts?.trips ?? 0) 行程",
+    let trailing = tx("\(counts?.items ?? 0) 条 · 未完成 \(counts?.open ?? 0)",
                       size: 10.5, color: T.tx3, mono: true)
     let (panel, body) = cardShell("工作流水", icon: CardCatalog.icon("flowlog"), trailing: trailing)
-    let days = Array((hub.flow?.days ?? []).suffix(3).reversed())
-    if days.isEmpty {
-        body.addArrangedSubview(tx("这个月还没有流水", size: 11.5, color: T.tx3))
+
+    let months = hub.flow?.months ?? []
+    let curMonth = hub.flow?.month ?? ""
+    if months.isEmpty && (hub.flow?.days ?? []).isEmpty {
+        body.addArrangedSubview(tx("还没导入流水", size: 11.5, color: T.tx3))
         return panel
     }
-    for (i, day) in days.enumerated() {
-        if i > 0 { body.addArrangedSubview(hairline()) }
-        let head = hstack([tx(String(day.date.suffix(5)), size: 11, weight: .semibold, color: T.tx2, mono: true),
-                           spacer(),
-                           tx("\((day.items ?? []).count)", size: 10.5, color: T.tx3, mono: true)], spacing: 6)
-        body.addArrangedSubview(head)
-        for it in (day.items ?? []).prefix(3) {
-            body.addArrangedSubview(tx("· " + it.text, size: 11.5, color: T.tx2))
+
+    // ① 月份筛选：九个月排不下，取当前月 + 往前三个月 + 往后一个
+    var picks: [String] = []
+    if let at = months.firstIndex(of: curMonth) {
+        for i in max(0, at - 1)...min(months.count - 1, at + 2) { picks.append(months[i]) }
+    } else {
+        picks = Array(months.prefix(4))
+    }
+    let monthChips = MChips(items: picks.map { m in
+        (m, String(m.suffix(2)) + "月")
+    }, current: curMonth)
+    monthChips.onPick = { k in Task { await hub.selectFlowMonth(k) } }
+    body.addArrangedSubview(monthChips)
+
+    // ② 分类筛选：全部 / 未完成 / 各项目（来自 kind == group 的那些行）
+    let days = hub.flow?.days ?? []
+    var byCat: [String: Int] = [:]
+    for d in days {
+        for it in d.items ?? [] where it.kind != "group" {
+            byCat[it.cat ?? "其他", default: 0] += 1
         }
     }
+    let open = counts?.open ?? 0
+    var catItems: [(String, String)] = [("all", "全部 \(counts?.items ?? 0)"),
+                                        ("open", "未完成 \(open)")]
+    // 项目多的月份（8 个项目）全排会挤成两行，取前五
+    for (k, v) in byCat.sorted(by: { $0.value > $1.value }).prefix(5) {
+        catItems.append((k, "\(k) \(v)"))
+    }
+    let catPick = MChips(items: catItems, current: Hub.flowCat,
+                         dots: Dictionary(uniqueKeysWithValues: catItems.dropFirst(2).map { ($0.0, Who.color($0.0)) }))
+    catPick.onPick = { k in
+        Hub.flowCat = k
+        hub.rerender()
+    }
+    body.addArrangedSubview(catPick)
+
+    // ③ 按天分组，每天画出项目名 + 条目（网页版：项目名一行、条目一行一个圈）
+    //    行数有上限：406 高的卡塞不下整月的流水，塞多了会被 NSStackView 压扁
+    //    （第一版就是这样：胶囊和分组头全被挤没，条目溢出卡底）。
+    var shown = 0
+    let budget = 7
+    let wantCat = Hub.flowCat
+    for day in days.suffix(2).reversed() {
+        guard shown < budget else { break }
+        var items = (day.items ?? []).filter { $0.kind != "group" }
+        if wantCat == "open" { items = items.filter { $0.done == false } }
+        else if wantCat != "all" { items = items.filter { ($0.cat ?? "") == wantCat } }
+        if items.isEmpty { continue }
+        body.addArrangedSubview(groupHead(flowDayLabel(day.date), "\(items.count) 条"))
+        // 项目名：取这一天里每个条目所属的项目，遇到换项目就插一行小标题
+        var lastCat = ""
+        for it in items.prefix(budget - shown) {
+            let cat = it.cat ?? "其他"
+            if cat != lastCat {
+                lastCat = cat
+                let head = hstack([
+                    tx("—", size: 10, color: T.tx3, mono: true),
+                    tx(cat, size: 10.5, weight: .medium, color: Who.text(cat)),
+                    tx(it.kind == "trip" ? "行程" : "", size: 9.5, color: T.tx3)
+                ], spacing: 5)
+                head.heightAnchor.constraint(equalToConstant: 16).isActive = true
+                body.addArrangedSubview(head)
+            }
+            shown += 1
+            let done = it.done == true
+            // 「未完成」才标黄（网页版 done === false 的条目是橙色）：
+            // done == nil 那些只是记录，不是欠账，保持灰字。
+            let late = it.done == false
+            let mark = iconView(done ? "checkmark.circle.fill" : "circle",
+                                size: 10.5, color: done ? T.ok : (late ? T.warn : T.tx3))
+            let t = tx(it.text, size: 11, color: done ? T.tx3 : (late ? T.warn : T.tx2), lines: 1)
+            let row = RowView(height: 20)
+            var lead: [NSView] = []
+            // level 2 = 项目下面的子条目，缩一格（网页版 `ml-2`）
+            if (it.level ?? 1) >= 2 {
+                let pad = NSView()
+                pad.translatesAutoresizingMaskIntoConstraints = false
+                pad.widthAnchor.constraint(equalToConstant: 14).isActive = true
+                lead.append(pad)
+            }
+            row.fill(lead + [mark, t], spacing: 6)
+            row.onClick = { Task { await hub.toggleFlow(it) } }
+            body.addArrangedSubview(row)
+        }
+    }
+    if shown == 0 {
+        body.addArrangedSubview(tx("这个筛选下没有条目", size: 11, color: T.tx3))
+    }
+
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("\(days.count) 天 · \(counts?.items ?? 0) 条 · \(counts?.trips ?? 0) 行程",
+                                    right: "展开整月 \(days.count) 天"))
     return panel
+}
+
+/// `2026-12-04` → `12-04 周五`
+private func flowDayLabel(_ date: String) -> String {
+    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+    guard let d = df.date(from: date) else { return date }
+    df.dateFormat = "MM-dd"
+    let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
+    let w = Calendar.current.component(.weekday, from: d)
+    return df.string(from: d) + " " + names[(w - 1) % 7]
 }
 
 // MARK: - 服务与磁盘
@@ -343,18 +446,24 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         }
         return sorted.prefix(8).map { h in
             var sub: [String] = []
-            if let md = (h.sources ?? []).first(where: { $0.kind == "ai" })?.name,
-               !md.isEmpty { sub.append(md) }
             if let det = h.detail, !det.isEmpty, det != h.task { sub.append(det) }
             let tok = h.tokens?.total ?? 0
             if tok > 0 { sub.append(mNum(tok) + " token") }
             let who = h.client ?? ""
+            // 模型短名单独上色（网页版「模型和 agent 各自标色」的另一半）
+            var modelName = ""
+            if let md = (h.sources ?? []).first(where: { $0.kind == "ai" })?.name, !md.isEmpty {
+                modelName = md
+            }
             return AgentLogView.Row(time: clock(h.start), dur: dur(h),
                                     tone: statusTone(h.status),
                                     title: h.task ?? h.detail ?? "—",
                                     sub: sub.joined(separator: " · "),
                                     who: who,
-                                    whoTint: who.isEmpty ? nil : Who.color(who))
+                                    whoTint: who.isEmpty ? nil : Who.color(who),
+                                    whoBadge: who.isEmpty ? "" : Who.initials(who),
+                                    model: Who.shortModel(modelName),
+                                    modelTint: modelName.isEmpty ? nil : Who.color(modelName))
         }
     }
 
@@ -478,6 +587,13 @@ final class AgentLogView: NSView {
         var whoTint: NSColor? = nil
         /// 标题本身就是「谁」的时候（谁在干活那一档）用它上色。
         var titleTint: NSColor? = nil
+        /// 执行者徽标上的字（`Who.initials`）：WB / TR / 手 / pk。
+        /// 网页版每一行前面都有一枚方块头像，原生原来只有一颗 6pt 圆点 ——
+        /// 「模型和 agent 按原来的方式标颜色和 logo」指的就是这一块。
+        var whoBadge: String = ""
+        /// 模型短名（`Who.shortModel`）+ 它的色。有值就在第二行前面挂一枚小标签。
+        var model: String = ""
+        var modelTint: NSColor? = nil
     }
     var rows: [Row] = []
     var rowH: CGFloat = 40
@@ -514,8 +630,8 @@ final class AgentLogView: NSView {
                 NSBezierPath(ovalIn: NSRect(x: x, y: y + 9, width: 6, height: 6)).fill()
                 x += 11
             }
-            // 客户端靠右：名字短，挤不坏标题。有身份色就先画点再写字，
-            // 点比染色更不吵，两者一起用才一眼分得清四个客户端。
+            // 执行者：徽标方块 + 名字。方块用身份色 14% 底 + 28% 描边，
+            // 字用同色 —— 一眼能分出 WorkBuddy（绿 WB）/ TRAE（墨 TR）/ 手记（暖 手）。
             let ws = r.who as NSString
             var wAttr = whoAttr
             if r.whoTint != nil { wAttr[.foregroundColor] = Who.text(r.who) }
@@ -523,10 +639,24 @@ final class AgentLogView: NSView {
             var whoLead: CGFloat = 0
             if ww > 0 {
                 if let tint = r.whoTint {
-                    tint.setFill()
-                    NSBezierPath(ovalIn: NSRect(x: bounds.width - ww - 10, y: y + 9,
-                                                width: 6, height: 6)).fill()
-                    whoLead = 10
+                    let bs: CGFloat = 14
+                    let bx = bounds.width - ww - bs - 5
+                    let box = NSRect(x: bx, y: y + 3, width: bs, height: bs)
+                    let p = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
+                    tint.withAlphaComponent(0.14).setFill()
+                    p.fill()
+                    tint.withAlphaComponent(0.30).setStroke()
+                    p.lineWidth = 0.75
+                    p.stroke()
+                    let badge = (r.whoBadge.isEmpty ? "?" : r.whoBadge) as NSString
+                    let bAttr: [NSAttributedString.Key: Any] = [
+                        .font: T.mono(r.whoBadge.count > 1 ? 7.5 : 8.5, .semibold),
+                        .foregroundColor: Who.text(r.who)
+                    ]
+                    let bsz = badge.size(withAttributes: bAttr)
+                    badge.draw(at: NSPoint(x: box.midX - bsz.width / 2,
+                                           y: box.midY - bsz.height / 2), withAttributes: bAttr)
+                    whoLead = bs + 5
                 }
                 ws.draw(at: NSPoint(x: bounds.width - ww, y: y + 4), withAttributes: wAttr)
             }
@@ -535,9 +665,28 @@ final class AgentLogView: NSView {
                 withAttributes: [.font: T.font(12),
                                  .foregroundColor: r.titleTint ?? T.text,
                                  .paragraphStyle: para])
-            (r.sub as NSString).draw(in: NSRect(x: x, y: y + 21, width: maxW, height: 13),
-                withAttributes: [.font: T.font(9.5), .foregroundColor: T.text3,
-                                 .paragraphStyle: para])
+            // 第二行：模型短名（身份色）· 其余灰色。网页版这一行是
+            // 「DS-4.1  Agent · 57 步 · 图纸 3 个」，模型名单独上色。
+            var sx = x
+            if !r.model.isEmpty {
+                let m = r.model as NSString
+                let tint = r.modelTint ?? T.tx3
+                let mAttr2: [NSAttributedString.Key: Any] = [
+                    .font: T.mono(9, .semibold), .foregroundColor: tint
+                ]
+                let mw = m.size(withAttributes: mAttr2).width
+                let chip = NSRect(x: sx, y: y + 22, width: mw + 6, height: 12)
+                tint.withAlphaComponent(0.12).setFill()
+                NSBezierPath(roundedRect: chip, xRadius: 3, yRadius: 3).fill()
+                m.draw(at: NSPoint(x: chip.minX + 3, y: chip.minY + 0.5), withAttributes: mAttr2)
+                sx += mw + 11
+            }
+            if !r.sub.isEmpty {
+                (r.sub as NSString).draw(in: NSRect(x: sx, y: y + 21, width: max(10, bounds.width - sx),
+                                                    height: 13),
+                    withAttributes: [.font: T.font(9.5), .foregroundColor: T.text3,
+                                     .paragraphStyle: para])
+            }
             if i < rows.count - 1 {
                 T.lineSoft.withAlphaComponent(0.6).setFill()
                 NSRect(x: 0, y: y + rowH - 0.5, width: bounds.width, height: 0.5).fill()
@@ -641,25 +790,70 @@ private func makeTransferCard(_ hub: Hub) -> NSView {
     let f = hub.dash?.files
     let (panel, body) = cardShell("文件传输助手", icon: CardCatalog.icon("transfer"),
                                   trailing: tx("收件箱 \(f?.inbox ?? 0)", size: 10, color: T.tx3, mono: true))
+    // ① 栏目：今日 / 体积 / 待整理（这三个数网页版也留着，底下才是对话窗）
     body.addArrangedSubview(statChips([
         ("today", "今日", f?.today ?? 0),
         ("size", "体积", 0),
         ("inbox", "待整理", f?.inbox ?? 0)
     ], dots: ["today": T.accent, "inbox": T.warn]))
-    let recent = Array((f?.recent ?? []).prefix(4))
+
+    // ② 对话窗：手机发来的在左（头像 + 气泡），文件/链接一行一个气泡。
+    //    网页版这张卡就是「微信文件传输助手」的样子 —— 列表排不出那个味道。
+    let recent = Array((f?.recent ?? []).prefix(3))
     if recent.isEmpty {
-        body.addArrangedSubview(tx("最近没有新文件", size: 11.5, color: T.tx3))
-        return panel
+        let empty = hstack([tx("今天还没有新文件", size: 11, color: T.tx3), spacer()], spacing: 6)
+        body.addArrangedSubview(empty)
+    } else {
+        for r in recent {
+            // 头像：绿底「微」，跟网页版那颗 26×26 的方头像一致
+            let avatar = NSView()
+            avatar.wantsLayer = true
+            avatar.layer?.backgroundColor = T.ok.withAlphaComponent(0.14).cgColor
+            avatar.layer?.cornerRadius = 6
+            avatar.translatesAutoresizingMaskIntoConstraints = false
+            let glyph = tx("微", size: 10, weight: .medium, color: T.ok)
+            avatar.addSubview(glyph)
+            glyph.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                avatar.widthAnchor.constraint(equalToConstant: 24),
+                avatar.heightAnchor.constraint(equalToConstant: 24),
+                glyph.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
+                glyph.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
+            ])
+
+            // 气泡：名字一行（链接色的深蓝），下面灰色写体积
+            let bubble = NSView()
+            bubble.wantsLayer = true
+            bubble.layer?.backgroundColor = T.card2.cgColor
+            bubble.layer?.cornerRadius = 8
+            bubble.layer?.borderWidth = 0.5
+            bubble.layer?.borderColor = T.lineSoft.cgColor
+            bubble.translatesAutoresizingMaskIntoConstraints = false
+            let name = tx(r.name, size: 10.5, color: T.accent, lines: 1)
+            let size = tx(r.size ?? "—", size: 9, color: T.tx3, mono: true)
+            let col = vstack([name, size], spacing: 2)
+            bubble.addSubview(col)
+            col.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                col.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 8),
+                col.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -8),
+                col.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 5),
+                col.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -5),
+            ])
+            let row = hstack([avatar, bubble, spacer()], spacing: 7, align: .top)
+            body.addArrangedSubview(row)
+        }
+        body.addArrangedSubview(groupHead("今天", "\(recent.count) 个 · \(f?.todayH ?? "0 B")"))
     }
-    body.addArrangedSubview(groupHead("最近", "\(recent.count) 个 · \(f?.todayH ?? "0 B")"))
-    for r in recent {
-        body.addArrangedSubview(hstack([
-            iconView("doc.text", size: 10, color: T.tx3),
-            tx(r.name, size: 10.5, color: T.tx2, lines: 1),
-            spacer(),
-            tx(r.size ?? "", size: 9.5, color: T.tx3, mono: true)
-        ], spacing: 6))
-    }
+
+    // ③ 底栏 + 输入框：原生没有「发给自己」的写接口，所以这里的按钮
+    //    老实打开真正的传输页（点开会话窗口那一下），不假装能发。
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("手机发来的在左，发出去的在右", right: "打开传输"))
+    body.addArrangedSubview(inputRow(placeholder: "发给自己：一句话、一个链接、一个文件",
+                                     action: "发送") { _ in
+        if let url = URL(string: "http://127.0.0.1:8321/") { NSWorkspace.shared.open(url) }
+    })
     return panel
 }
 
@@ -674,8 +868,8 @@ private func makeReadCard(_ hub: Hub) -> NSView {
     body.addArrangedSubview(statChips([
         ("read", "已读", r?.read ?? 0),
         ("unread", "未读", r?.unread ?? 0),
-        ("chars", "字数", 0)
-    ], dots: ["read": T.ok, "unread": Who.color("阅读")]))
+        ("week", "本周", r?.weekNew ?? 0)
+    ], dots: ["read": T.ok, "unread": Who.color("阅读"), "week": T.accent]))
     body.addArrangedSubview(hstack([
         tx("\(Int(pct))%", size: 20, weight: .medium, color: Who.color("阅读"), mono: true),
         tx("读完 \(r?.read ?? 0) / \(r?.total ?? 0)", size: 10, color: T.tx3),
@@ -684,16 +878,28 @@ private func makeReadCard(_ hub: Hub) -> NSView {
     ], spacing: 8, align: .lastBaseline))
     body.addArrangedSubview(BarView(value: pct / 100, tint: Who.color("阅读")))
     let unread = Array((r?.unreadList ?? []).prefix(3))
-    if unread.isEmpty { return panel }
+    if unread.isEmpty {
+        body.addArrangedSubview(groupHead("待读", "0 篇"))
+        body.addArrangedSubview(tx("全读完了 —— 新存的长文会排在这", size: 10.5, color: T.tx3))
+        body.addArrangedSubview(hairline())
+        body.addArrangedSubview(footBar("读一篇算一篇，进度按字数算", right: "\(r?.total ?? 0) 篇"))
+        return panel
+    }
     body.addArrangedSubview(groupHead("待读", "\(unread.count) 篇"))
     for u in unread {
-        body.addArrangedSubview(hstack([
-            tx("·", size: 11, color: T.tx3),
-            tx(u.title, size: 11, color: T.tx2, lines: 1),
-            spacer(),
-            tx(u.topic ?? "", size: 9.5, color: T.tx3)
-        ], spacing: 6))
+        // 一条待读：标题一行，下面「字数 · 分类」—— 网页版这两段都在
+        let title = tx(u.title, size: 11, color: T.tx2, lines: 1)
+        var bits: [String] = []
+        if let c = u.chars, c > 0 { bits.append("\(c) 字") }
+        if let t = u.topic, !t.isEmpty { bits.append(t) }
+        let row = RowView(height: 32)
+        row.fill([vstack([title,
+                          tx(bits.isEmpty ? "—" : bits.joined(separator: " · "),
+                             size: 9.5, color: T.tx3, lines: 1)], spacing: 1), spacer()], spacing: 6)
+        body.addArrangedSubview(row)
     }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("读一篇算一篇，进度按字数算", right: "\(r?.total ?? 0) 篇"))
     return panel
 }
 
@@ -883,8 +1089,15 @@ private func makeMemoCard(_ hub: Hub) -> NSView {
     let list = Array(hub.memos.prefix(4))
     let (panel, body) = cardShell("备忘", icon: CardCatalog.icon("memo"),
                                   trailing: tx("\(hub.memos.count) 条", size: 10, color: T.tx3, mono: true))
+    // 「新增」是上一轮被点名没做的功能：网页版卡里能直接写一句，
+    // 原生原来只能去侧栏。输入行放最上面（写完的那条会自动出现在下面第一行）。
+    body.addArrangedSubview(inputRow(placeholder: "随手记一句，回车存下", action: "记") { text in
+        Task { await hub.addMemo(text) }
+    })
     if list.isEmpty {
-        body.addArrangedSubview(tx("没有备忘", size: 11.5, color: T.tx3))
+        body.addArrangedSubview(tx("还没有备忘 —— 在上面写一句就有了", size: 11.5, color: T.tx3))
+        body.addArrangedSubview(hairline())
+        body.addArrangedSubview(footBar("随手写的几句，存在本地", right: "共 0 条"))
         return panel
     }
     let today = String((hub.dash?.today ?? "").suffix(5))
@@ -1000,7 +1213,17 @@ private func makeBriefCard(_ hub: Hub) -> NSView {
     let when = [b?.day, b?.weekday].compactMap { $0 }.joined(separator: " · ")
     let (panel, body) = cardShell("每日简报", icon: CardCatalog.icon("brief"),
                                   trailing: tx(when, size: 10, color: T.tx3, mono: true))
-    // 五段：中台运行 / 虫巢思维 / 昨日消耗 / 工作与计划 / 新闻（关注 2026-12-02 退役）
+    // ① 日期筛选：今天 / 昨天两档（网页版那个 `<select>` 就这两天的内容有意义）
+    var dayItems: [(String, String)] = []
+    if let d = b?.day, !d.isEmpty { dayItems.append((d, "今天")) }
+    if let y = b?.yest, !y.isEmpty { dayItems.append((y, "昨天")) }
+    if dayItems.count > 1 {
+        let pick = MChips(items: dayItems, current: Hub.briefDay.isEmpty ? (b?.day ?? "") : Hub.briefDay)
+        pick.onPick = { k in Task { await hub.selectBriefDay(k) } }
+        body.addArrangedSubview(pick)
+    }
+
+    // ② 五段：中台运行 / 虫巢思维 / 昨日消耗 / 工作与计划 / 新闻
     let sections = Array((b?.sections ?? []).prefix(6))
     if sections.isEmpty {
         body.addArrangedSubview(tx("今天还没生成（早 8 点推微信）", size: 11.5, color: T.tx3))
@@ -1011,14 +1234,28 @@ private func makeBriefCard(_ hub: Hub) -> NSView {
         // 网页上关掉播报的段，这里也要看得出来 —— 否则两个前端读到同一份简报，
         // 一个说「会发」一个说「不发」。灰掉 + 尾巴「不播」，不再占位造按钮。
         let muted = s.push == false
+        let tone: NSColor = muted ? T.tx3 : tones[i % tones.count]
+        let key = "brief|\(s.id)"
+        let open = Hub.expanded.contains(key)
+        let hasBody = (s.lines ?? []).contains { !$0.isEmpty }
+
         let name = tx(s.title, size: 10, color: muted ? T.tx3 : T.tx2)
         name.widthAnchor.constraint(equalToConstant: 56).isActive = true
         let head = (s.head ?? "—") + (muted ? " · 不播" : "")
-        let tone: NSColor = muted ? T.tx3 : tones[i % tones.count]
-        let row = hstack([dotView(tone), name,
-                          tx(head, size: 11, color: muted ? T.tx3 : (s.badge == "warn" ? T.warn : T.tx2), lines: 1)],
-                         spacing: 7)
+        let caret = hasBody ? tx(open ? "▾" : "▸", size: 8, color: T.tx3) : tx("", size: 8)
+        let row = RowView(height: 19)
+        row.fill([dotView(tone), name,
+                  tx(head, size: 11, color: muted ? T.tx3 : (s.badge == "warn" ? T.warn : T.tx2), lines: 1),
+                  spacer(), caret], spacing: 7)
+        if hasBody { row.onClick = { hub.toggleExpanded(key) } }
         body.addArrangedSubview(row)
+
+        if open, let lines = s.lines {
+            for line in lines where !line.isEmpty {
+                let l = tx("　" + line, size: 10, color: T.tx3, lines: 2)
+                body.addArrangedSubview(l)
+            }
+        }
     }
     body.addArrangedSubview(hairline())
     body.addArrangedSubview(footBar("早上 8 点推微信", right: "\(sections.count) 段"))
@@ -1040,22 +1277,47 @@ private func makePlanCard(_ hub: Hub) -> NSView {
         metricBlock("收件箱", "\(p?.inboxN ?? 0)"),
         metricBlock("更新", String((p?.updatedAt ?? "").prefix(10)))
     ], spacing: 14))
-    let top = projects.filter { pr in (pr.tasks ?? []).contains { $0.done != true } }.prefix(3)
+    let top = Array(projects.filter { pr in (pr.tasks ?? []).contains { $0.done != true } }.prefix(4))
     if top.isEmpty { return panel }
     body.addArrangedSubview(hairline())
     body.addArrangedSubview(groupHead("在推", "\(top.count) 个"))
+
     for pr in top {
         let tasks = pr.tasks ?? []
         let done = tasks.filter { $0.done == true }.count
-        let ratio = tasks.isEmpty ? 0 : Double(done) / Double(tasks.count)
-        body.addArrangedSubview(hstack([
-            tx(pr.name, size: 10.5, color: T.tx2, lines: 1),
-            spacer(),
-            tx("\(done)/\(tasks.count)", size: 9.5, color: T.tx3, mono: true)
-        ], spacing: 6))
-        body.addArrangedSubview(BarView(value: ratio, tint: ratio >= 1 ? T.ok : T.accent))
+        let key = "aiplan|\(pr.id)"
+        let isOpen = Hub.expanded.contains(key)
+        // 行：项目名 ······ token 徽章 + 完成度 + 展开箭头
+        let name = tx(pr.name, size: 11, color: T.tx2, lines: 1)
+        var bits: [NSView] = [name, spacer()]
+        if let tk = pr.usage?.tok, tk > 0 {
+            bits.append(tagView(mNum(Double(tk)), tone: Who.color("Token")))
+        }
+        bits.append(tx("\(done)/\(tasks.count)", size: 9.5, color: T.tx3, mono: true))
+        bits.append(tx(isOpen ? "▾" : "▸", size: 8, color: T.tx3))
+        let row = RowView(height: 24)
+        row.fill(bits, spacing: 6)
+        row.onClick = { hub.toggleExpanded(key) }
+        body.addArrangedSubview(row)
+
+        if isOpen {
+            // 展开：把这一项的子任务列出来（最多 5 条），完成的划灰
+            for t in tasks.prefix(5) {
+                body.addArrangedSubview(hstack([
+                    iconView(t.done == true ? "checkmark.circle.fill" : "circle", size: 9,
+                             color: t.done == true ? T.ok : T.tx3),
+                    tx(t.t, size: 10, color: t.done == true ? T.tx3 : T.tx3, lines: 1),
+                    spacer()
+                ], spacing: 5))
+            }
+        } else {
+            // 收起时保留一条细进度条（网页版一行一条）
+            let ratio = tasks.isEmpty ? 0 : Double(done) / Double(tasks.count)
+            body.addArrangedSubview(BarView(value: ratio, tint: ratio >= 1 ? T.ok : T.accent))
+        }
     }
-    body.addArrangedSubview(footBar("按项目算完成度", right: "待办 \(open)"))
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("点项目展开子任务", right: "待办 \(open)"))
     return panel
 }
 

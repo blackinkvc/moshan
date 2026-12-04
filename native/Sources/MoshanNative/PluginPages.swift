@@ -313,13 +313,15 @@ class PluginPage: NSView, CardFitHost {
     private var noteBeforeAdjust = ""
     var isAdjusting: Bool { adjusting }
 
-    // MARK: - 默认高度：按内容量一次
+    // MARK: - 默认高度
 
-    /// 「这张卡在整行宽度下需要多高」——只在**没存过尺寸**时算一次。
+    /// 默认高度一律走 `CardRows.default(id)`（跟工作台同一张表）。
     ///
-    /// 插件页的卡高度原本跟着内容走，换成网格后必须给个行数：用一个固定档，
-    /// 小卡下半截全是空白、大卡又把内容切掉（第一版就是这样）。所以量一次，
-    /// 折成整格。用户拖过之后 `geoms` 里有了值，就再也不用自动量了。
+    /// 2026-12-04 之前这里是「布局完成时 `fittingSize` 量一次」。量不准：
+    /// 插件页的卡是 `cardShell` 拼的（正文有 `bottom <= bottom-13` 的下限），
+    /// 量出来永远贴着最小高度 —— 巡检日志只剩 3 行、进程消耗只剩表头、
+    /// 计费账号只剩一个标题，全是这一处造成的。固定档位虽然不完美（个别卡
+    /// 底下会多一格空白），但**不会把正文切掉**，这是更要紧的一条。
     private var didAutoSize = false
 
     override func layout() {
@@ -328,8 +330,7 @@ class PluginPage: NSView, CardFitHost {
         didAutoSize = true
         var changed = false
         for id in ids where geoms[id] == nil {
-            guard let box = grid.boxes[id] else { continue }
-            geoms[id] = CardGeom(w: CardGridSpec.cols, h: naturalRows(box, id))
+            geoms[id] = CardGeom(w: CardGridSpec.cols, h: CardRows.default(id))
             changed = true
         }
         if changed { layoutGrid(animated: false) }
@@ -370,7 +371,10 @@ class PluginPage: NSView, CardFitHost {
     func ensureFit(_ card: NSView) {
         guard let id = ids.first(where: { grid.boxes[$0]?.subviews.first === card }),
               let box = grid.boxes[id], box.frame.width > 100 else { return }
-        let need = naturalRows(box, id)
+        // 量出来的高度只当**下限之上**的参考：`fittingSize` 对 cardShell 拼的卡
+        // 永远贴着最小值（正文有 bottom <= bottom-13），照它设高就会把正文切掉。
+        // 所以先抬到行数表的档位，量出来更高才继续加。
+        let need = max(CardRows.default(id), naturalRows(box, id))
         let cur = rowsOf(id)
         if manual.contains(id) {
             guard need > cur else { return }   // 手拖过的：只长不缩
@@ -613,14 +617,6 @@ final class DevicesPage: PluginPage {
         let at = js(st, "at")
         setNote("台账 \(total) 台 · 在线 \(online) · 开着 \(on) · \(at)")
 
-        add(card("台账", [
-            kpiRow([
-                kpi("总数", "\(total)"),
-                kpi("在线", "\(online)", tone: online > 0 ? T.ok : T.text3),
-                kpi("开着", "\(on)"),
-                kpi("待接入", "\(pending)", tone: pending > 0 ? T.warn : T.text3),
-            ]),
-        ]))
 
         // 分组：一个分类一张卡。全列出来（15 类 29 台），滚动区本来就是干这个的
         let groups = ja(st["groups"])
@@ -648,11 +644,13 @@ final class DevicesPage: PluginPage {
             add(card("\(cat)（\(items.count)）", rows))
         }
 
-        // 最近动作：谁被开关过 / 换网这类
-        let recent = ja(st["recent"]).prefix(8)
-        if !recent.isEmpty {
+        // 网格是从下往上铺的（`CardGrid` 第一个加进去的落在最底下），所以
+        // 「顶部」= 最后加。先放最近动作，再放台账 —— 进来先看台账，
+        // 第二张就是刚发生了什么，跟网页版那两块面板同一顺序。
+        let recent2 = ja(st["recent"]).prefix(6)
+        if !recent2.isEmpty {
             var rows: [NSView] = []
-            for r in recent {
+            for r in recent2 {
                 // at 是 ISO 串（2026-12-01T05:00:16）：只留「12-01 05:00」，
                 // 光截 HH:mm 会看不出是哪天的动作
                 let t = js(r, "at").replacingOccurrences(of: "T", with: " ")
@@ -661,5 +659,46 @@ final class DevicesPage: PluginPage {
             }
             add(card("最近动作", rows))
         }
+
+        // 设备空间：网页版最上面那块「空间 + 拓扑」的浓缩版 —— 按房间数设备，
+        // 一眼看出「客厅 8 台、书房 6 台」。类别卡再往下摊。
+        var byRoom: [String: Int] = [:]
+        var byCat: [String: Int] = [:]
+        for g in ja(st["groups"]) {
+            let cat = js(g, "cat", "未分类")
+            for d in ja(g["items"]) {
+                let room = js(d, "room", js(d, "place", "没写房间"))
+                byRoom[room.isEmpty ? "没写房间" : room, default: 0] += 1
+                byCat[cat, default: 0] += 1
+            }
+        }
+        if !byRoom.isEmpty {
+            var rows: [NSView] = [
+                kpiRow([
+                    kpi("设备", "\(total)"),
+                    kpi("房间", "\(byRoom.count)"),
+                    kpi("类别", "\(byCat.count)"),
+                    kpi("在线", "\(online)", tone: online > 0 ? T.ok : T.text3),
+                ])
+            ]
+            let maxN = Double(byRoom.values.max() ?? 1)
+            for (room, n) in byRoom.sorted(by: { $0.value > $1.value }).prefix(6) {
+                rows.append(mBarRow(room, Double(n), maxN, right: "\(n) 台"))
+            }
+            if byRoom.count > 6 {
+                rows.append(tx("还有 \(byRoom.count - 6) 个房间没列", size: 10, color: T.text3))
+            }
+            add(card("设备空间", rows))
+        }
+
+        add(card("台账", [
+            kpiRow([
+                kpi("总数", "\(total)"),
+                kpi("在线", "\(online)", tone: online > 0 ? T.ok : T.text3),
+                kpi("开着", "\(on)"),
+                kpi("待接入", "\(pending)", tone: pending > 0 ? T.warn : T.text3),
+            ]),
+        ]))
+
     }
 }

@@ -439,6 +439,7 @@ struct OverviewPayload: Decodable {
 
 struct FlowPayload: Decodable {
     var month: String?
+    var months: [String]?
     var counts: Counts?
     var days: [FlowDay]?
 
@@ -447,6 +448,8 @@ struct FlowPayload: Decodable {
         var items: Int?
         var done: Int?
         var trips: Int?
+        /// 「未完成」只数明确标了 `done: false` 的（网页版 `f.open`）
+        var open: Int?
     }
 
     struct FlowDay: Decodable, Identifiable {
@@ -488,6 +491,7 @@ struct EventItem: Identifiable {
 
 struct BriefPayload: Decodable {
     var day: String?
+    var yest: String?
     var weekday: String?
     var generatedAt: String?
     var sections: [Section]?
@@ -496,6 +500,8 @@ struct BriefPayload: Decodable {
         var title: String
         var head: String?
         var badge: String?
+        /// 这一段的正文（网页版展开后那几行）。缺字段 = 只有标题那一行。
+        var lines: [String]?
         /// 用户勾的「这段发不发微信」（`/api/brief` 的 push 字段）。缺字段 = 发，
         /// 判空必须按 true 走 —— 老服务端/旧缓存里没有这个键。
         var push: Bool?
@@ -512,6 +518,11 @@ struct PlanPayload: Decodable {
         var name: String
         var status: String?
         var tasks: [Task]?
+        /// 这个项目吃掉多少 token（`usage.tok`，网页版行尾那枚 7.19B 的徽章）
+        var usage: Usage?
+        struct Usage: Decodable {
+            var tok: Int?
+        }
     }
     struct Task: Decodable, Identifiable {
         var id: String
