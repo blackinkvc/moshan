@@ -920,6 +920,12 @@ func makeHwKpiCard(_ hub: Hub) -> NSView {
 }
 
 /// 机器规格：型号 / 芯片 / 内存 / 系统 / 装了什么
+///
+/// 「硬件」这一档照网页版重排过（2026-12-05）：网页不是一串「标签　值」——
+/// 顶上一颗芯片缩写方块 + 机型名，下面一张**两列**键值表（芯片/架构、CPU/GPU、
+/// NPU/内存、缓存/机型、系统/内核、磁盘/SSD），末尾一行显示器，
+/// 最底下三颗计数器（83 个应用 / 27 个命令 / 59 个常驻服务）本身就是另外两档的入口。
+/// 原来这里只有 7 行竖排文字：架构、缓存、显示器、三颗入口全缺。
 @MainActor
 func makeMspecCard(_ hub: Hub) -> NSView {
     let sp = cjD(hub.overviewRaw["spec"])
@@ -929,16 +935,70 @@ func makeMspecCard(_ hub: Hub) -> NSView {
     let units = cjD(hub.overviewRaw["units"])
 
     let legend = MLegend("机器规格", [
-        "「硬件」= 这台机器本身：芯片、核数、内存、图形核、磁盘、系统版本。",
+        "「硬件」= 这台机器本身：芯片、架构、核数、缓存、内存、磁盘、系统版本、显示器。"
+        + "底上三颗计数器（应用 / 命令 / 常驻服务）点一下就切到对应那一档。",
         "「软件」= 装了多少应用（/Applications）、多少 brew 命令与 cask 包。"
         + "应用数量多不等于占地方大 —— 体积在「磁盘文件」那张。",
         "「服务」= launchd 里注册了多少常驻项：用户级（登录才起）、全局、守护进程（开机就起），"
         + "再加 brew services 起的那几个。看着多很正常，macOS 自带一多半。",
     ])
-    return mSwitchCard("机器规格", icon: "cpu", legend: legend, key: "mspec",
-                       chips: [("hw", "硬件"), ("sw", "软件"), ("svc", "服务")]) { mode in
-        guard !sp.isEmpty else { return ("", [mEmpty("没读到规格（/api/overview 还在扫）")]) }
-        switch mode {
+
+    // 自建卡头（不走 mSwitchCard）：卡底那三颗入口也要能切档，
+    // 而 mSwitchCard 的芯片排与 paint 都藏在闭包里，外面够不着。
+    let stat = tx("", size: 10.5, color: T.text3)
+    let bar = MChips(items: [("hw", "硬件"), ("sw", "软件"), ("svc", "服务")],
+                     current: MCardPick.resolved("mspec", ["hw", "sw", "svc"]))
+    let trail = hstack([stat, bar], spacing: 9)
+    let (panel, body) = cardShell("机器规格", icon: "cpu", trailing: trail, legend: legend)
+
+    weak var wBody: NSStackView? = body
+    weak var wStat: NSTextField? = stat
+    weak var wPanel: NSView? = panel
+
+    func paint(_ mode: String) {
+        guard let body = wBody else { return }
+        for v in body.arrangedSubviews {
+            body.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        guard !sp.isEmpty else {
+            wStat?.stringValue = "—"
+            body.addArrangedSubview(mEmpty("没读到规格（/api/overview 还在扫）"))
+            return
+        }
+        let out = mspecRows(mode, sp: sp, os: os, model: model, chip: chip, cpu: cpu,
+                            gpu: gpu, mem: mem, disk: disk, inst: inst, units: units,
+                            onJump: { k in
+                                // 别在按钮的 mouseDown 里把整个 body 拆了 —— 视图正在
+                                // 事件栈上，下一帧再切。
+                                DispatchQueue.main.async { bar.pick(k) }
+                            })
+        wStat?.stringValue = out.0
+        for v in out.1 { body.addArrangedSubview(v) }
+        wPanel?.needsLayout = true
+        wPanel?.superview?.needsLayout = true
+        if let wPanel { requestFit(wPanel) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak wPanel] in
+            if let p = wPanel { requestFit(p) }
+        }
+    }
+
+    bar.onPick = { k in
+        MCardPick.set("mspec", k)
+        paint(k)
+    }
+    paint(bar.current)
+    return panel
+}
+
+/// 机器规格三档的正文。`onJump` 只给「硬件」档用：底下那三颗计数器要切档。
+@MainActor
+private func mspecRows(_ mode: String, sp: [String: Any], os: [String: Any],
+                       model: [String: Any], chip: [String: Any], cpu: [String: Any],
+                       gpu: [String: Any], mem: [String: Any], disk: [String: Any],
+                       inst: [String: Any], units: [String: Any],
+                       onJump: @escaping (String) -> Void) -> (String, [NSView]) {
+    switch mode {
         case "sw":
             let appsList = cjA(inst["apps"])
             let formula = (inst["formula"] as? [String]) ?? []
@@ -989,35 +1049,210 @@ func makeMspecCard(_ hub: Hub) -> NSView {
             let total = user.count + global.count + daemon.count
             return ("\(total) 个常驻项", rows)
         default:
-            var rows: [NSView] = [tx(cjS(model, "name"), size: 14, weight: .semibold)]
-            var bits: [String] = []
-            if !cjS(chip, "name").isEmpty {
-                var c = cjS(chip, "name")
-                if cjN(chip, "nm") > 0 { c += String(format: " · %d nm", Int(cjN(chip, "nm"))) }
-                if cjN(chip, "bw_gbs") > 0 { c += " · 带宽 \(Int(cjN(chip, "bw_gbs"))) GB/s" }
-                bits.append("芯片　\(c)")
-            }
-            if cjN(cpu, "cores") > 0 {
-                bits.append("CPU　\(Int(cjN(cpu, "cores"))) 核（\(Int(cjN(cpu, "perf"))) 性能 + \(Int(cjN(cpu, "eff"))) 能效）· L2 \(Int(cjN(cpu, "l2_mb")))MB")
-            }
-            if cjN(mem, "total_gb") > 0 {
-                bits.append("内存　\(Int(cjN(mem, "total_gb"))) GB \(cjS(mem, "type"))")
-            }
-            if cjN(gpu, "cores") > 0 {
-                bits.append("图形　\(Int(cjN(gpu, "cores"))) 核 · \(cjS(gpu, "metal"))")
-            }
-            if !cjS(disk, "ssd").isEmpty {
-                bits.append("磁盘　\(cjS(disk, "ssd")) · \(Int(cjN(disk, "total_gb"))) GB")
-            }
-            if !cjS(os, "name").isEmpty {
-                bits.append("系统　\(cjS(os, "name")) \(cjS(os, "ver"))（\(cjS(os, "build"))）")
-            }
-            bits.append("机身　\(cjS(model, "id")) · \(cjS(model, "number"))")
-            for b in bits { rows.append(tx(b, size: 11.5, color: T.text2)) }
-            return (cjS(chip, "name"), rows)
-        }
+            return mspecHardware(sp: sp, os: os, model: model, chip: chip, cpu: cpu,
+                                 gpu: gpu, mem: mem, disk: disk,
+                                 inst: inst, units: units, onJump: onJump)
     }
 }
+
+/// 「硬件」那一档：芯片方块 + 机型 + 两列键值表 + 显示器 + 三颗计数器
+@MainActor
+private func mspecHardware(sp: [String: Any], os: [String: Any], model: [String: Any],
+                           chip: [String: Any], cpu: [String: Any], gpu: [String: Any],
+                           mem: [String: Any], disk: [String: Any], inst: [String: Any],
+                           units: [String: Any], onJump: @escaping (String) -> Void)
+    -> (String, [NSView]) {
+    let chipFull = cjS(chip, "name", "—")
+    // 方块里只放得下「M4」这种；M4 Pro 缩成 M4P（照网页 `.mshero .bx` 的缩写规则）
+    var ab = chipFull.replacingOccurrences(of: "Apple ", with: "")
+    for (full, one) in [("Pro", "P"), ("Max", "M"), ("Ultra", "U")] {
+        ab = ab.replacingOccurrences(of: full, with: one)
+    }
+    if ab.isEmpty { ab = "—" }
+
+    // —— 芯片方块 + 机型名 ——
+    let badge = RoundBox()
+    // 网页这块是 --pri（品牌紫）的 13% 淡底 + 紫字。原生 `T.pri` 是深灰蓝，
+    // 照搬就是一块灰方块；品牌紫在原生叫 `pri2`，用它才跟网页一个观感。
+    badge.fill = T.pri2.withAlphaComponent(0.13)
+    badge.edge = T.pri2.withAlphaComponent(0.24)
+    badge.radius = 10
+    badge.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+        badge.widthAnchor.constraint(equalToConstant: 36),
+        badge.heightAnchor.constraint(equalToConstant: 36),
+    ])
+    let abLabel = tx(ab, size: ab.count > 4 ? 9 : 11, weight: .bold, color: T.pri2)
+    badge.addSubview(abLabel)
+    NSLayoutConstraint.activate([
+        abLabel.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+        abLabel.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+    ])
+    let nm = tx(cjS(model, "name", "未知机型"), size: 14, weight: .semibold)
+    let sub = tx(chipFull + (cjS(chip, "arch").isEmpty ? "" : " · " + cjS(chip, "arch")),
+                 size: 10.5, color: T.text3)
+    let hero = hstack([badge, vstack([nm, sub], spacing: 1)], spacing: 10)
+
+    // —— 键值表：一行两对，左右各占一半 ——
+    func lbl(_ s: String) -> NSTextField {
+        let l = tx(s, size: 10.5, color: T.text3)
+        l.setContentHuggingPriority(.required, for: .horizontal)
+        l.setContentCompressionResistancePriority(.required, for: .horizontal)
+        l.widthAnchor.constraint(equalToConstant: 42).isActive = true
+        return l
+    }
+    /// 值 = 一段主文（可加粗）+ 若干段灰注。整条是一段富文本：
+    /// 排成好几个 label 的话，窄卡里它们会各让各的宽度，断得七零八落。
+    /// 灰注之间统一用「 · 」连 —— 调用点只写内容，不写分隔符。
+    func val(_ main: String, _ notes: [String] = [], bold: Bool = true) -> NSTextField {
+        let m = NSMutableAttributedString()
+        m.append(NSAttributedString(string: main, attributes: [
+            .font: T.font(11.5, bold ? .semibold : .regular),
+            .foregroundColor: bold ? T.text : T.text2,
+        ]))
+        let keep = notes.filter { !$0.isEmpty }
+        if !keep.isEmpty {
+            m.append(NSAttributedString(string: " · " + keep.joined(separator: " · "), attributes: [
+                .font: T.font(10.5), .foregroundColor: T.text3,
+            ]))
+        }
+        let l = NSTextField(labelWithAttributedString: m)
+        l.maximumNumberOfLines = 1
+        l.lineBreakMode = .byTruncatingTail
+        l.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        l.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return l
+    }
+    func pair(_ k: String, _ v: NSTextField) -> NSView {
+        hstack([lbl(k), v, spacer()], spacing: 6)
+    }
+    func line(_ a: (String, NSTextField), _ b: (String, NSTextField)) -> NSView {
+        let row = hstack([pair(a.0, a.1), pair(b.0, b.1)], spacing: 22)
+        row.distribution = .fillEqually
+        return row
+    }
+
+    var rows: [NSView] = [hero]
+    let chipV = val(chipFull, [
+        cjS(model, "soc").isEmpty ? "" : "SoC " + cjS(model, "soc"),
+        cjN(chip, "nm") > 0 ? "\(Int(cjN(chip, "nm"))) nm" : "",
+    ])
+    let archV = val(cjS(chip, "arch", "—"),
+                    [cjS(chip, "arch") == "arm64" ? "Apple Silicon" : ""])
+    rows.append(line(("芯片", chipV), ("架构", archV)))
+
+    let coreTxt = "\(Int(cjN(cpu, "cores"))) 核"
+    let split = cjN(cpu, "perf") > 0 || cjN(cpu, "eff") > 0
+        ? "（\(Int(cjN(cpu, "perf"))) 性能 + \(Int(cjN(cpu, "eff"))) 能效）" : ""
+    let cpuV = val(coreTxt, [split])
+    let gpuV = val(cjN(gpu, "cores") > 0 ? "\(Int(cjN(gpu, "cores"))) 核" : "—",
+                   [cjS(gpu, "metal")])
+    rows.append(line(("CPU", cpuV), ("GPU", gpuV)))
+
+    let npuV = val(cjN(chip, "npu_cores") > 0 ? "\(Int(cjN(chip, "npu_cores"))) 核" : "—",
+                   [cjN(chip, "npu_cores") > 0 ? "官方标称" : ""])
+    let memV = val(cjN(mem, "total_gb") > 0 ? "\(Int(cjN(mem, "total_gb"))) GB" : "—",
+                   [cjS(mem, "type"),
+                    cjN(chip, "bw_gbs") > 0 ? "\(Int(cjN(chip, "bw_gbs"))) GB/s" : ""])
+    rows.append(line(("NPU", npuV), ("内存", memV)))
+
+    var cache: [String] = []
+    if cjN(cpu, "l1_kb") > 0 { cache.append("L1 \(Int(cjN(cpu, "l1_kb"))) KB") }
+    if cjN(cpu, "l2_mb") > 0 { cache.append("L2 \(Int(cjN(cpu, "l2_mb"))) MB") }
+    let cacheV = val(cache.joined(separator: " · "), [
+        cjN(cpu, "cacheline") > 0 ? "缓存行 \(Int(cjN(cpu, "cacheline"))) B" : "",
+        cjN(cpu, "page_kb") > 0 ? "页 \(Int(cjN(cpu, "page_kb"))) KB" : "",
+    ])
+    // 行的配对照网页版那张四列网格（行优先填）：
+    // 缓存|机型、系统|内核、磁盘|SSD —— 左右两列各自成组，不是随手排的。
+    let modelV = val(cjS(model, "id", "—"), [
+        cjS(model, "number"),
+        cjS(model, "board").isEmpty ? "" : "板 " + cjS(model, "board"),
+    ])
+    rows.append(line(("缓存", cacheV), ("机型", modelV)))
+
+    let osV = val(cjS(os, "name", "macOS") + " " + cjS(os, "ver"),
+                  [cjS(os, "build").isEmpty ? "" : "（\(cjS(os, "build"))）"])
+    let kernV = val("Darwin " + cjS(os, "kernel", "—"),
+                    [cjS(model, "fw").isEmpty ? "" : "固件 \(cjS(model, "fw"))"])
+    rows.append(line(("系统", osV), ("内核", kernV)))
+
+    let diskV = val(cjN(disk, "total_gb") > 0 ? "\(Int(cjN(disk, "total_gb").rounded())) GB" : "—",
+                    [mspecDiskLeft(disk)])
+    let ssdV = val(cjS(disk, "ssd", "—"), bold: false)
+    rows.append(line(("磁盘", diskV), ("SSD", ssdV)))
+
+    // 显示器：一行占满，值比上面两列宽得多，塞进半列只会剩省略号
+    let displays = cjA(sp["displays"])
+    if let d = displays.first {
+        // 「1920 x 1080 @ 60.00Hz」→「1920 × 1080 @ 60Hz」：网页版那条正则的直译，
+        // 小数去掉、乘号换成真乘号，但 @ 两边留空格 —— 挤成 1080@60 读着像邮箱。
+        var ui = cjS(d, "ui").replacingOccurrences(of: " x ", with: " × ")
+        if let r = ui.range(of: #"\.\d+Hz"#, options: .regularExpression) {
+            ui.replaceSubrange(r, with: "Hz")
+        }
+        let res = cjS(d, "res").replacingOccurrences(of: " x ", with: " × ")
+        let n = displays.count > 1 ? "显示器（\(displays.count)）" : "显示器"
+        rows.append(hstack([lbl(n),
+                            val(cjS(d, "name", "—"), [res,
+                                                       ui,
+                                                       cjB(d, "main") ? "主屏" : ""]),
+                            spacer()], spacing: 6))
+    }
+
+    // —— 三颗计数器：每一颗都是另一档的入口 ——
+    let apps = cjA(inst["apps"]).count
+    let leaves = (inst["leaves"] as? [String])?.count ?? 0
+    let uAll = cjA(units["user"]).count + cjA(units["global"]).count + cjA(units["daemon"]).count
+    let uOn = cjA(units["user"]).filter { cjB($0, "running") }.count
+    func jump(_ n: Int, _ label: String, _ entry: String, _ tab: String) -> NSView {
+        let box = TapChip()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = T.card2.cgColor
+        box.layer?.borderColor = T.line.cgColor
+        box.layer?.borderWidth = 1
+        box.layer?.cornerRadius = 10
+        box.toolTip = "切到「\(label)」那一档"
+        box.onTap = { _ in onJump(tab) }
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        let num = tx("\(n)", size: 15, weight: .semibold, color: T.text, mono: true)
+        num.setContentHuggingPriority(.required, for: .horizontal)
+        let name = tx(label, size: 10.5, color: T.text3)
+        name.setContentHuggingPriority(.required, for: .horizontal)
+        let ent = tx(entry, size: 9.5, color: T.text3)
+        ent.alignment = .right
+        let inner = hstack([num, name, spacer(), ent], spacing: 5)
+        box.addSubview(inner)
+        NSLayoutConstraint.activate([
+            inner.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 11),
+            inner.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -11),
+            inner.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        return box
+    }
+    let pills = hstack([
+        jump(apps, "个应用", "看清单 ›", "sw"),
+        jump(leaves, "个命令", "brew ›", "sw"),
+        jump(uAll, "个常驻服务", "\(uOn) 在跑 ›", "svc"),
+    ], spacing: 9)
+    pills.distribution = .fillEqually
+    rows.append(pills)
+
+    // 卡头右侧：芯片 · 内存（跟网页 #mspecStat 一致）
+    let memGb = cjN(mem, "total_gb")
+    let head = [chipFull, memGb > 0 ? "\(Int(memGb)) GB" : ""]
+        .filter { !$0.isEmpty }.joined(separator: " · ")
+    return (head, rows)
+}
+
+/// 「228 GB 剩 55.8 GB（24%）」里的后半句
+private func mspecDiskLeft(_ disk: [String: Any]) -> String {
+    let total = cjN(disk, "total_gb"), free = cjN(disk, "free_gb")
+    guard total > 0, free >= 0 else { return "" }
+    return "剩 \(mPct1(free)) GB（\(Int((free / total * 100).rounded()))%）"
+}
+
 
 /// 磁盘文件：主盘 + 各外挂卷
 @MainActor

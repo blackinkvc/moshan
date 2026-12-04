@@ -359,8 +359,10 @@ protocol CardFitHost: AnyObject {
     func ensureFit(_ card: NSView)
 }
 
+/// 内部可见：`mSwitchCard` 之外的卡（机器规格那种卡底要切档、自己管 paint 的）
+/// 也得在换档后把卡撑高，不能只让 CardKit 自己用。
 @MainActor
-private func requestFit(_ v: NSView) {
+func requestFit(_ v: NSView) {
     var p: NSView? = v
     while let cur = p {
         if let h = cur as? CardFitHost {
