@@ -1942,7 +1942,16 @@ final class DogHeadView: NSView {
     }
 }
 
-/// 进程消耗：CPU / 内存两个榜
+// MARK: - 进程消耗（CPU / 内存 / 磁盘写 / 网络 / 耗电 / Token）
+
+/// 六个维度同一张卡：一条时间轴折线（这个维度里最闹的五个进程）+ 一份排行。
+///
+/// 照网页版重排（2026-12-05）。之前原生只有「谁此刻最大」的四行条形，三处对不上：
+///   1. 卡头只有一串「345 个进程」，没有整机已用内存 / 累计 token，也没有折线 ——
+///      看得见谁最大，看不见它是刚窜上来的还是已经啃了一小时；
+///   2. 维度芯片挤在卡头右边，网页是卡头下面单独一排（`.hw-tabbar`）；
+///   3. 排行只有名字和条，没有应用图标、没有「15 个进程」这种合并注记、右边也没读数。
+/// 现在按网页的四段来：维度排 → 折线（含图例）→ 十行排行 → 口径脚注。
 @MainActor
 func makeHwProcCard(_ hub: Hub) -> NSView {
     let apps = cjA(hub.overviewRaw["apps"])
@@ -1953,54 +1962,646 @@ func makeHwProcCard(_ hub: Hub) -> NSView {
             tokByApp[k.lowercased(), default: 0] += cjN(cjD(v), "in") + cjN(cjD(v), "out")
         }
     }
+
     let legend = MLegend("进程消耗", [
-        "六个口径同一张榜：CPU / 内存 / 磁盘读写 / 网络 / 功耗 / 今日 token。",
-        "磁盘与网络都是**每秒**速率（这一轮采样减上一轮，再除以间隔），不是累计量。",
-        "功耗是按 CPU 时间估的：风扇不转的时候这个数不准，只用来比大小。",
-        "token 那一档按客户端合，不是按进程 —— 模型调用在后台进程里，按进程分不出来。",
+        "六个口径同一张卡：上面一条时间轴折线，下面一份排行。折线只画这个维度里最闹的"
+        + "五个进程 —— 再多的线挤在一起，谁也认不出谁。",
+        "「此刻」是每 10 秒一笔采样，服务端降采样到 30 秒一点返回；折线是近一小时。"
+        + "磁盘与网络都是**每秒**速率（这一轮采样减上一轮，再除以间隔），不是累计量。",
+        "同一应用开的一堆 helper 已经被后端按名字合并了，名字后面会标「N 个进程」——"
+        + "不写清楚的话，这里的数会比活动监视器里最大的那一行还大，看着像错了。",
+        "耗电是按 CPU 时间估的：风扇不转的时候这个数不准，只用来比大小。"
+        + "token 那一档不是硬件指标（按天记、归不到单个进程），所以按客户端排。",
     ])
-    let views: [(String, String)] = [("cpu", "CPU"), ("mem", "内存"), ("dw", "磁盘"),
-                                     ("net", "网络"), ("pwr", "功耗"), ("tok", "token")]
-    return mSwitchCard("进程消耗", icon: "chart.bar", legend: legend, key: "hwproc",
-                       chips: views) { mode in
-        guard !apps.isEmpty else { return ("", [mEmpty("没读到进程表（/api/overview 还在扫）")]) }
-        if mode == "tok" {
-            let list = tokByApp.sorted { $0.value > $1.value }.filter { $0.value > 0 }
-            guard let top = list.first else { return ("", [mEmpty("今天还没有 token 账")]) }
-            var rows: [NSView] = []
-            for (name, v) in list.prefix(7) {
-                rows.append(mWhoRow(name, v, top.value, right: mNum(v) + " token"))
-            }
-            rows.append(tx("按客户端合；共 \(list.count) 个客户端今天发过请求。",
-                           size: 9.5, color: T.text3))
-            return ("\(list.count) 个客户端", rows)
-        }
-        func val(_ a: [String: Any]) -> Double {
-            switch mode {
-            case "mem": return cjN(a, "mem")
-            case "dw": return cjN(a, "dread") + cjN(a, "dwrite")
-            case "net": return cjN(a, "net")
-            case "pwr": return cjN(a, "pwr")
-            default: return cjN(a, "cpu")
-            }
-        }
-        func txt(_ v: Double) -> String {
-            switch mode {
-            case "mem": return String(format: "%.0f MB", v)
-            case "dw", "net": return mNum(v) + "/s"
-            case "pwr": return String(format: "%.2f W", v)
-            default: return String(format: "%.1f%%", v)
-            }
-        }
-        let sorted = apps.sorted { val($0) > val($1) }
-        let top = val(sorted[0])
-        guard top > 0 else { return ("—", [mEmpty("这一档这一轮全是 0（采样间隔里没动）")]) }
-        var rows: [NSView] = []
-        for a in sorted.prefix(7) where val(a) > 0 {
-            rows.append(mWhoRow(cjS(a, "name", "—"), val(a), top, right: txt(val(a))))
-        }
-        return ("\(apps.count) 个进程", rows)
+
+    // 卡头右侧那句话随档位变（网页 `hwpStat`）：硬件五档报「在册 / 已用 / 累计」，
+    // Token 档报「总量 / 缓存命中 / 轮数」。内存这里**不能按进程相加** ——
+    // footprint 的共享页会在每个进程里各记一遍，16 GB 的机器能加出 22.9 GB。
+    let machine = cjD(hub.overviewRaw["machine"])
+    let mem = cjD(machine["mem"])
+    let tokAll = cjN(cjD(cjD(hub.overviewRaw["tokens"])["totals"]), "total")
+    var statText = "\(apps.count) 个进程在册"
+    if cjN(mem, "mem_gb") > 0 {
+        statText += " · 已用 \(hwpNum(cjN(mem, "mem_gb"))) / \(hwpNum(cjN(mem, "mem_total_gb"))) GB"
     }
+    if tokAll > 0 { statText += " · \(hwTokN(tokAll)) tok" }
+    let stat = tx(statText, size: 10.5, color: T.text3)
+    stat.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+    let keys = hwpM.map { $0.k }
+    let bar = MChips(items: hwpM.map { ($0.k, $0.label) },
+                     current: MCardPick.resolved("hwproc", keys))
+    let (panel, body) = cardShell("进程消耗", icon: "chart.bar",
+                                  trailing: stat, legend: legend)
+
+    // 维度排单独一行（网页在卡头下面，不在卡头里）：切档只换下面的内容，
+    // 这排自己留着 —— 每次重建它，点中的那颗会闪一下才亮。
+    body.addArrangedSubview(hstack([bar, spacer()], spacing: 0))
+    let content = VStackFill([], spacing: 6)
+    body.addArrangedSubview(content)
+
+    weak var wContent: NSStackView? = content
+    weak var wPanel: NSView? = panel
+    weak var wStat: NSTextField? = stat
+
+    func paint(_ k: String) {
+        guard let content = wContent else { return }
+        for v in content.arrangedSubviews {
+            content.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        wStat?.stringValue = hwpStat(hub: hub, apps: apps, metric: k)
+        let ph = (wPanel?.bounds.height ?? 0) > 300 ? wPanel!.bounds.height : 546
+        for v in hwpBody(hub: hub, apps: apps, tokByApp: tokByApp, metric: k, panelH: ph) {
+            content.addArrangedSubview(v)
+        }
+        wPanel?.needsLayout = true
+        wPanel?.superview?.needsLayout = true
+        if let wPanel { requestFit(wPanel) }
+    }
+
+    bar.onPick = { k in
+        MCardPick.set("hwproc", k)
+        paint(k)
+    }
+    paint(bar.current)
+    return panel
+}
+
+/// 六个维度。`idx` 是 `app_series.apps[].v[idx]` 的下标 —— 折线用；
+/// `field` 是 `apps[].field` 这份「此刻」的快照，排行用。
+private let hwpM: [(k: String, label: String, idx: Int, field: String, liveMin: Double)] = [
+    ("cpu", "CPU",    0, "cpu",    0.1),
+    ("mem", "内存",    1, "mem",    0.5),
+    ("dw",  "磁盘写",  2, "dwrite", 256),
+    ("net", "网络",    4, "net",    256),
+    ("pwr", "耗电",    5, "pwr",    0.01),
+    ("tok", "Token",  -1, "",       0),
+]
+
+private func hwpDef(_ k: String) -> (k: String, label: String, idx: Int, field: String, liveMin: Double) {
+    hwpM.first { $0.k == k } ?? hwpM[0]
+}
+
+/// 卡头右侧那句：硬件五档报「多少个进程在册 / 整机已用内存 / 累计 token」，
+/// Token 档换报「总量 / 缓存命中 / 轮数」（网页 `hwpStat` 的两套说法）。
+@MainActor
+private func hwpStat(hub: Hub, apps: [[String: Any]], metric: String) -> String {
+    let t = cjD(hub.overviewRaw["tokens"])
+    let tot = cjD(t["totals"])
+    if metric == "tok" {
+        var s = "\(hwTokN(cjN(tot, "total"))) tok"
+        let hit = cjN(t, "cache_hit")
+        if hit > 0 { s += " · 缓存命中 \(String(format: "%.1f", hit * 100))%" }
+        s += " · \(Int(cjN(tot, "calls"))) 轮"
+        return s
+    }
+    let mem = cjD(cjD(hub.overviewRaw["machine"])["mem"])
+    var s = "\(apps.count) 个进程在册"
+    if cjN(mem, "mem_gb") > 0 {
+        s += " · 已用 \(hwpNum(cjN(mem, "mem_gb"))) / \(hwpNum(cjN(mem, "mem_total_gb"))) GB"
+    }
+    if cjN(tot, "total") > 0 { s += " · \(hwTokN(cjN(tot, "total"))) tok" }
+    return s
+}
+
+/// 这一格的一页内容：折线 + 图例 + 排行 + 脚注（Token 那档换成客户端排行）
+///
+/// `panelH` 是这张卡到手的高度：折线是**唯一能长的那块**，排行几行定下来之后，
+/// 剩下的高度全给它 —— 这台机器上 CPU 过 0.01% 的常常只有六七个进程，
+/// 折线要是写死 140，卡底就会空出一整片（用户最常抱怨的那种「下半张空着」）。
+@MainActor
+private func hwpBody(hub: Hub, apps: [[String: Any]], tokByApp: [String: Double],
+                     metric: String, panelH: CGFloat) -> [NSView] {
+    guard !apps.isEmpty else { return [mEmpty("没读到进程表（/api/overview 还在扫）")] }
+    let M = hwpDef(metric)
+
+    if M.k == "tok" { return hwpTokBody(hub: hub, panelH: panelH) }
+
+    // —— 排行先定下来：这一维度上有数的，宽卡十行（网页 `maxRows = narrow ? 7 : 10`）——
+    func val(_ a: [String: Any]) -> Double {
+        switch M.k {
+        case "mem": return cjN(a, "mem")
+        case "dw": return cjN(a, "dwrite")
+        case "net": return cjN(a, "net")
+        case "pwr": return cjN(a, "pwr")
+        default: return cjN(a, "cpu")
+        }
+    }
+    // 不设门槛：网页那份采样里「闲置」也是 0.1%，原生这份常常直接是 0 ——
+    // 按 0.01 过滤的话，这台机器上常常只剩五六个进程，底下的图就得撑到两百多点高，
+    // 比例跟网页完全不是一个样。排满十行（0.0% 的条只留一道 2% 的根）更接近，
+    // 也真的有用：第 6 到第 10 名正是「接下来会不会涨上去」的那几个。
+    let rows = Array(apps.sorted { val($0) > val($1) }.prefix(10))
+
+    var out: [NSView] = []
+
+    // —— 折线：这个维度里最闹的五个 ——
+    let ap = cjD(hub.overviewRaw["app_series"])
+    let at = (ap["at"] as? [String]) ?? []
+    var series: [(name: String, pts: [Double])] = []
+    for a in cjA(ap["apps"]) {
+        let vv = (a["v"] as? [[Any]]) ?? []
+        guard M.idx >= 0, M.idx < vv.count else { continue }
+        let pts = vv[M.idx].map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+        if !pts.isEmpty { series.append((cjS(a, "name", "—"), pts)) }
+    }
+    let live = series.filter { ($0.pts.max() ?? 0) >= M.liveMin }
+        .sorted { ($0.pts.max() ?? 0) > ($1.pts.max() ?? 0) }
+        .prefix(5)
+        .map { $0 }
+
+    if at.count < 5 {
+        out.append(tx("正在攒数据：已采 \(at.count) 点，满 5 点开始画（每 30 秒一个点）",
+                      size: 11, color: T.text3))
+    } else if live.isEmpty {
+        out.append(tx(hwpEmpty(M.k), size: 11, color: T.text3))
+    } else {
+        let peak = live.flatMap { $0.pts }.max() ?? 0
+        out.append(hstack([
+            tx("近一小时的\(M.label)（前 \(live.count) 名）", size: 10, color: T.text3),
+            spacer(),
+            tx("峰值 \(hwpFmt(M.k, peak))", size: 10, color: T.text3, mono: true),
+        ], spacing: 8))
+        let chart = HWPChart()
+        chart.at = at
+        chart.metric = M.k
+        chart.lines = live
+        // 卡高 −（卡头 77 + 维度排 30 + 标题/图例/脚注 44 + 每行 22）—— 余下的归折线
+        chart.chartH = max(120, panelH - 151 - CGFloat(rows.count) * 22)
+        out.append(chart)
+        // 图例：色块 + 名字（跟折线同一套 Who 配色，认色即认人）
+        var legendRow: [NSView] = []
+        for l in live {
+            let dot = NSView()
+            dot.wantsLayer = true
+            dot.layer?.backgroundColor = Who.color(l.name).cgColor
+            dot.layer?.cornerRadius = 2
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.widthAnchor.constraint(equalToConstant: 7).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
+            let nm = tx(l.name, size: 10, color: T.text3)
+            nm.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            legendRow.append(hstack([dot, nm], spacing: 4))
+        }
+        out.append(hstack(legendRow + [spacer()], spacing: 12))
+    }
+
+    let base = rows.first.map { val($0) } ?? 0
+    if rows.isEmpty || base <= 0 {
+        out.append(mEmpty("这会儿没有进程在吃\(M.label)"))
+        return out
+    }
+    for a in rows {
+        let name = cjS(a, "name", "—")
+        var sub: [String] = []
+        if Int(cjN(a, "pids")) > 1 { sub.append("\(Int(cjN(a, "pids"))) 个进程") }
+        if let t = tokByApp[name.lowercased()], t > 0 { sub.append("\(hwTokN(t)) tok") }
+        out.append(hwpRow(name: name, icon: cjS(a, "icon"),
+                          sub: sub.joined(separator: " · "),
+                          value: val(a), maxV: base, right: hwpFmt(M.k, val(a)),
+                          tint: Who.color(name), api: hub.api))
+    }
+    // —— 口径脚注 ——
+    var note = "按\(M.label)排 · 按进程名合并 · 条形相对第一名"
+    if M.k == "mem" { note += " · 内存取 phys_footprint（含压缩页）" }
+    out.append(tx(note, size: 10.5, color: T.text3))
+    return out
+}
+
+/// Token 这一档跟硬件那五档不是一回事：没有 10 秒采样，也归不到单个进程
+/// （会话日志只记到「哪天、哪个模型、花了多少」）。所以这里换一套：
+/// 上面近七天的每日柱（实心=输出、浅色=输入），下面按模型排行 ——
+/// 跟网页 `renderHWProcTok` 同一套口径，否则切到这一档就是一大片空白。
+@MainActor
+private func hwpTokBody(hub: Hub, panelH: CGFloat) -> [NSView] {
+    let t = cjD(hub.overviewRaw["tokens"])
+    let tot = cjD(t["totals"])
+    var out: [NSView] = []
+
+    let days = Array(cjA(t["by_day"]).suffix(7))
+    if days.count >= 2 {
+        let d0 = cjS(days[0], "d")
+        out.append(hstack([
+            tx("每天烧了多少 token（实心=输出，浅色=输入）", size: 10, color: T.text3),
+            spacer(),
+            tx(d0.count >= 10 ? String(d0.dropFirst(5)) + " 起" : d0,
+               size: 10, color: T.text3, mono: true),
+        ], spacing: 8))
+        let bars = HWPBarChart()
+        bars.days = days.map {
+            let d = cjS($0, "d")
+            return (label: d.count >= 10 ? String(d.dropFirst(5)) : d,
+                    tin: cjN($0, "in"), tout: cjN($0, "out"))
+        }
+        // 柱高跟着剩下多少高度走（模型行数少的时候别在卡底留一大片）
+        let nRows = min(9, cjA(t["by_model"]).filter { cjN($0, "total") > 0 }.count)
+        bars.chartH = min(260, max(120, (panelH - 77) - 128 - CGFloat(nRows) * 22))
+        out.append(bars)
+    } else {
+        out.append(tx("还没有两天的 token 记录，攒够两天才有柱", size: 11, color: T.text3))
+    }
+
+    let models = cjA(t["by_model"]).filter { cjN($0, "total") > 0 }
+        .sorted { cjN($0, "total") > cjN($1, "total") }
+    guard let top = models.first else {
+        out.append(mEmpty("这段时间没有 token 记录"))
+        return out
+    }
+    let topV = cjN(top, "total")
+    for r in models.prefix(9) {
+        let model = cjS(r, "model", "—")
+        let n = Int(cjN(r, "n"))
+        out.append(hwpRow(name: model, icon: "", sub: n > 0 ? "\(n) 轮" : "",
+                          value: cjN(r, "total"), maxV: topV, right: hwTokN(cjN(r, "total")),
+                          tint: Who.color(model), api: hub.api))
+    }
+    // 四格汇总（网页 `.hw-toksum`）：输入 / 输出 / 缓存命中 / 命中率
+    let hit = cjN(t, "cache_hit")
+    func cell(_ v: String, _ k: String) -> NSView {
+        vstack([tx(v, size: 15, weight: .semibold, color: T.text, mono: true),
+                tx(k, size: 9.5, color: T.text3)], spacing: 2, align: .leading)
+    }
+    out.append(hstack([
+        cell(hwTokN(cjN(tot, "in")), "输入"),
+        cell(hwTokN(cjN(tot, "out")), "输出"),
+        cell(hwTokN(cjN(tot, "cached")), "缓存命中"),
+        cell(hit > 0 ? String(format: "%.1f%%", hit * 100) : "—", "命中率"),
+        spacer(),
+    ], spacing: 26, align: .top))
+    out.append(tx("按模型排 · 条形相对第一名 · 会话日志只记到模型，归不到单个进程",
+                  size: 10.5, color: T.text3))
+    return out
+}
+
+/// 每日 token 柱（网页 `hwBarSvg`）：一根柱里两段 —— 浅色是输入、实心是输出。
+/// 一天几亿输入压着几十万输出，不分开画就看不出「这天的量是读进来的还是写出去的」。
+final class HWPBarChart: NSView {
+    var days: [(label: String, tin: Double, tout: Double)] = []
+    var chartH: CGFloat = 148
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: chartH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 40, !days.isEmpty else { return }
+        let labH: CGFloat = 14, topPad: CGFloat = 8
+        let base = bounds.height - labH
+        let maxV = max(1, days.map { $0.tin + $0.tout }.max() ?? 1)
+        let slot = bounds.width / CGFloat(days.count)
+        let bw = max(6, slot * 0.58)
+        let attr: [NSAttributedString.Key: Any] = [.font: T.font(8.5), .foregroundColor: T.text3]
+
+        for (i, d) in days.enumerated() {
+            let x = CGFloat(i) * slot + (slot - bw) / 2
+            let total = d.tin + d.tout
+            let h = CGFloat(total / maxV) * (base - topPad)
+            let outH = total > 0 ? h * CGFloat(d.tout / total) : 0
+            let inH = h - outH
+            if inH > 0.5 {
+                T.priHi.withAlphaComponent(0.30).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: base - inH, width: bw, height: inH),
+                             xRadius: 3, yRadius: 3).fill()
+            }
+            if outH > 0.5 {
+                T.pri.withAlphaComponent(0.85).setFill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: base - inH - outH,
+                                                 width: bw, height: outH),
+                             xRadius: 3, yRadius: 3).fill()
+            }
+            let w = (d.label as NSString).size(withAttributes: attr).width
+            (d.label as NSString).draw(at: NSPoint(x: x + bw / 2 - w / 2, y: bounds.height - 12),
+                                       withAttributes: attr)
+        }
+        T.line.setFill()
+        NSRect(x: 0, y: base, width: bounds.width, height: 1).fill()
+    }
+}
+
+/// 排行一行：图标托 + 名字（+ 灰注）+ 条 + 右读数
+///
+/// 名字和灰注分成两个 label：拼成一段富文本的话，遇到 `com.apple.WebKit.WebContent`
+/// 这种长名，省略号会连后面「19 个进程」一起吞掉一半（网页那张格子是两列，
+/// 名字截断、徽标照常显示）。名字让宽，徽标不让 —— 它只有十来个字，值得占位。
+@MainActor
+private func hwpRow(name: String, icon: String, sub: String, value: Double, maxV: Double,
+                    right: String, tint: NSColor, api: HubAPI) -> NSView {
+    let badge = ProcBadge(name: name, icon: icon, api: api)
+    let nm = tx(name, size: 11.5, color: T.text2)
+    nm.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    nm.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+    // 名字 + 灰注占**固定一格**（网页 `minmax(88px,190px)`）：让它们自己拿宽度的话，
+    // 每行的条就从不同的 x 起步，十行摆在一起像五线谱没对齐。
+    //
+    // 名字的宽按「200 − 灰注实测宽」写死，而不是丢给两边去协商：协商的结果是
+    // 长名那一行的隐含宽超过 200，Auto Layout 就把「200 等宽」那条给挑了，
+    // 于是唯独那一行的条往左缩了十几点（2026-12-05 在 WebKit 那行上撞见）。
+    var colItems: [NSView] = []
+    var subW: CGFloat = 0
+    if !sub.isEmpty {
+        subW = (sub as NSString).size(withAttributes: [.font: T.font(9.5)]).width + 5
+        let s = tx(sub, size: 9.5, color: T.text3)
+        s.setContentCompressionResistancePriority(.required, for: .horizontal)
+        s.setContentHuggingPriority(.required, for: .horizontal)
+        colItems.append(s)
+    }
+    nm.widthAnchor.constraint(equalToConstant: max(48, 200 - subW)).isActive = true
+    nm.setContentHuggingPriority(.init(1), for: .horizontal)
+    let col = NSView()
+    col.translatesAutoresizingMaskIntoConstraints = false
+    col.widthAnchor.constraint(equalToConstant: 200).isActive = true
+    let inner = hstack([nm] + colItems, spacing: 5)
+    inner.translatesAutoresizingMaskIntoConstraints = false
+    col.addSubview(inner)
+    NSLayoutConstraint.activate([
+        inner.leadingAnchor.constraint(equalTo: col.leadingAnchor),
+        inner.centerYAnchor.constraint(equalTo: col.centerYAnchor),
+    ])
+
+
+    let track = NSView()
+    track.wantsLayer = true
+    track.layer?.backgroundColor = T.lineSoft.cgColor
+    track.layer?.cornerRadius = 2.5
+    track.translatesAutoresizingMaskIntoConstraints = false
+    track.heightAnchor.constraint(equalToConstant: 5).isActive = true
+    let fill = NSView()
+    fill.wantsLayer = true
+    fill.layer?.backgroundColor = tint.withAlphaComponent(0.55).cgColor
+    fill.layer?.cornerRadius = 2.5
+    fill.translatesAutoresizingMaskIntoConstraints = false
+    track.addSubview(fill)
+    let k = max(0.02, min(1, maxV <= 0 ? 0 : value / maxV))
+    NSLayoutConstraint.activate([
+        fill.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+        fill.topAnchor.constraint(equalTo: track.topAnchor),
+        fill.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+        fill.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: k),
+    ])
+
+    let vv = tx(right, size: 10.5, color: T.text2, mono: true)
+    vv.widthAnchor.constraint(equalToConstant: 62).isActive = true
+    vv.alignment = .right
+    let row = hstack([badge, col, track, vv], spacing: 7)
+    row.heightAnchor.constraint(equalToConstant: 21).isActive = true
+    row.toolTip = name
+    return row
+}
+
+// MARK: - 进程消耗的零件
+
+/// 应用图标托（18×18 圆角 5）。有真图标贴图，没有就用名字色的字母块 ——
+/// 网页 `.idb` 就是这个两路：`.app` 贴 /api/icon 转出来的 png，系统进程给类别图形。
+@MainActor
+final class ProcBadge: NSView {
+    private let img = NSImageView()
+    private var letter: NSTextField?
+
+    init(name: String, icon: String, api: HubAPI) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        layer?.masksToBounds = true
+        layer?.backgroundColor = Who.color(name).withAlphaComponent(0.15).cgColor
+
+        img.translatesAutoresizingMaskIntoConstraints = false
+        img.imageScaling = .scaleProportionallyUpOrDown
+        img.isHidden = true
+        addSubview(img)
+
+        let ch = name.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "·"
+        let l = tx(ch, size: 9.5, weight: .bold, color: Who.color(name))
+        l.alignment = .center
+        addSubview(l)
+        letter = l
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 18),
+            heightAnchor.constraint(equalToConstant: 18),
+            img.leadingAnchor.constraint(equalTo: leadingAnchor),
+            img.trailingAnchor.constraint(equalTo: trailingAnchor),
+            img.topAnchor.constraint(equalTo: topAnchor),
+            img.bottomAnchor.constraint(equalTo: bottomAnchor),
+            l.centerXAnchor.constraint(equalTo: centerXAnchor),
+            l.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -0.5),
+        ])
+        if !icon.isEmpty {
+            if let cached = ProcIconCache.shared.image(icon) {
+                apply(cached)
+            } else {
+                ProcIconCache.shared.fetch(icon, api) { [weak self] got in
+                    self?.apply(got)
+                }
+            }
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    private func apply(_ image: NSImage) {
+        img.image = image
+        img.isHidden = false
+        letter?.isHidden = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+    }
+}
+
+/// `/api/icon` 的小缓存：一张卡十行、每次刷新都重建，不缓存就是十次请求。
+/// 失败记进 `miss`，别每次刷新都去问一遍 404。
+@MainActor
+final class ProcIconCache {
+    static let shared = ProcIconCache()
+    private var imgs: [String: NSImage] = [:]
+    private var miss: Set<String> = []
+    private var busy: Set<String> = []
+
+    func image(_ key: String) -> NSImage? { imgs[key] }
+
+    func fetch(_ key: String, _ api: HubAPI, apply: @escaping (NSImage) -> Void) {
+        guard !miss.contains(key), !busy.contains(key) else { return }
+        busy.insert(key)
+        Task { [weak self] in
+            var got: NSImage?
+            if let d = try? await api.data("/api/icon", query: ["f": key]),
+               let i = NSImage(data: d), i.size.width > 1 { got = i }
+            guard let self else { return }
+            self.busy.remove(key)
+            if let got {
+                self.imgs[key] = got
+                apply(got)
+            } else {
+                self.miss.insert(key)
+            }
+        }
+    }
+}
+
+/// 一条时间轴上的五条线（网页 `hwMultiLine`）：横向拉满卡片，纵轴贴着峰值取整。
+/// 横向不能用 SVG 那套 `preserveAspectRatio="none"` 的思路 —— AppKit 里直接按
+/// 实际像素算坐标，字和线都是原尺寸，不会一边被拉扁。
+final class HWPChart: NSView {
+    var at: [String] = []
+    var lines: [(name: String, pts: [Double])] = []
+    var metric: String = "cpu"
+    var chartH: CGFloat = 140
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: chartH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 60, !lines.isEmpty, at.count > 1 else { return }
+        let peak = lines.flatMap { $0.pts }.max() ?? 0
+        let maxV = hwpNiceMax(peak)
+        // 左边留多少看刻度字有多长：「9 MB/s」比「7%」宽一倍，写死 30 会把字切掉
+        let widest = CGFloat(hwpAxis(metric, maxV).count) * 5.6
+        let padL = max(30, 10 + widest)
+        let padT: CGFloat = 6, padB: CGFloat = 15
+        let plot = NSRect(x: padL, y: padT,
+                          width: max(20, bounds.width - padL - 10),
+                          height: max(20, bounds.height - padT - padB))
+        guard plot.height > 16 else { return }
+        let base = plot.maxY
+        func py(_ v: Double) -> CGFloat {
+            let k = min(1, max(0, v) / maxV)
+            return base - CGFloat(k) * plot.height
+        }
+
+        // 网格 + 纵轴刻度（五档）
+        let labFont = T.font(8.5)
+        for g in 0...4 {
+            let y = plot.minY + plot.height * CGFloat(g) / 4
+            T.line.withAlphaComponent(0.55).setFill()
+            NSRect(x: plot.minX, y: y, width: plot.width, height: 1).fill()
+            let s = hwpAxis(metric, maxV * (1 - Double(g) / 4))
+            let attr: [NSAttributedString.Key: Any] = [.font: labFont,
+                                                       .foregroundColor: T.text3]
+            let w = (s as NSString).size(withAttributes: attr).width
+            (s as NSString).draw(at: NSPoint(x: plot.minX - 6 - w, y: y - 5.5),
+                                 withAttributes: attr)
+        }
+
+        // 横轴：首 / 中 / 尾三个时间（首尾贴边，别被卡边切掉）
+        let picks: [(Int, NSTextAlignment)] = [(0, .left),
+                                               (at.count / 2, .center),
+                                               (at.count - 1, .right)]
+        for (i, align) in picks where i >= 0 && i < at.count {
+            let s = at[i]
+            let attr: [NSAttributedString.Key: Any] = [.font: labFont,
+                                                       .foregroundColor: T.text3]
+            let w = (s as NSString).size(withAttributes: attr).width
+            var x = plot.minX + CGFloat(i) / CGFloat(max(1, at.count - 1)) * plot.width
+            if align == .center { x -= w / 2 }
+            if align == .right { x -= w }
+            (s as NSString).draw(at: NSPoint(x: max(0, x), y: bounds.height - 12),
+                                 withAttributes: attr)
+        }
+
+        // 线：点数超过一像素一个就先抽稀，再走单调三次平滑（不过冲）
+        let maxPts = max(3, Int(plot.width / 1.6))
+        for l in lines {
+            let vals = Curve.thin(l.pts, to: maxPts)
+            guard vals.count > 1 else { continue }
+            let step = plot.width / CGFloat(vals.count - 1)
+            let pts = vals.enumerated().map {
+                NSPoint(x: plot.minX + CGFloat($0.offset) * step, y: py($0.element))
+            }
+            let path = Curve.path(pts)
+            path.lineWidth = 1.7
+            path.lineJoinStyle = .round
+            path.lineCapStyle = .round
+            Who.color(l.name).withAlphaComponent(0.92).setStroke()
+            path.stroke()
+        }
+        // 基线
+        T.line.setFill()
+        NSRect(x: plot.minX, y: base, width: plot.width, height: 1).fill()
+    }
+}
+
+/// 峰值往上取到 1 / 2 / 5 / 10 × 10ⁿ（网页 `hwNiceMax`）—— 否则 5.3% 的峰
+/// 会被抬到 10%，图上小半截是空的。
+private func hwpNiceMax(_ v: Double) -> Double {
+    let raw = max(0.0001, v)
+    let pow10 = pow(10.0, floor(log10(raw)))
+    let r = raw / pow10
+    // 档位放细（照网页第二版 hwNiceMax）：只有 1/2/5/10 的话，6% 的峰会被抬到 10%，
+    // 图上小半截全空着 —— 补上 1.2 / 1.5 / 2.5 / 3 / 4 / 6 / 8，柱顶基本落在 85% 高。
+    let ladder: [Double] = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+    let step = ladder.first { r <= $0 + 1e-9 } ?? 10
+    return step * pow10
+}
+
+/// 读数（行尾那一列）：网页 `HWP_M[].f`
+private func hwpFmt(_ k: String, _ v: Double) -> String {
+    switch k {
+    case "mem": return hwMem(v)
+    case "dw", "net": return hwBps(v)
+    case "pwr": return v < 10 ? String(format: "%.2f W", v) : String(format: "%.1f W", v)
+    default: return String(format: "%.1f%%", v)
+    }
+}
+
+/// 纵轴刻度（网页 `HWP_M[].ax`）
+private func hwpAxis(_ k: String, _ v: Double) -> String {
+    switch k {
+    case "cpu": return "\(Int(v.rounded()))%"
+    case "mem": return hwMem(v)
+    case "dw", "net": return hwBps(v, dec: 0)
+    case "pwr": return v < 0.05 ? "0 W" : String(format: "%.1f W", v)
+    default: return String(format: "%.1f%%", v)
+    }
+}
+
+/// 这一档「一条都没有」时说的话 —— 每档原因不同，不能一律「没有数据」
+private func hwpEmpty(_ k: String) -> String {
+    switch k {
+    case "mem": return "没有内存采样"
+    case "dw": return "这一小时没人往盘上写东西"
+    case "net": return "这一小时没有网络流量（nettop 每 60 秒采一次）"
+    case "pwr": return "这一小时没有可读的能耗采样（别人的进程读不到）"
+    default: return "这一小时 CPU 一直是 0"
+    }
+}
+
+/// 内存口径（网页 `hwMem`）：小数量保留一位小数，过 10 MB 取整，过 1 GB 换单位
+private func hwMem(_ v: Double) -> String {
+    let n = max(0, v)
+    if n < 1 { return "0" }
+    if n >= 1024 { return String(format: n >= 10240 ? "%.0f GB" : "%.1f GB", n / 1024) }
+    if n >= 10 { return String(format: "%.0f MB", n.rounded()) }
+    return String(format: "%.1f MB", n)
+}
+
+/// 速率口径（网页 `hwBps`）：轴上的 0 别写成「0 B/s」，跟旁边的 KB/s 打架
+private func hwBps(_ v: Double, dec: Int? = nil) -> String {
+    let n = max(0, v)
+    let d = dec ?? 1
+    if n >= 1048576 { return String(format: "%.\(d)f MB/s", n / 1048576) }
+    if n >= 1024 {
+        return n >= 10240 ? String(format: "%.0f KB/s", n / 1024)
+                          : String(format: "%.\(d)f KB/s", n / 1024)
+    }
+    if n < 1 { return "0" }
+    return "\(Int(n.rounded())) B/s"
+}
+
+/// token 数（网页 `hwTokN`）
+private func hwTokN(_ v: Double) -> String {
+    let n = max(0, v)
+    if n >= 1e9 { return String(format: "%.2fB", n / 1e9) }
+    if n >= 1e6 { return String(format: n >= 1e8 ? "%.0fM" : "%.1fM", n / 1e6) }
+    if n >= 1e3 { return "\(Int((n / 1e3).rounded()))K" }
+    return "\(Int(n.rounded()))"
+}
+
+/// 11.4 → "11.4"、12.0 → "12"（卡头那句「已用 12 / 16 GB」不写 12.0）
+private func hwpNum(_ v: Double) -> String {
+    v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)
 }
 
 /// 今天内存曲线：近 24 个点的内存占用
