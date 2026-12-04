@@ -1321,57 +1321,235 @@ func makeDiskBrowseCard(_ hub: Hub) -> NSView {
     return panel
 }
 
-/// 巡检日志：上次结果 + 检查项 + 跑一轮 / 自愈
+/// 巡检日志：常驻状态 + 中断条 + 每轮一条的流水 + 跑一轮 / 自愈
+///
+/// 照网页版重排（2026-12-05）。网页这张卡的重点不是「最新一轮通过没通过」——
+/// 那是 KPI 数字能答的；它答的是「昨天到底断了多久、哪一轮修了什么」，
+/// 所以主体是**每轮一条的流水**（时间 / 判定 / 查了什么 · 来源 / 报告入口），
+/// 上面压一条最近的中断（多久 + 哪种断法），最上面一行常驻状态和两个动作。
+/// 原来这里只有四格数字 + 一句「没有待处理项」，历史一条都看不到。
 @MainActor
 func makeInspLogCard(_ hub: Hub) -> NSView {
+    let ins = cjD(hub.dashRaw["inspect"])
+    let alive = cjD(ins["alive"])
+    let downs = cjA(ins["downs"])
+    var rows = cjA(ins["rows"])
+
+    // /api/inspect/state 是「手动那一轮」的实时态；dash 的 rows 才是流水。
+    // 两个口子都可能单边失败，所以缺了流水就用 repair.result 拼一行兜底。
     let repair = cjD(hub.inspectRaw["repair"])
     let res = cjD(repair["result"])
     let running = cjB(repair, "running")
-    let at = cjS(res, "at", cjS(repair, "at", "—"))
-    let pass = Int(cjN(res, "checks_passed"))
-    let total = Int(cjN(res, "checks_total"))
-    let failed = Int(cjN(res, "failed"))
-
-    let (panel, body) = cardShell("巡检日志", icon: "doc.text.magnifyingglass",
-                                  trailing: tx(at, size: 10.5, color: T.text3, mono: true))
-
-    if total == 0 {
-        body.addArrangedSubview(mEmpty(cjS(repair, "error", "还没跑过巡检")))
-    } else {
-        body.addArrangedSubview(mKpiRow([
-            mKpi("通过项", "\(pass)/\(total)", tone: failed > 0 ? T.warn : T.ok),
-            mKpi("失败", "\(failed)", tone: failed > 0 ? T.bad : T.text),
-            mKpi("待手工", "\(Int(cjN(res, "manual")))"),
-            mKpi("自愈修复", "\(Int(cjN(res, "fixed")))"),
-        ]))
-        body.addArrangedSubview(hairline())
-        let items = cjA(res["items"])
-        let unresolved = cjA(res["unresolved"])
-        if items.isEmpty && unresolved.isEmpty {
-            body.addArrangedSubview(mLine("没有待处理项", right: "全绿", dot: true))
-        } else {
-            for it in items.prefix(6) {
-                body.addArrangedSubview(mLine(cjS(it, "name", cjS(it, "id", "未命名项")),
-                                              right: cjS(it, "detail"), dot: false, tone: T.warn))
-            }
-            for it in unresolved.prefix(6) {
-                body.addArrangedSubview(mLine(cjS(it, "name", cjS(it, "id", "待处理")),
-                                              right: cjS(it, "detail")))
-            }
-        }
-        let report = cjS(res, "report")
-        if !report.isEmpty {
-            body.addArrangedSubview(tx("报告　\((report as NSString).lastPathComponent)",
-                                       size: 10, color: T.text3))
-        }
+    if rows.isEmpty, !res.isEmpty {
+        let total = Int(cjN(res, "checks_total")), bad = Int(cjN(res, "failed"))
+        rows = [[
+            "at": cjS(res, "at", "—"),
+            "verdict": bad > 0 ? "有问题" : "通过",
+            "level": bad > 0 ? "warn" : "ok",
+            "brief": "\(Int(cjN(res, "checks_passed")))/\(total) 检查",
+            "src": "巡检 + 自愈",
+            "report": cjS(res, "report"),
+        ]]
     }
 
-    let run = BlockButton(running ? "正在巡检…" : "跑一轮") { Task { await PluginActions.inspect(hub, heal: false) } }
-    let heal = BlockButton("巡检并自愈") { Task { await PluginActions.inspect(hub, heal: true) } }
-    run.isEnabled = !running
-    heal.isEnabled = !running
-    body.addArrangedSubview(hstack([run, heal, spacer()], spacing: 14))
+    let at = cjS(rows.first ?? [:], "at", cjS(res, "at", ""))
+    let (panel, body) = cardShell("巡检日志", icon: "doc.text.magnifyingglass",
+                                  trailing: tx(mShortTime(at), size: 10.5,
+                                               color: T.text3, mono: true))
+
+    guard !rows.isEmpty else {
+        body.addArrangedSubview(mEmpty("还没跑过巡检（口令：8774 的 /api/repair）"))
+        body.addArrangedSubview(hstack([runButton(hub, running), healButton(hub, running),
+                                        spacer()], spacing: 8))
+        return panel
+    }
+
+    // —— 第一行：常驻状态 + 两个动作 ——
+    // 超 180 秒没刷就红：alive 文件是「上次心跳」，进程死了文件还躺着。
+    let fresh = cjB(alive, "fresh")
+    var live = NSMutableAttributedString()
+    let liveText = fresh
+        ? "常驻\(cjB(alive, "always") ? "" : "（按需）") · 已连续 "
+        : "常驻进程没在跑"
+    live.append(NSAttributedString(string: liveText, attributes: [
+        .font: T.font(11.5), .foregroundColor: T.text2,
+    ]))
+    if fresh, !cjS(alive, "up").isEmpty {
+        live.append(NSAttributedString(string: cjS(alive, "up"), attributes: [
+            .font: T.font(11.5, .semibold), .foregroundColor: T.text,
+        ]))
+    }
+    if fresh, cjN(alive, "pid") > 0 {
+        live.append(NSAttributedString(string: " · pid \(Int(cjN(alive, "pid")))", attributes: [
+            .font: T.mono(10.5), .foregroundColor: T.text3,
+        ]))
+    }
+    if !fresh, !cjS(alive, "at").isEmpty {
+        live.append(NSAttributedString(string: "（最后心跳 \(mHm(cjS(alive, "at")))）", attributes: [
+            .font: T.font(10.5), .foregroundColor: T.text3,
+        ]))
+    }
+    let liveLabel = NSTextField(labelWithAttributedString: live)
+    liveLabel.maximumNumberOfLines = 1
+    liveLabel.lineBreakMode = .byTruncatingTail
+    liveLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let liveRow = hstack([DotView(on: fresh), liveLabel, spacer(),
+                          runButton(hub, running), healButton(hub, running)], spacing: 8)
+    body.addArrangedSubview(liveRow)
+
+    // —— 中断条：只放最近一次（历史都在下面的流水里）——
+    // 收成一行：多久 + 哪种断法。原因和处理办法放 tooltip —— 常驻摆着要占三四行，
+    // 把真正要看的流水推下去。
+    if let dn = downs.last {
+        let box = TapChip()
+        box.toolTip = [cjS(dn, "reason"), cjS(dn, "fix")]
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        box.onTap = { _ in PluginActions.open("/?v=ops#card=inspLog") }
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let t = tx(mShortTime(cjS(dn, "from")), size: 11, color: T.text3, mono: true)
+        t.widthAnchor.constraint(equalToConstant: 76).isActive = true
+        let v = tx("中断", size: 11, weight: .semibold, color: T.bad)
+        v.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        let dur = cjS(dn, "duration")
+        let title = cjS(dn, "title")
+        let box2 = NSMutableAttributedString()
+        if !dur.isEmpty {
+            box2.append(NSAttributedString(string: dur, attributes: [
+                .font: T.font(11.5, .semibold), .foregroundColor: T.text,
+            ]))
+        }
+        if !title.isEmpty {
+            box2.append(NSAttributedString(string: (dur.isEmpty ? "" : " · ") + title, attributes: [
+                .font: T.font(11.5), .foregroundColor: T.text2,
+            ]))
+        }
+        let mid = NSTextField(labelWithAttributedString: box2)
+        mid.maximumNumberOfLines = 1
+        mid.lineBreakMode = .byTruncatingTail
+        mid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let x = tx("已恢复 ›", size: 10.5, color: T.ok)
+        let row = hstack([t, v, mid, spacer(), x], spacing: 8)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            row.topAnchor.constraint(equalTo: box.topAnchor, constant: 3),
+            row.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -3),
+        ])
+        body.addArrangedSubview(box)
+    }
+
+    body.addArrangedSubview(hairline())
+
+    // —— 流水：一行一轮 ——
+    // 卡是固定档、不滚，所以只画放得下的前 N 条；剩下的用脚注交代去处。
+    let shown = 9
+    var list: [NSView] = []
+    for (i, r) in rows.prefix(shown).enumerated() {
+        if i > 0 { list.append(hairline(T.lineSoft)) }
+        list.append(inspRowView(r))
+    }
+    body.addArrangedSubview(VStackFill(list, spacing: 0))
+    if rows.count > shown {
+        body.addArrangedSubview(tx("共 \(rows.count) 轮 · 更早的在网页版这张卡里",
+                                   size: 10, color: T.text3))
+    }
     return panel
+}
+
+/// 流水一行：「时间 / 判定 / 查了什么 · 来源 / 报告 ›」，跟网页 `.ilg-i` 同一套列
+@MainActor
+private func inspRowView(_ r: [String: Any]) -> NSView {
+    let t = tx(mShortTime(cjS(r, "at")), size: 11, color: T.text3, mono: true)
+    t.widthAnchor.constraint(equalToConstant: 76).isActive = true
+    let level = cjS(r, "level")
+    let tone: NSColor = level == "ok" ? T.ok : (level == "bad" ? T.bad
+                                               : (level == "warn" ? T.warn : T.text2))
+    let v = tx(cjS(r, "verdict", "—"), size: 11, weight: .semibold, color: tone)
+    v.widthAnchor.constraint(equalToConstant: 30).isActive = true
+
+    // 摘要分两段：前面是「检查了什么」，后面淡色跟来源 / 磁盘 / 待人工。
+    // 来源排第一 —— 看历史最想知道的是「这轮自己动手了没」。
+    var tail: [String] = []
+    if !cjS(r, "src").isEmpty { tail.append(cjS(r, "src")) }
+    let downSvc = (r["down_svc"] as? [String]) ?? []
+    if !downSvc.isEmpty { tail.append("离线 " + downSvc.joined(separator: "/")) }
+    if cjN(r, "disk") > 0 { tail.append("磁盘 \(Int(cjN(r, "disk")))%") }
+    let unres = (r["unresolved"] as? [String]) ?? []
+    if !unres.isEmpty { tail.append("待人工 " + unres.joined(separator: "/")) }
+
+    let m = NSMutableAttributedString()
+    m.append(NSAttributedString(string: cjS(r, "brief"), attributes: [
+        .font: T.font(11.5), .foregroundColor: T.text2,
+    ]))
+    if !tail.isEmpty {
+        m.append(NSAttributedString(string: "  " + tail.joined(separator: " · "), attributes: [
+            .font: T.font(10.5), .foregroundColor: T.text3,
+        ]))
+    }
+    let mid = NSTextField(labelWithAttributedString: m)
+    mid.maximumNumberOfLines = 1
+    mid.lineBreakMode = .byTruncatingTail
+    mid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+    let report = cjS(r, "report")
+    let rep = tx(report.isEmpty ? "" : "报告 ›", size: 10, color: T.pri)
+    let row = hstack([t, v, mid, spacer(), rep], spacing: 8)
+    // 24 = 11.5pt 字 + 上下各 6 的呼吸；网页 `.ilg-i` 是 padding 6px，换算下来一个节奏
+    row.heightAnchor.constraint(equalToConstant: 24).isActive = true
+    row.toolTip = report.isEmpty ? "这一轮没留下报告文件"
+        : "点开看这一轮的报告（在网页版这张卡里）"
+    return row
+}
+
+@MainActor
+private func runButton(_ hub: Hub, _ running: Bool) -> NSView {
+    inspPill(running ? "正在巡检…" : "跑一轮", primary: false, enabled: !running) {
+        Task { await PluginActions.inspect(hub, heal: false) }
+    }
+}
+
+@MainActor
+private func healButton(_ hub: Hub, _ running: Bool) -> NSView {
+    inspPill("巡检并自愈", primary: true, enabled: !running) {
+        Task { await PluginActions.inspect(hub, heal: true) }
+    }
+}
+
+/// 网页 `.ilg-b` 那种小方钮（22 高、可见边）。卡里用文本链会跟「报告 ›」混成一片，
+/// 动作得看得出是按钮。
+@MainActor
+private func inspPill(_ title: String, primary: Bool, enabled: Bool,
+                      action: @escaping () -> Void) -> NSView {
+    let box = TapChip()
+    box.wantsLayer = true
+    box.layer?.backgroundColor = (primary ? T.priSoft : T.card2).cgColor
+    box.layer?.borderColor = (primary ? T.priLine : T.line).cgColor
+    box.layer?.borderWidth = 1
+    box.layer?.cornerRadius = 7
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.heightAnchor.constraint(equalToConstant: 22).isActive = true
+    if enabled { box.onTap = { _ in action() } }
+    box.toolTip = title
+    let l = tx(title, size: 11, color: enabled ? (primary ? T.pri : T.text2) : T.text3)
+    box.addSubview(l)
+    NSLayoutConstraint.activate([
+        l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 9),
+        l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -9),
+        l.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    return box
+}
+
+/// 「2026-12-05 01:04:36」→「12-05 01:04」（网页 `at.slice(5,16)`）
+private func mShortTime(_ s: String) -> String {
+    s.count >= 16 ? String(s.dropFirst(5).prefix(11)) : s
+}
+
+/// 只取时:分
+private func mHm(_ s: String) -> String {
+    s.count >= 16 ? String(s.dropFirst(11).prefix(5)) : s
 }
 
 /// 巡检页 / 监控页上那几个「点一下就跑」的动作

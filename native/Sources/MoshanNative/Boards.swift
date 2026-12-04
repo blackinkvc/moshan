@@ -63,7 +63,7 @@ enum CardRows {
         // —— 巡检 ——（插件页会按内容自动量，这里只是下限）
         // 插件页是**整行宽**（865）布局，内容比工作台的 418 宽矮一半 ——
         // 高度按这个宽度定，否则底下空一大片（2026-12-04 对着截图一格一格调过）。
-        "hwkpi": 6, "mspec": 5, "diskbrowse": 4, "inspLog": 4,
+        "hwkpi": 6, "mspec": 5, "diskbrowse": 4, "inspLog": 6,
         "sysmap": 5, "fdocs": 4, "storm": 4, "hwproc": 4,
         "hwmemday": 5, "lifecyc": 6,
         // —— Agent 监控 ——
@@ -147,6 +147,11 @@ final class BoardStore {
             if (saved.v ?? 1) < 11 {
                 for i in boards.indices { boards[i].sizes?["mspec"] = nil }
             }
+            // v11 → v12：巡检日志从「四格数字 + 一句全绿」改成网页版那套
+            // （常驻状态 + 中断条 + 每轮一条的流水），4 格（266）只够画三条流水。只清这一张。
+            if (saved.v ?? 1) < 12 {
+                for i in boards.indices { boards[i].sizes?["inspLog"] = nil }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -203,7 +208,7 @@ final class BoardStore {
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 11)
+        let payload = Saved(boards: boards, active: active, v: 12)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -392,7 +397,7 @@ enum PluginLayout {
     /// 版面版本。改动默认行数表（`CardRows.table`）时 +1 ——
     /// 老存档里那批「2 行 / 3 行」的小高度会把新表顶掉，卡里的正文就又被切了。
     /// 每次升版把三个插件页的存档清一次，下次进来按新表重排。
-    private static let version = 7
+    private static let version = 8
     private static let vkey = "moshan.pluginGeomV"
 
     static func load(_ page: String) -> [String: CardGeom] {

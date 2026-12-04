@@ -49,6 +49,8 @@ final class Hub {
     /// 用 Decodable 一处少写就整页空白。这里留原始字典，卡片按需手取（js/jn/jb），
     /// 接口多一个少一个字段都不至于把卡打没。
     private(set) var overviewRaw: [String: Any] = [:]
+    /// `/api/dash` 的原样 JSON —— 强类型模型没覆盖的段（巡检流水等）从这里取。
+    private(set) var dashRaw: [String: Any] = [:]
     private(set) var pulseRaw: [String: Any] = [:]
     private(set) var workstatRaw: [String: Any] = [:]
     private(set) var inspectRaw: [String: Any] = [:]
@@ -136,7 +138,10 @@ final class Hub {
         // `/api/overview` 要 2–5 秒（要扫进程、算磁盘），**必须放后面单独补**。
         // 以前五行 async let 一起 await，等于让左栏的插件清单陪着最慢的那一路等 ——
         // 表现就是「窗口出来了，插件半天不出现」。
-        async let d: DashSnapshot? = load("/api/dash", DashSnapshot.self)
+        // dash 用 raw 拉一次、本地解两份：一份强类型（`dash`），一份原样（`dashRaw`）。
+        // 卡片要的 `inspect` 段（40 条巡检流水 + 中断记录 + 心跳）没进强类型模型，
+        // 再单独请求一次 /api/dash 就为拿这一块，不值当。
+        async let d: Data? = loadRaw("/api/dash")
         async let a: AppsPayload? = load("/api/apps", AppsPayload.self)
         async let f: FlowPayload? = load("/api/flow", FlowPayload.self,
                                         query: Self.flowMonth.isEmpty ? [:] : ["month": Self.flowMonth])
@@ -153,7 +158,12 @@ final class Hub {
         let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV, tfV) =
             await (d, a, f, n, l, b, pl, tf)
 
-        if let dashV { dash = dashV }
+        if let dashV {
+            dashRaw = (try? JSONSerialization.jsonObject(with: dashV)) as? [String: Any] ?? [:]
+            let dec = JSONDecoder()
+            dec.keyDecodingStrategy = .convertFromSnakeCase
+            if let v = try? dec.decode(DashSnapshot.self, from: dashV) { dash = v }
+        }
         if let ledgerV { ledger = ledgerV }
         if let tfV { transfer = tfV }
         if let briefV { adoptBrief(briefV) }
