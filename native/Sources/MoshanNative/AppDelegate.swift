@@ -416,6 +416,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // 第三行（可选）= 先切到哪个插件页（inspect / hostwork / devices）：
                 // 插件页的卡不在板上，不切过去 `dumpCards` 一张也扫不到。
                 if parts.count > 2 { self.main.selfTestPage(parts[2]) }
+                // 第四行（可选）= 直接进某档视图（table / flow / who / tasks / smart）：
+                // 逐档截图用，跟 MOSHAN_HWV 一个意思，只是探针这条路才拿得到。
+                if parts.count > 3 { Hub.hwView = parts[3] }
                 let wait = Double(parts.count > 1 ? parts[1] : "") ?? 18
                 let end = Date().addingTimeInterval(wait)
                 while Date() < end {

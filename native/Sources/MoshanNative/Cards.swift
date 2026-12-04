@@ -494,10 +494,34 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
     let m = hub.overview?.machine
     let running = all.filter { $0.status == "run" }.count
 
-    // 卡头：条数 + 在跑 + 两颗按钮。
-    // 磁盘 / 内存原来塞在这行字里，现在挪到下面工具行 —— 418 宽塞不下
-    // 「磁盘 75% · 内存 74% · 80 条 · 1 个在跑」再加两颗按钮。
-    var trail: [NSView] = [tx("\(all.count) 条", size: 10, color: T.text3, mono: true)]
+    // 卡头：磁盘 / 内存两颗小胶囊 + 条数 + 在跑 + 两颗按钮，顺序照网页版
+    // （`.hwcap` 在 `.r` 里排最前）。2026-12-05 摆动因：这两颗原来占着正文
+    // 一整行，把「筛选条」和「视图分段」挤成上下两行 —— 网页版是一行。
+    func capPill(_ k: String, _ v: String) -> NSView {
+        let box = NSView()
+        box.wantsLayer = true
+        box.layer?.backgroundColor = T.card2.cgColor
+        box.layer?.cornerRadius = 6
+        box.layer?.borderWidth = 0.5
+        box.layer?.borderColor = T.line.cgColor
+        box.translatesAutoresizingMaskIntoConstraints = false
+        let row = hstack([tx(k, size: 9, color: T.text3),
+                          tx(v, size: 9.5, weight: .medium, color: T.text2, mono: true)],
+                         spacing: 3)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 6),
+            row.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -6),
+            row.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            box.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        return box
+    }
+    var trail: [NSView] = []
+    if let d = m?.disk?.diskPct { trail.append(capPill("磁盘", String(format: "%.0f%%", d))) }
+    if let p = m?.mem?.memPct { trail.append(capPill("内存", String(format: "%.0f%%", p))) }
+    trail.append(tx("\(all.count) 条", size: 10, color: T.text3, mono: true))
     if running > 0 {
         trail.append(hstack([dotView(T.ok, size: 5),
                              tx("\(running) 个在跑", size: 10, color: T.ok, mono: true)],
@@ -596,44 +620,78 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         Hub.hwFilter = k
         hub.rerender()
     }
-    body.addArrangedSubview(chips)
 
-    // ③ 工具行：磁盘 / 内存 + 视图分段
-    func pill(_ s: String) -> NSView {
-        let l = tx(s, size: 9.5, color: T.text3, mono: true)
-        let b = NSView()
-        b.wantsLayer = true
-        b.layer?.backgroundColor = T.card2.cgColor
-        b.layer?.cornerRadius = 6
-        b.translatesAutoresizingMaskIntoConstraints = false
-        l.translatesAutoresizingMaskIntoConstraints = false
-        b.addSubview(l)
-        NSLayoutConstraint.activate([
-            l.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 6),
-            l.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -6),
-            l.centerYAnchor.constraint(equalTo: b.centerYAnchor),
-            b.heightAnchor.constraint(equalToConstant: 18),
-        ])
-        return b
-    }
-    var tools: [NSView] = []
-    if let d = m?.disk?.diskPct { tools.append(pill(String(format: "磁盘 %.0f%%", d))) }
-    if let p = m?.mem?.memPct { tools.append(pill(String(format: "内存 %.0f%%", p))) }
-    tools.append(spacer())
-    let seg = IconSeg([("table", "tablecells", "表格：按列对齐看谁干的、花了多久"),
-                       ("flow", "list.bullet", "流水：按时间一条条读"),
-                       ("who", "person.2", "谁在干活：客户端 → 模型"),
-                       ("tasks", "checklist", "任务清单：各 agent 名下的任务")],
-                      current: Hub.hwView)
+    // ③ 筛选条 + 视图分段：网页版 `.wl-bar` 是**同一行**（左边胶囊、右边分段），
+    //    原生以前拆成两行（上面还夹着磁盘/内存），占掉一行半高度。
+    //    分段补成网页版的五档，并且带文字 —— 只有图标时认不出「合表」是什么。
+    let seg = IconSeg([("table", "tablecells", "表格", "表格：按列对齐看谁干的、花了多久"),
+                       ("flow", "list.bullet", "流水", "流水：按时间一条条读"),
+                       ("who", "person.2", "谁在干活", "谁在干活：客户端 → 模型"),
+                       ("tasks", "checklist", "任务清单", "任务清单：各 agent 名下的任务"),
+                       ("smart", "tablecells.badge.ellipsis", "合表",
+                        "合表：四档数据并成一张宽表，一列一个维度")],
+                      current: Hub.hwView, labels: true)
     seg.onPick = { k in
         Hub.hwView = k
         hub.rerender()
     }
-    tools.append(seg)
-    body.addArrangedSubview(hstack(tools, spacing: 5))
+    body.addArrangedSubview(SplitBar(left: chips, right: seg))
 
-    // ④ 列表：四档视图共用一块自绘视图（AgentLogView），切档只换行
+    // ④ 表头（网页版 `#whHead`）：时间 / 任务 / 执行者 / 项目 token。
+    //    只在表格档出现；列宽跟 AgentLogView 里那份常量同源，否则字会错列。
+    let head = AgentHeadView(cols: AgentHeadView.tableCols)
+    head.isHidden = Hub.hwView != "table"
+    body.addArrangedSubview(head)
+
+    // ⑤ 列表：四档视图共用一块自绘视图（AgentLogView），切档只换行
     let log = AgentLogView()
+
+    /// token 跟网页版 `whTok` 一个口径：万 / 亿，不用 M / k
+    func tokText(_ v: Double) -> String {
+        if v <= 0 { return "—" }
+        if v >= 1e8 { return String(format: "%.1f 亿", v / 1e8) }
+        if v >= 1e4 { return String(format: v >= 1e6 ? "%.0f 万" : "%.1f 万", v / 1e4) }
+        return String(format: "%.0f", v)
+    }
+    /// 项目名：`2026_11_20_01-49-36` 这种纯目录戳剥掉后不剩东西就不写
+    func projName(_ h: DashWorklog.Host) -> String {
+        var p = (h.project ?? "").trimmingCharacters(in: .whitespaces)
+        guard !p.isEmpty, p != "—", p != owner(h) else { return "" }
+        p = p.replacingOccurrences(of: #"\d{4}[-_]\d{1,2}[-_]\d{1,2}(?:[-_ T]\d{1,2}[-:]\d{2}(?:[-:]\d{2})?)?"#,
+                                   with: "", options: .regularExpression)
+        p = p.trimmingCharacters(in: CharacterSet(charactersIn: "-_ "))
+        return p.count > 1 ? p : ""
+    }
+    /// 进行中那条的进度：已跑 / 同客户端近几轮的 3/4 分位。
+    /// 网页版 `wlRunBar` 就是这么算的（没有可比记录时画不定长条）。
+    func runBase(_ h: DashWorklog.Host) -> Double? {
+        let c = owner(h)
+        let secs = all.filter { owner($0) == c && $0.status != "run" }
+            .compactMap { $0.secs }.filter { $0 > 0 }.sorted()
+        guard secs.count >= 3 else { return nil }
+        return secs[Int(Double(secs.count - 1) * 0.75)]
+    }
+    func runProgress(_ h: DashWorklog.Host) -> Double? {
+        guard h.status == "run" else { return nil }
+        let el = (h.t0 ?? 0) > 0
+            ? max(0, Date().timeIntervalSince1970 - (h.t0 ?? 0) / 1000)
+            : (h.secs ?? 0)
+        guard let base = runBase(h), base > 0, el > 0 else { return -1 }  // -1 = 不定长
+        return min(0.97, max(0.06, el / base))
+    }
+
+    /// 「今天 / 昨天 / 12-03」——网页版列表的日分组带就是这么三种写法
+    func dayName(_ d: String) -> String {
+        guard d.count >= 10 else { return "" }
+        let today = String((hub.dash?.today ?? "").prefix(10))
+        if !today.isEmpty, d == today { return "今天" }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        if let t = f.date(from: today), let y = Calendar.current.date(byAdding: .day, value: -1, to: t) {
+            if f.string(from: y) == d { return "昨天" }
+        }
+        return String(d.dropFirst(5))
+    }
 
     func tableRows(_ f: String, limit: Int) -> [AgentLogView.Row] {
         let list = filtered(f).sorted { a, b in
@@ -641,14 +699,22 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
             if ra != rb { return ra }
             return (a.start ?? "") > (b.start ?? "")
         }
-        return list.prefix(limit).map { h in
+        var out: [AgentLogView.Row] = []
+        var lastDay = ""
+        for h in list {
+            if out.filter({ $0.dayLabel.isEmpty }).count >= limit { break }
+            let day = String((h.start ?? "").prefix(10))
+            if day != lastDay {
+                lastDay = day
+                out.append(AgentLogView.Row(time: "", dur: "", tone: nil, title: "",
+                                            sub: "", who: "", dayLabel: dayName(day)))
+            }
             var sub: [String] = []
             if let det = h.detail, !det.isEmpty, det != h.task { sub.append(det) }
-            let tok = h.tokens?.total ?? 0
-            if tok > 0 { sub.append(mNum(tok) + " token") }
             let c = owner(h)
             let md = modelName(h)
-            return AgentLogView.Row(time: clockMin(h.start), dur: dur(h),
+            let tk = h.tokens?.total ?? 0
+            out.append(AgentLogView.Row(time: clockMin(h.start), dur: dur(h),
                                     tone: statusTone(h.status),
                                     badge: statusBadge(h.status),
                                     title: h.task ?? h.detail ?? "—",
@@ -657,9 +723,14 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
                                     whoTint: Who.color(c),
                                     whoBadge: Who.initials(c),
                                     model: Who.shortModel(md),
-                                    modelTint: md.isEmpty ? nil : Who.color(md))
+                                    modelTint: md.isEmpty ? nil : Who.color(md),
+                                    proj: projName(h),
+                                    tok: tokText(tk),
+                                    progress: runProgress(h)))
         }
+        return out
     }
+
 
     /// 流水档：一行一条，时刻到秒、不再分组（网页版这档就是一条时间轴）
     func flowRows(_ f: String, limit: Int) -> [AgentLogView.Row] {
@@ -723,6 +794,23 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         return out
     }
 
+    /// 合表（网页版第五档 `smart`）：把四档的字段摊成一张宽表。
+    /// 网页版那一档能选列 / 拖列头 / 排序；原生先给一套固定列 —— 一列一个维度，
+    /// 眼过一遍就是「谁、什么时候、干了啥、花了多少」。
+    func smartRows(_ f: String, limit: Int) -> [[String]] {
+        let list = filtered(f).sorted { ($0.start ?? "") > ($1.start ?? "") }
+        return list.prefix(limit).map { h in
+            let tk = h.tokens?.total ?? 0
+            return [clockMin(h.start), statusBadge(h.status), h.task ?? h.detail ?? "—",
+                    owner(h), Who.shortModel(modelName(h)),
+                    tk > 0 ? tokText(tk) : "—", dur(h)]
+        }
+    }
+    let smartView = SimpleTable(cols: [("时间", 54, false), ("状态", 50, false),
+                                       ("任务", 0, false), ("客户端", 86, false),
+                                       ("模型", 62, false), ("token", 68, true),
+                                       ("耗时", 54, true)])
+
     func paint() {
         switch Hub.hwView {
         case "flow":
@@ -734,10 +822,20 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         case "tasks":
             log.rowH = 40
             log.rows = taskRows()
+        case "smart":
+            smartView.rows = smartRows(Hub.hwFilter, limit: 20)
+            smartView.isHidden = false
+            log.isHidden = true
+            return
         default:
             log.rowH = 40
-            log.rows = tableRows(Hub.hwFilter, limit: Hub.hwAdd ? 6 : 7)
+            log.tableMode = true
+            log.rows = tableRows(Hub.hwFilter, limit: Hub.hwAdd ? 6 : 8)
         }
+        smartView.isHidden = true
+        log.isHidden = false
+        log.tableMode = Hub.hwView == "table"
+        head.isHidden = Hub.hwView != "table"
         log.empty = Hub.hwFilter == "__run"
             ? "现在没有在跑的任务"
             : (Hub.hwFilter == "all" ? "这两天电脑上没别的活"
@@ -746,11 +844,19 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         log.needsDisplay = true
     }
 
+    body.addArrangedSubview(smartView)
+    smartView.isHidden = Hub.hwView != "smart"
+    if Hub.hwView == "smart" { log.isHidden = true }
+    smartView.setContentHuggingPriority(.init(1), for: .vertical)
     body.addArrangedSubview(log)
     log.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+    smartView.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
     // 纵向 hugging 给最低：卡里多出来的高度全给列表（行距摊开），
     // 不然会全压在底栏上面那块空白里。
+    // 压缩阻力也给最低：卡矮了的时候先压列表（行距自己会收），
+    // 别去压上面的筛选条 / 表头 —— 那些一压就是「胶囊只剩半截」。
     log.setContentHuggingPriority(.init(1), for: .vertical)
+    log.setContentCompressionResistancePriority(.init(120), for: .vertical)
     paint()
 
     // ⑤ 补记：点「＋记一笔」就地长出一行输入（网页版是同样一件事的表单）
@@ -778,11 +884,133 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         hub.rerender()
     }
     let connBtn = linkButton("连接 Agent") { AgentToolsWindow.shared.show(.connect) }
-    let moreBtn = linkButton("全部 \(all.count) 条", color: T.text3, pill: false) {
+    let moreBtn = linkButton("展开全部 \(all.count) 条", color: T.text3, pill: false) {
         AgentToolsWindow.shared.show(.log)
     }
     body.addArrangedSubview(hstack([addBtn, connBtn, spacer(), moreBtn], spacing: 12))
     return panel
+}
+
+/// 表格档的四列宽度（网页版 `WHT_COLS`：时间 52 / 任务 grow / 执行者 108 / 项目 token 74）。
+/// 表头和行都从这里取 —— 各写一遍就会像之前那样「表头写得下、行里挤掉了」。
+enum AgentCols {
+    static let time: CGFloat = 52
+    static let who: CGFloat = 108
+    static let tok: CGFloat = 74
+    static let gap: CGFloat = 8
+    static var lead: CGFloat { time + 6 }
+}
+
+/// 表头（网页版 `#whHead`）：一条浅灰带子 + 四个列名，右两列右对齐。
+/// 用户圈的就是这一块 —— 原生原来没有表头，右边那两列的字认得出来但不知道是什么。
+final class AgentHeadView: NSView {
+    static let tableCols: [(String, Bool)] = [("时间", false), ("任务", false),
+                                              ("执行者", true), ("项目 token", true)]
+    private let cols: [(String, Bool)]
+    init(cols: [(String, Bool)]) {
+        self.cols = cols
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 20).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 20)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        T.card2.withAlphaComponent(0.75).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        let attr: [NSAttributedString.Key: Any] = [.font: T.font(9), .foregroundColor: T.text3]
+        let tokL = bounds.width - AgentCols.tok
+        let whoR = tokL - AgentCols.gap
+        let whoL = whoR - AgentCols.who
+        for (i, c) in cols.enumerated() {
+            let s = c.0 as NSString
+            let w = s.size(withAttributes: attr).width
+            let x: CGFloat
+            switch i {
+            case 0: x = 2
+            case 1: x = AgentCols.lead
+            case 2: x = c.1 ? whoR - w : whoL
+            default: x = bounds.width - w
+            }
+            s.draw(at: NSPoint(x: x, y: 6), withAttributes: attr)
+        }
+    }
+}
+
+/// 合表那一档：固定列的宽表（表头 + 行，一列一个维度）。
+/// 网页版那一档能选列 / 拖列头 / 排序，原生先给一套「够用且认得出」的列 ——
+/// 想做花活再往上加，别一上来就是半个表格控件。
+final class SimpleTable: NSView {
+    /// (列名, 宽度, 是否右对齐)；宽度 0 = 吃剩余宽度
+    private let cols: [(String, CGFloat, Bool)]
+    var rows: [[String]] = []
+    var rowH: CGFloat = 30
+
+    init(cols: [(String, CGFloat, Bool)]) {
+        self.cols = cols
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric,
+               height: 22 + CGFloat(max(rows.count, 1)) * rowH)
+    }
+    /// 每列的 (x, 宽)
+    private func layout(_ w: CGFloat) -> [(CGFloat, CGFloat)] {
+        let fixed = cols.reduce(0) { $0 + $1.1 }
+        let growN = cols.filter { $0.1 == 0 }.count
+        let spare = max(0, w - fixed) / CGFloat(max(1, growN))
+        var x: CGFloat = 0
+        return cols.map { c in
+            let cw = c.1 == 0 ? spare : c.1
+            defer { x += cw }
+            return (x, cw)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let right = NSMutableParagraphStyle()
+        right.alignment = .right
+        right.lineBreakMode = .byTruncatingTail
+        let left = NSMutableParagraphStyle()
+        left.lineBreakMode = .byTruncatingTail
+        let headAttr: [NSAttributedString.Key: Any] = [.font: T.font(9), .foregroundColor: T.text3]
+        let cellAttr: [NSAttributedString.Key: Any] = [.font: T.font(10.5),
+                                                       .foregroundColor: T.text2,
+                                                       .paragraphStyle: left]
+        let numAttr: [NSAttributedString.Key: Any] = [.font: T.mono(10),
+                                                      .foregroundColor: T.text2,
+                                                      .paragraphStyle: right]
+        let geo = layout(bounds.width)
+        // 表头条
+        T.card2.withAlphaComponent(0.75).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: bounds.width, height: 20),
+                     xRadius: 5, yRadius: 5).fill()
+        for (i, c) in cols.enumerated() {
+            let (x, w) = geo[i]
+            let attr = c.2 ? headAttr.merging([.paragraphStyle: right]) { a, _ in a } : headAttr
+            (c.0 as NSString).draw(in: NSRect(x: x + 4, y: 6, width: w - 8, height: 12),
+                                   withAttributes: attr)
+        }
+        for (r, row) in rows.enumerated() {
+            let y = 22 + CGFloat(r) * rowH
+            // 卡矮时宁可少画一行，也别画半行（被下边界切一半最难看）
+            if y + rowH > bounds.height + 0.5 { break }
+            for (i, cell) in row.enumerated() where i < cols.count {
+                let (x, w) = geo[i]
+                (cell as NSString).draw(in: NSRect(x: x + 4, y: y + 6, width: w - 8, height: 15),
+                                        withAttributes: cols[i].2 ? numAttr : cellAttr)
+            }
+            T.lineSoft.withAlphaComponent(0.6).setFill()
+            NSRect(x: 0, y: y + rowH - 0.5, width: bounds.width, height: 0.5).fill()
+        }
+    }
 }
 
 /// 会话流水：一行四段（时间 / 耗时 / 标题+副标 / 客户端），自己画。
@@ -810,18 +1038,33 @@ final class AgentLogView: NSView {
         /// 网页版每一行前面都有一枚方块头像，原生原来只有一颗 6pt 圆点 ——
         /// 「模型和 agent 按原来的方式标颜色和 logo」指的就是这一块。
         var whoBadge: String = ""
-        /// 模型短名（`Who.shortModel`）+ 它的色。有值就在第二行前面挂一枚小标签。
+        /// 模型短名（`Who.shortModel`）+ 它的色。表格档挂在执行者下面（网页版
+        /// `whWhoRows` 就是客户端在上、模型在下），其余档挂在副标前面。
         var model: String = ""
         var modelTint: NSColor? = nil
+        /// 第四列：项目名（上行）+ token（下行），只有表格档画。
+        var proj: String = ""
+        var tok: String = ""
+        /// 进行中那行的进度（0…1，-1 = 还没有可比记录，画不定长条），
+        /// 对应网页版 `wlRunBar`：条子铺在任务列下面。
+        var progress: Double? = nil
+        /// 日分组带（网页版 `今天 / 昨天 / MM-DD`）：非空时这一条不画行，只画一条带子。
+        /// 没有它，跨过零点的那几行（23:38 那种）看着跟今天的一个样。
+        var dayLabel: String = ""
     }
     var rows: [Row] = []
     var rowH: CGFloat = 40
     var empty = ""
+    /// 表格档：右端多出「执行者 / 项目 token」两列，列宽跟表头对齐
+    var tableMode = false
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric,
-               height: rows.isEmpty ? 30 : CGFloat(rows.count) * rowH)
+        let heads = rows.filter { !$0.dayLabel.isEmpty }.count
+        // 日分组带按 22pt 算（跟 draw 里那个 dayH 同一个数）
+        return NSSize(width: NSView.noIntrinsicMetric,
+                      height: rows.isEmpty ? 30
+                        : CGFloat(rows.count - heads) * rowH + CGFloat(heads) * 22)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -842,9 +1085,43 @@ final class AgentLogView: NSView {
         // （网页版 448×488 里一行本来就有 54pt 上下，原生 40 是「能塞几行」的下限）。
         // 上限 72：只剩一两行时（比如筛到只有 1 条的客户端），按高度均分会把
         // 那一行拉到几百点高，看着像卡坏了。
-        let pitch = rows.count <= 1 ? rowH : min(72, max(rowH, bounds.height / CGFloat(rows.count)))
-        for (i, r) in rows.enumerated() {
-            let y = CGFloat(i) * pitch
+        // 日分组带占固定 20pt，先从可分配高度里扣掉，再摊给各行。
+        let dayH: CGFloat = 22
+        let normals = rows.filter { $0.dayLabel.isEmpty }.count
+        let headN = rows.count - normals
+        // 进行中那行要额外一截：底下那条进度条得有自己的位置，
+        // 否则会横穿副标文字（看着像给那行划了下划线）。
+        let runN = rows.filter { $0.progress != nil }.count
+        let extra: CGFloat = 11
+        // 下限放到 28 而不是 rowH：卡被压矮时宁可把行收紧，也不要把最后一行
+        // 和它的日分组带挤出边界（用户看到的「昨天只剩半个字」就是这么来的）。
+        let avail = bounds.height - CGFloat(headN) * dayH - CGFloat(runN) * extra
+        let pitch = normals <= 0 ? rowH
+            : (normals == 1 ? min(rowH, max(28, avail))
+               : min(72, max(28, avail / CGFloat(normals))))
+        // 第四列/第三列的右边界：表格档才留出 token 列
+        let tokR = bounds.width
+        let tokL = tableMode ? tokR - AgentCols.tok : tokR
+        let whoR = tableMode ? tokL - AgentCols.gap : bounds.width
+        let rightPara = NSMutableParagraphStyle()
+        rightPara.alignment = .right
+        rightPara.lineBreakMode = .byTruncatingTail
+        let tkAttr: [NSAttributedString.Key: Any] = [.font: T.mono(10),
+                                                     .foregroundColor: T.text3]
+        var y: CGFloat = 0
+        for r in rows {
+            let rh = pitch + (r.progress != nil ? extra : 0)
+            // 日分组带：「今天 / 昨天 / MM-DD」+ 一条淡线，占 22pt
+            if !r.dayLabel.isEmpty {
+                (r.dayLabel as NSString).draw(at: NSPoint(x: 0, y: y + 3), withAttributes: [
+                    .font: T.font(9, .medium), .foregroundColor: T.text3])
+                let lw = (r.dayLabel as NSString).size(withAttributes: [
+                    .font: T.font(9, .medium)]).width
+                T.lineSoft.withAlphaComponent(0.75).setFill()
+                NSRect(x: lw + 8, y: y + 9, width: max(0, bounds.width - lw - 8), height: 0.5).fill()
+                y += dayH
+                continue
+            }
             // 进行中那行整条淡绿底（网页版 `wlRunTint`）：一眼看出「还在干」
             if !r.badge.isEmpty, let tone = r.tone {
                 tone.withAlphaComponent(0.06).setFill()
@@ -885,7 +1162,7 @@ final class AgentLogView: NSView {
             if ww > 0 {
                 if let tint = r.whoTint {
                     let bs: CGFloat = 14
-                    let bx = bounds.width - ww - bs - 5
+                    let bx = whoR - ww - bs - 5
                     let box = NSRect(x: bx, y: y + 3, width: bs, height: bs)
                     let p = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
                     tint.withAlphaComponent(0.14).setFill()
@@ -903,17 +1180,20 @@ final class AgentLogView: NSView {
                                            y: box.midY - bsz.height / 2), withAttributes: bAttr)
                     whoLead = bs + 5
                 }
-                ws.draw(at: NSPoint(x: bounds.width - ww, y: y + 4), withAttributes: wAttr)
+                ws.draw(at: NSPoint(x: whoR - ww, y: y + 4), withAttributes: wAttr)
             }
-            let maxW = max(20, bounds.width - x - ww - whoLead - 12)
-            (r.title as NSString).draw(in: NSRect(x: x, y: y + 3, width: maxW, height: 15),
-                withAttributes: [.font: T.font(12),
-                                 .foregroundColor: r.titleTint ?? T.text,
-                                 .paragraphStyle: para])
-            // 第二行：模型短名（身份色）· 其余灰色。网页版这一行是
-            // 「DS-4.1  Agent · 57 步 · 图纸 3 个」，模型名单独上色。
+            // 模型徽标：表格档像网页版那样挂在执行者名字下面（同一列里上下两行），
+            // 其余档还是挂在副标前面 —— 那几档本来就没有执行者列。
             var sx = x
-            if !r.model.isEmpty {
+            var modelChip: (String, NSColor, NSSize)?
+            if !r.model.isEmpty, tableMode {
+                let m = r.model as NSString
+                let tint = r.modelTint ?? T.tx3
+                let mAttr2: [NSAttributedString.Key: Any] = [
+                    .font: T.mono(9, .semibold), .foregroundColor: tint
+                ]
+                modelChip = (r.model, tint, m.size(withAttributes: mAttr2))
+            } else if !r.model.isEmpty {
                 let m = r.model as NSString
                 let tint = r.modelTint ?? T.tx3
                 let mAttr2: [NSAttributedString.Key: Any] = [
@@ -926,16 +1206,75 @@ final class AgentLogView: NSView {
                 m.draw(at: NSPoint(x: chip.minX + 3, y: chip.minY + 0.5), withAttributes: mAttr2)
                 sx += mw + 11
             }
+            if let mc = modelChip {
+                // 竖排：徽标 + 短名，右对齐到执行者列右缘，接在客户端名字下面
+                let bw: CGFloat = 12
+                let chipW = bw + 3 + mc.2.width + 5
+                let cx = whoR - chipW
+                let box = NSRect(x: cx, y: y + 19, width: bw, height: 12)
+                let p = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+                mc.1.withAlphaComponent(0.16).setFill()
+                p.fill()
+                let s = "AI" as NSString
+                let sAttr: [NSAttributedString.Key: Any] = [.font: T.mono(6.5, .semibold),
+                                                            .foregroundColor: mc.1]
+                s.draw(at: NSPoint(x: box.midX - s.size(withAttributes: sAttr).width / 2,
+                                   y: box.minY + 2), withAttributes: sAttr)
+                (mc.0 as NSString).draw(in: NSRect(x: box.maxX + 3, y: y + 20,
+                                                   width: mc.2.width + 2, height: 12),
+                                        withAttributes: [.font: T.mono(9, .semibold),
+                                                         .foregroundColor: mc.1,
+                                                         .paragraphStyle: para])
+            }
+            let maxW = max(20, whoR - x - ww - whoLead - 10)
+            (r.title as NSString).draw(in: NSRect(x: x, y: y + 3, width: maxW, height: 15),
+                withAttributes: [.font: T.font(12),
+                                 .foregroundColor: r.titleTint ?? T.text,
+                                 .paragraphStyle: para])
             if !r.sub.isEmpty {
-                (r.sub as NSString).draw(in: NSRect(x: sx, y: y + 21, width: max(10, bounds.width - sx),
+                (r.sub as NSString).draw(in: NSRect(x: sx, y: y + 21, width: max(10, whoR - sx - 6),
                                                     height: 13),
                     withAttributes: [.font: T.font(9.5), .foregroundColor: T.text3,
                                      .paragraphStyle: para])
             }
-            if i < rows.count - 1 {
-                T.lineSoft.withAlphaComponent(0.6).setFill()
-                NSRect(x: 0, y: y + pitch - 0.5, width: bounds.width, height: 0.5).fill()
+            // 进行中进度条（网页版 `wlRunBar`）：只有进行中那行有，铺在任务列底下
+            if let p = r.progress {
+                let barW = max(40, whoR - AgentCols.lead)
+                let bar = NSRect(x: AgentCols.lead, y: y + rh - 8, width: barW, height: 2.5)
+                let tone = r.tone ?? T.ok
+                tone.withAlphaComponent(0.14).setFill()
+                NSBezierPath(roundedRect: bar, xRadius: 1.25, yRadius: 1.25).fill()
+                if p > 0 {
+                    let fill = NSRect(x: bar.minX, y: bar.minY,
+                                      width: max(4, barW * CGFloat(p)), height: 2.5)
+                    tone.withAlphaComponent(0.8).setFill()
+                    NSBezierPath(roundedRect: fill, xRadius: 1.25, yRadius: 1.25).fill()
+                } else {
+                    // 不定长：画三分之一的一小段，表示「还不知道多久」
+                    let fill = NSRect(x: bar.minX, y: bar.minY,
+                                      width: max(4, barW * 0.33), height: 2.5)
+                    tone.withAlphaComponent(0.45).setFill()
+                    NSBezierPath(roundedRect: fill, xRadius: 1.25, yRadius: 1.25).fill()
+                }
             }
+            // 第四列：项目（上）+ token（下），整列右对齐
+            if tableMode, !r.tok.isEmpty || !r.proj.isEmpty {
+                if !r.proj.isEmpty {
+                    (r.proj as NSString).draw(in: NSRect(x: tokL, y: y + 4,
+                                                         width: AgentCols.tok, height: 12),
+                                              withAttributes: [
+                                                .font: T.font(9, .semibold),
+                                                .foregroundColor: T.text2,
+                                                .paragraphStyle: rightPara])
+                }
+                let ts = r.tok == "—" ? "—" : r.tok + " token"
+                let tw2 = (ts as NSString).size(withAttributes: tkAttr).width
+                (ts as NSString).draw(at: NSPoint(x: bounds.width - tw2, y: y + 21),
+                                      withAttributes: tkAttr)
+            }
+            T.lineSoft.withAlphaComponent(0.6).setFill()
+            NSRect(x: 0, y: y + rh - 0.5, width: bounds.width, height: 0.5).fill()
+            y += rh
         }
     }
 }

@@ -100,17 +100,21 @@ final class TapChip: NSView {
 
 // MARK: - 图标分段（视图切换）
 
-/// 网页版右下那排「表格 / 流水 / 谁在干活 / 任务清单」是图标 + 文字的分段控件；
-/// 418 宽的卡里排不下四个词，这里只留图标（悬停有 tooltip，跟网页版窄屏一个处理）。
+/// 网页版 `.wl-view` 那排分段：图标 + 文字。2026-12-05 起原生也带文字了
+/// —— 只有图标时，「合表」「任务清单」这种没人认得出来（用户圈的就是这一排）。
+/// 宽卡上五个词都排得下；窄卡上靠 `labels: false` 退回纯图标（悬停有 tooltip）。
 @MainActor
 final class IconSeg: NSView {
     private var current: String
-    private let items: [(String, String, String)]
+    private let items: [(String, String, String, String)]   // key / symbol / 文字 / tooltip
+    private let labels: Bool
+    private var width: CGFloat = 0
     var onPick: ((String) -> Void)?
 
-    init(_ items: [(String, String, String)], current: String) {
+    init(_ items: [(String, String, String, String)], current: String, labels: Bool = true) {
         self.items = items
         self.current = current
+        self.labels = labels
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -119,32 +123,58 @@ final class IconSeg: NSView {
         layer?.borderWidth = 0.5
         layer?.borderColor = T.line.cgColor
 
+        let font = T.font(9.5, .medium)
         var segs: [NSView] = []
+        var total: CGFloat = 4
         for it in items {
             let on = it.0 == current
             let seg = TapChip()
             seg.key = it.0
             seg.onTap = { [weak self] k in self?.onPick?(k) }
-            seg.toolTip = it.2
+            seg.toolTip = it.3
             seg.wantsLayer = true
             if on {
                 seg.layer?.backgroundColor = T.accent.withAlphaComponent(0.14).cgColor
                 seg.layer?.cornerRadius = 4.5
             }
+            seg.translatesAutoresizingMaskIntoConstraints = false
             let img = NSImageView()
-            img.image = NSImage(systemSymbolName: it.1, accessibilityDescription: it.2)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium))
+            img.image = NSImage(systemSymbolName: it.1, accessibilityDescription: it.3)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
             img.contentTintColor = on ? T.accent : T.text3
             img.translatesAutoresizingMaskIntoConstraints = false
             seg.addSubview(img)
-            NSLayoutConstraint.activate([
-                img.centerXAnchor.constraint(equalTo: seg.centerXAnchor),
+
+            var cons: [NSLayoutConstraint] = [
                 img.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
-                seg.widthAnchor.constraint(equalToConstant: 25),
+                img.widthAnchor.constraint(equalToConstant: 11),
+                img.heightAnchor.constraint(equalToConstant: 11),
                 seg.heightAnchor.constraint(equalToConstant: 18),
-            ])
+            ]
+            let w: CGFloat
+            if labels {
+                let l = tx(it.2, size: 9.5, weight: .medium, color: on ? T.accent : T.text2)
+                l.font = font
+                l.translatesAutoresizingMaskIntoConstraints = false
+                seg.addSubview(l)
+                let tw = ceil((it.2 as NSString).size(withAttributes: [.font: font]).width)
+                cons += [
+                    img.leadingAnchor.constraint(equalTo: seg.leadingAnchor, constant: 6),
+                    l.leadingAnchor.constraint(equalTo: img.trailingAnchor, constant: 3),
+                    l.trailingAnchor.constraint(equalTo: seg.trailingAnchor, constant: -6),
+                    l.centerYAnchor.constraint(equalTo: seg.centerYAnchor),
+                ]
+                w = 6 + 11 + 3 + tw + 6
+            } else {
+                cons += [img.centerXAnchor.constraint(equalTo: seg.centerXAnchor)]
+                w = 25
+            }
+            cons.append(seg.widthAnchor.constraint(equalToConstant: ceil(w)))
+            NSLayoutConstraint.activate(cons)
             segs.append(seg)
+            total += ceil(w) + 1
         }
+        width = total
         let row = hstack(segs, spacing: 1)
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -159,7 +189,53 @@ final class IconSeg: NSView {
     required init?(coder: NSCoder) { fatalError("no nib") }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: CGFloat(items.count) * 26 + 2, height: 22)
+        NSSize(width: width, height: 22)
+    }
+}
+
+/// 一行两段：左边筛选胶囊（自己按宽度折行）、右边视图分段。
+///
+/// 为什么不用 `hstack`：ChipFlow 的宽度要「先知道可用宽度才能算折几行」，
+/// 塞进 stack 里它拿到的是不断变化的剩余宽度，折行结果会抖（也会跟分段抢宽度）。
+/// 这里用固定布局：右边按自身宽度靠右，剩下的全给左边。
+@MainActor
+final class SplitBar: NSView {
+    private let left: NSView
+    private let right: NSView
+    private let gap: CGFloat = 10
+
+    init(left: NSView, right: NSView) {
+        self.left = left
+        self.right = right
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        left.translatesAutoresizingMaskIntoConstraints = false
+        right.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(left)
+        addSubview(right)
+        // 这一条是硬需求：胶囊折行后高度会变，但绝不能被正文挤扁 ——
+        // 被挤扁时胶囊只剩上半截（用户看到的「上圆下平」就是这么来的）。
+        setContentCompressionResistancePriority(.init(800), for: .vertical)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+    override var isFlipped: Bool { true }
+    private var lastH: CGFloat = 0
+    override var intrinsicContentSize: NSSize {
+        let h = max(left.intrinsicContentSize.height, right.intrinsicContentSize.height)
+        return NSSize(width: NSView.noIntrinsicMetric, height: max(h, 22))
+    }
+    override func layout() {
+        super.layout()
+        let rw = min(max(0, right.intrinsicContentSize.width), bounds.width)
+        let rh = max(22, right.intrinsicContentSize.height)
+        right.frame = NSRect(x: bounds.width - rw, y: 0, width: rw, height: rh)
+        let lw = max(40, bounds.width - rw - gap)
+        left.frame = NSRect(x: 0, y: 0, width: lw, height: left.intrinsicContentSize.height)
+        let h = max(left.intrinsicContentSize.height, rh)
+        if abs(h - lastH) > 0.5 {
+            lastH = h
+            invalidateIntrinsicContentSize()
+        }
     }
 }
 
