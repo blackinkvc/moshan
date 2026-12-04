@@ -690,6 +690,53 @@ private func mRate(_ v: Double) -> String {
 
 // MARK: - 巡检页
 
+/// 「这台机器」卡底那两行折叠入口（网页版 `.hwk-sub > summary`）。
+///
+/// 网页是就地展开；原生卡是固定档位、不滚，就地展开要另做高度自适应，所以这里
+/// 做成「跳过去」—— 点一下滚到同一页的「机器规格」/「磁盘文件」那张卡
+/// （跟卡头「进程榜 ↗」同一条路）。收起态的信息一点没少：摘要里就写着这台是什么芯片、
+/// 主盘还剩多少。
+@MainActor
+private func hwkSubRow(icon: String, title: String, sum: String, jumpTo: String) -> NSView {
+    let box = TapChip()
+    box.wantsLayer = true
+    box.layer?.backgroundColor = T.card2.cgColor
+    box.layer?.borderColor = T.line.cgColor
+    box.layer?.borderWidth = 1
+    box.layer?.cornerRadius = 9
+    box.toolTip = "跳到「\(title)」那张卡"
+    box.onTap = { _ in NotificationCenter.default.post(name: .moshanJumpCard, object: jumpTo) }
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
+    let img = NSImageView()
+    img.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10.5, weight: .medium))
+    img.contentTintColor = T.text3
+    img.imageScaling = .scaleProportionallyUpOrDown
+    img.translatesAutoresizingMaskIntoConstraints = false
+    img.widthAnchor.constraint(equalToConstant: 15).isActive = true
+    img.heightAnchor.constraint(equalToConstant: 15).isActive = true
+
+    let name = tx(title, size: 11.5, weight: .medium, color: T.text2)
+    name.setContentHuggingPriority(.required, for: .horizontal)
+    let right = tx(sum, size: 10.5, color: T.text3, lines: 1, mono: true)
+    right.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    right.alignment = .right
+
+    // 这两行是「点开还有东西」—— 跟网页 .ar 一样用一只小箭头，不给按钮壳
+    let arrow = tx("\u{203A}", size: 12, color: T.text3)
+
+    let stack = hstack([img, name, spacer(), right, arrow], spacing: 7)
+    box.addSubview(stack)
+    NSLayoutConstraint.activate([
+        stack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 9),
+        stack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -9),
+        stack.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    return box
+}
+
 /// 这台机器：磁盘 / 内存 / CPU / 已经开了 四格 + 外置盘 + 网络功耗显存 + 走势
 @MainActor
 func makeHwKpiCard(_ hub: Hub) -> NSView {
@@ -795,6 +842,10 @@ func makeHwKpiCard(_ hub: Hub) -> NSView {
     let grid = HwKpiGrid()
     grid.cells = cells
     grid.translatesAutoresizingMaskIntoConstraints = false
+    // 四格是**整块自绘**的（圆角、进度条、迷你折线都在 draw 里按 bounds 画）——
+    // 高度被压一点，折线和说明就直接被裁在格子外面，看起来像「这块没数据」。
+    // 卡里内容多了以后 AppKit 第一个压的就是它，所以给成必需高度。
+    grid.heightAnchor.constraint(equalToConstant: grid.rowH).isActive = true
     body.addArrangedSubview(grid)
 
     // 外置盘：只画最满的那一个（网页同款），没有就不占位
@@ -842,11 +893,29 @@ func makeHwKpiCard(_ hub: Hub) -> NSView {
             (String(format: "内存 %.1f%%", last(memSeries)), T.ok),
         ]))
         let chart = DualLine()
+        // 92 是独立卡的默认值；这张卡底下还挂着两行折叠入口，走势图矮一点才放得下
+        chart.chartH = 78
         chart.a = diskSeries
         chart.b = memSeries
         chart.translatesAutoresizingMaskIntoConstraints = false
         body.addArrangedSubview(chart)
     }
+
+    // 卡底两行「还能收起来看一眼」：机器规格 / 磁盘文件（网页版那两个折叠栏）。
+    // 摘要就是这两行存在的意义 —— 不点开也知道这台是什么芯片、主盘还剩多少。
+    let sp = cjD(hub.overviewRaw["spec"])
+    var specSum = cjS(cjD(sp["chip"]), "name", "")
+    let memTotal = cjN(cjD(sp["mem"]), "total_gb")
+    if memTotal > 0 {
+        specSum += (specSum.isEmpty ? "" : " · ") + String(format: "%.0f GB", memTotal)
+    }
+    if specSum.isEmpty { specSum = "读取中…" }
+    let diskSum = total > 0 ? String(format: "主盘剩 %.1f / %.1f GB", free, total) : "读取中…"
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(hwkSubRow(icon: "cpu", title: "机器规格",
+                                      sum: specSum, jumpTo: "mspec"))
+    body.addArrangedSubview(hwkSubRow(icon: "internaldrive", title: "磁盘文件",
+                                      sum: diskSum, jumpTo: "diskbrowse"))
     return panel
 }
 

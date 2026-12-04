@@ -413,6 +413,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                       width: wide, height: min(900, vis.height - 40)),
                                display: true)
                 }
+                // 第三行（可选）= 先切到哪个插件页（inspect / hostwork / devices）：
+                // 插件页的卡不在板上，不切过去 `dumpCards` 一张也扫不到。
+                if parts.count > 2 { self.main.selfTestPage(parts[2]) }
                 let wait = Double(parts.count > 1 ? parts[1] : "") ?? 18
                 let end = Date().addingTimeInterval(wait)
                 while Date() < end {

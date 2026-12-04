@@ -357,6 +357,25 @@ final class MainViewController: NSViewController {
         page.reload()
     }
 
+    /// 自测用：直接进某个原生插件页（`inspect` / `hostwork` / `devices`）。
+    /// 卡片导出探针靠它切页 —— 工作台那十几张卡一直在板上，插件页的卡得先切过去
+    /// 才会进视图树（`dumpCards` 只扫当前页）。
+    func selfTestPage(_ id: String) {
+        switch id {
+        case "hostwork":
+            selfTestHostPage()
+        case "inspect", "devices":
+            let page: PluginPage = (id == "inspect") ? InspectPage() : DevicesPage()
+            let name = (id == "inspect") ? "系统巡检" : "设备"
+            let sub = (id == "inspect") ? "本机 · 巡检状态 / 服务网格" : "127.0.0.1:8778 · 设备台账"
+            presentNative(page, title: name, subtitle: sub,
+                          webFallback: nil, reload: { [weak page] in page?.reload() })
+            page.reload()
+        default:
+            return
+        }
+    }
+
     /// 自测用：按下某一颗芯片（合成鼠标点不到这些小组件）。
     /// 走的是真正的回调，所以也顺带验了「换档 → 重画正文」这条链。
     @discardableResult
