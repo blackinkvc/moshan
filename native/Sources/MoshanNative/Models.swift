@@ -249,6 +249,8 @@ struct DashWorklog: Decodable {
     var plugins: [Plugin]?
     /// 进行中的条数（`items` 里 status == "run" 的）
     var runs: Int?
+    /// 这份账的生成时刻（`2026-12-04 21:59:04`），卡头「21:59 更新」用它
+    var at: String?
     /// agent 会话流水（网页版「Agent 监控」卡的主视图就是这个）。
     /// 跟 items 不是一回事：items 是中台插件自己记的活，host 是各 AI 客户端
     /// 这一轮在干什么 —— 标题、走了几步、用了哪个模型、烧了多少 token。

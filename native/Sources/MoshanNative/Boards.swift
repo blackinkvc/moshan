@@ -52,7 +52,9 @@ enum CardH {
 enum CardRows {
     static let table: [String: Int] = [
         // —— 工作台 ——（对着网页版 448×488 这种比例定的，不再一律 4 格）
-        "pocketwork": 6, "hostwork": 7, "flowlog": 7,
+        // pocketwork 7 格：四排筛选 + 按天分组（两三组头）+ 六行，6 格塞不下 ——
+        // 少一格 NSStackView 不会滚动，而是把最后一组头压扁成 0 高（2026-12-04 实测）。
+        "pocketwork": 7, "hostwork": 7, "flowlog": 7,
         "moon": 6, "brief": 5, "aiplan": 5,
         "transfer": 5, "todo": 4, "event": 4, "diary": 4,
         "ledger": 5, "memo": 5, "collect": 6, "read": 5,
@@ -106,6 +108,18 @@ final class BoardStore {
             // v1 → v2：老存档里 w 是「1=半宽 / 2=整行」、h 是像素，这里一次性换成格数
             if (saved.v ?? 1) < 2 { migrate() }
             if (saved.v ?? 1) < 3 { relayout() }
+            // v3 → v4：只清「中台在做的事」这一张的存档高度。
+            // 它从 6 格涨到 7 格（多了四排筛选），老存档把 6 顶着，新表不生效；
+            // 整板 sizes 全清太粗暴 —— 只挑这一张。
+            if (saved.v ?? 1) < 5 {
+                for i in boards.indices { boards[i].sizes?["pocketwork"] = nil }
+            }
+            // v3 → v4：只清「中台在做的事」这一张的存档高度。
+            // 它从 6 格涨到 7 格（多了四排筛选），老存档把 6 顶着，新表不生效；
+            // 整板 sizes 全清太粗暴 —— 只挑这一张。
+            if (saved.v ?? 1) < 4 {
+                for i in boards.indices { boards[i].sizes?["pocketwork"] = nil }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -162,7 +176,7 @@ final class BoardStore {
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 3)
+        let payload = Saved(boards: boards, active: active, v: 5)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -351,7 +365,7 @@ enum PluginLayout {
     /// 版面版本。改动默认行数表（`CardRows.table`）时 +1 ——
     /// 老存档里那批「2 行 / 3 行」的小高度会把新表顶掉，卡里的正文就又被切了。
     /// 每次升版把三个插件页的存档清一次，下次进来按新表重排。
-    private static let version = 4
+    private static let version = 5
     private static let vkey = "moshan.pluginGeomV"
 
     static func load(_ page: String) -> [String: CardGeom] {

@@ -707,8 +707,10 @@ private func makePocketWorkCard(_ hub: Hub) -> NSView {
     let wl = hub.dash?.worklog
     let all = wl?.items ?? []
     let total = wl?.total ?? all.count
+    // 卡头右边跟网页版一样写「03:04 更新」（原来写日期，同一行里看不出新旧）
+    let atRaw = wl?.at.map { String($0.dropFirst(11).prefix(5)) } ?? ""
     let (panel, body) = cardShell("中台在做的事", icon: CardCatalog.icon("pocketwork"),
-                                  trailing: tx(hub.dash?.report?.latest?.key ?? "",
+                                  trailing: tx(atRaw.isEmpty ? "" : "\(atRaw) 更新",
                                                size: 10, color: T.tx3, mono: true))
 
     // ① tab：任务 / 口袋脚本（网页版 `#pkTab`）。两个档的数据源不是一个接口：
@@ -808,8 +810,24 @@ private func makePocketWorkCard(_ hub: Hub) -> NSView {
         let s = it.secs ?? 0
         if s >= 60 { return s < 3600 ? String(format: "%.0fm", s / 60) : String(format: "%.1fh", s / 3600) }
         if s > 0 { return String(format: "%.0fs", s) }
-        let t = String((it.start ?? "").suffix(5))
-        return t.isEmpty ? "—" : t
+        return clock(it.start)
+    }
+
+    /// `2026-12-04 13:25:31` → `13:25`。
+    /// **不能用 `suffix(5)`**：那是「25:31」（秒 + 半个分），2026-12-04 就踩过。
+    func clock(_ s: String?) -> String {
+        guard let s, s.count >= 16 else { return "—" }
+        return String(s.dropFirst(11).prefix(5))
+    }
+
+    /// `2026-12-04` → 今天 / 昨天 / 12-04
+    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+    let todayKey = df.string(from: Date())
+    let ydayKey = df.string(from: Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date())
+    func dayLabel(_ k: String) -> String {
+        if k == todayKey { return "今天" }
+        if k == ydayKey { return "昨天" }
+        return k.count >= 10 ? String(k.suffix(5)) : "更早"
     }
 
     func rows(_ q: String) -> [NSView] {
@@ -834,7 +852,7 @@ private func makePocketWorkCard(_ hub: Hub) -> NSView {
         if Hub.pkView == "flow" {
             // 流水：按时序一条条读，带上时刻与执行者（不分组 —— 本来就一串）
             for it in list.prefix(5) {
-                let t = String((it.start ?? "").suffix(5))
+                let t = clock(it.start)
                 let who = (it.sources ?? []).first?.name
                     ?? names[it.plugin ?? ""] ?? it.plugin ?? ""
                 let title = (it.task?.isEmpty == false ? it.task! : (it.detail ?? "—"))
@@ -843,8 +861,21 @@ private func makePocketWorkCard(_ hub: Hub) -> NSView {
                                     right: t, count: it.count ?? 1))
             }
         } else {
-            // 表格：状态点 + 任务 …… 执行者 + 耗时（网页版那五列，压成三列）
-            for it in list.prefix(9) {
+            // 表格：状态点 + 任务 …… 执行者 + 右列（时刻）。按天插一条分组线 ——
+            // 网页版的表格视图也是有「今天 / 昨天」的，平铺下来分不清哪天。
+            var lastDay = ""
+            var shown = 0
+            for it in list {
+                // 8 行 + 两条分组头会把列表撑过剩余高度，VStackFill 直接压扁第一条
+                // 分组头（文字只露上半截）。6 行留出分组头的空间。
+                guard shown < 6 else { break }
+                let day = String((it.start ?? "").prefix(10))
+                if day != lastDay {
+                    lastDay = day
+                    let n = list.filter { String(($0.start ?? "").prefix(10)) == day }.count
+                    out.append(groupHead(dayLabel(day), "\(n) 条"))
+                }
+                shown += 1
                 let title = (it.task?.isEmpty == false ? it.task! : (it.detail ?? "—"))
                 let who = (it.sources ?? []).first?.name
                     ?? names[it.plugin ?? ""] ?? (it.plugin ?? "")
