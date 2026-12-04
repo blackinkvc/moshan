@@ -212,7 +212,11 @@ private func makeFlowCard(_ hub: Hub) -> NSView {
         }
     }
     let open = counts?.open ?? 0
-    var catItems: [(String, String)] = [("all", "全部 \(counts?.items ?? 0)"),
+    // 「全部」自己数一遍（含行程），跟下面几颗分类胶囊加起来对得上 ——
+    // 服务端 counts.items 只数任务不数行程，直接用它会出现
+    // 「全部 11」但下面四个分类加起来 14 的自相矛盾（网页版也是自己数的）。
+    let totalN = byCat.values.reduce(0, +)
+    var catItems: [(String, String)] = [("all", "全部 \(totalN)"),
                                         ("open", "未完成 \(open)")]
     // 项目多的月份（8 个项目）全排会挤成两行，取前五
     for (k, v) in byCat.sorted(by: { $0.value > $1.value }).prefix(5) {
@@ -226,57 +230,74 @@ private func makeFlowCard(_ hub: Hub) -> NSView {
     }
     body.addArrangedSubview(catPick)
 
-    // ③ 按天分组，每天画出项目名 + 条目（网页版：项目名一行、条目一行一个圈）
-    //    行数有上限：406 高的卡塞不下整月的流水，塞多了会被 NSStackView 压扁
-    //    （第一版就是这样：胶囊和分组头全被挤没，条目溢出卡底）。
+    // ③ 按天分组。**分组行也要画** —— 原来把 `kind == "group"` 整行滤掉了，
+    //    再拿分类（cat）凑一行小标题，于是「墨狗」变成「— 其他」、红驼那层直接消失。
+    //    网页版 `fwDayBlock()` 是「分组名 + 分类徽章」，这里照它来。
+    //    行数有上限：476 高的卡塞不下整月，塞多了 NSStackView 会把最后一行压成 0 高。
     var shown = 0
-    let budget = 7
+    let budget = 16          // 总行数：日期头 + 分组行 + 条目一起数
     let wantCat = Hub.flowCat
+    // 列表单独装一层、行距压到 1 —— 直接塞进 body 的话，卡里二十来个子视图
+    // 每个都要吃一份 body 的 6pt 间距（二十行就是 120pt），胶囊两排和页脚
+    // 全被挤成 0 高（2026-12-04 实测：顶部空白一片、底部页脚只剩半行）。
+    var listRows: [NSView] = []
     for day in days.suffix(2).reversed() {
-        guard shown < budget else { break }
-        var items = (day.items ?? []).filter { $0.kind != "group" }
+        guard shown + 1 < budget else { break }
+        var items = day.items ?? []
         if wantCat == "open" { items = items.filter { $0.done == false } }
         else if wantCat != "all" { items = items.filter { ($0.cat ?? "") == wantCat } }
         if items.isEmpty { continue }
-        body.addArrangedSubview(groupHead(flowDayLabel(day.date), "\(items.count) 条"))
-        // 项目名：取这一天里每个条目所属的项目，遇到换项目就插一行小标题
-        var lastCat = ""
-        for it in items.prefix(budget - shown) {
-            let cat = it.cat ?? "其他"
-            if cat != lastCat {
-                lastCat = cat
-                let head = hstack([
-                    tx("—", size: 10, color: T.tx3, mono: true),
-                    tx(cat, size: 10.5, weight: .medium, color: Who.text(cat)),
-                    tx(it.kind == "trip" ? "行程" : "", size: 9.5, color: T.tx3)
-                ], spacing: 5)
-                head.heightAnchor.constraint(equalToConstant: 16).isActive = true
-                body.addArrangedSubview(head)
-            }
+        // 「5 条」数的是事情，不数板块名（网页版 `tasks.length`）
+        let n = items.filter { ($0.kind ?? "task") != "group" }.count
+        listRows.append(groupHead(flowDayLabel(day.date), "\(n) 条"))
+        shown += 1
+        for it in items {
+            guard shown < budget else { break }
             shown += 1
+            let grp = (it.kind ?? "") == "group"
+            let trip = (it.kind ?? "") == "trip"
             let done = it.done == true
             // 「未完成」才标黄（网页版 done === false 的条目是橙色）：
             // done == nil 那些只是记录，不是欠账，保持灰字。
             let late = it.done == false
-            let mark = iconView(done ? "checkmark.circle.fill" : "circle",
-                                size: 10.5, color: done ? T.ok : (late ? T.warn : T.tx3))
-            let t = tx(it.text, size: 11, color: done ? T.tx3 : (late ? T.warn : T.tx2), lines: 1)
-            let row = RowView(height: 20)
-            var lead: [NSView] = []
-            // level 2 = 项目下面的子条目，缩一格（网页版 `ml-2`）
-            if (it.level ?? 1) >= 2 {
+            let lvl = it.level ?? 0
+            // 板块行矮一点：它是标题不是一条事（网页版 `.fw-grp` 也压得更紧）
+            let row = RowView(height: grp ? 17 : 18)
+            var parts: [NSView] = []
+            // level 2 = 板块下的子条目，缩一格（网页版 `padding-left:15+lv*14`）
+            if lvl > 0 {
                 let pad = NSView()
                 pad.translatesAutoresizingMaskIntoConstraints = false
-                pad.widthAnchor.constraint(equalToConstant: 14).isActive = true
-                lead.append(pad)
+                pad.widthAnchor.constraint(equalToConstant: CGFloat(lvl) * 14).isActive = true
+                parts.append(pad)
             }
-            row.fill(lead + [mark, t], spacing: 6)
-            row.onClick = { Task { await hub.toggleFlow(it) } }
-            body.addArrangedSubview(row)
+            // 板块名 → 一道横杠（它是个标题，不该长成勾选框）；行程 → 小钟
+            if grp { parts.append(flowDash()) }
+            else if trip { parts.append(iconView("clock", size: 9.5, color: T.tx3)) }
+            else {
+                parts.append(iconView(done ? "checkmark.circle.fill" : "circle", size: 10.5,
+                                      color: done ? T.ok : (late ? T.warn : T.tx3)))
+            }
+            // 文字：`==xxx==` 画成高亮（网页版 `<mark>`），别把等号原样露出来
+            let tone: NSColor = grp ? T.tx2 : (done ? T.tx3 : (late ? T.warn : T.tx2))
+            let label = tx("", size: 11, weight: grp ? .semibold : .regular, color: tone, lines: 1)
+            label.attributedStringValue = flowAttr(it.text, size: 11,
+                                                   weight: grp ? .semibold : .regular, color: tone)
+            parts.append(label)
+            // 分类徽章：只挂第一层板块行，且跟板块名不同才挂（「墨一」不用写两遍）
+            if grp, lvl == 0, let c = it.cat, c != it.text { parts.append(flowChip(c)) }
+            row.fill(parts, spacing: 6)
+            if !grp { row.onClick = { Task { await hub.toggleFlow(it) } } }
+            listRows.append(row)
         }
     }
-    if shown == 0 {
+    if listRows.isEmpty {
         body.addArrangedSubview(tx("这个筛选下没有条目", size: 11, color: T.tx3))
+    } else {
+        let list = vstack(listRows, spacing: 1)
+        // 竖栈默认 .leading，行自己不会变宽 —— 一条一条绑到栈宽上
+        for r in listRows { r.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true }
+        body.addArrangedSubview(list)
     }
 
     body.addArrangedSubview(hairline())
@@ -293,6 +314,77 @@ private func flowDayLabel(_ date: String) -> String {
     let names = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"]
     let w = Calendar.current.component(.weekday, from: d)
     return df.string(from: d) + " " + names[(w - 1) % 7]
+}
+
+/// 板块行前面那道横杠（网页版 `.fw-gdot`）—— 板块名是标题，不该长成一个勾选框。
+@MainActor
+private func flowDash() -> NSView {
+    let box = NSView()
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.widthAnchor.constraint(equalToConstant: 13).isActive = true
+    box.heightAnchor.constraint(equalToConstant: 13).isActive = true
+    let bar = NSView()
+    bar.wantsLayer = true
+    bar.translatesAutoresizingMaskIntoConstraints = false
+    bar.layer?.backgroundColor = T.tx3.withAlphaComponent(0.7).cgColor
+    bar.layer?.cornerRadius = 1
+    box.addSubview(bar)
+    NSLayoutConstraint.activate([
+        bar.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 1),
+        bar.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -1),
+        bar.heightAnchor.constraint(equalToConstant: 2),
+        bar.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    return box
+}
+
+/// 分类徽章（网页版 `.fw-cat`）：细描边小片，跟在板块名后面。
+@MainActor
+private func flowChip(_ s: String) -> NSView {
+    let box = NSView()
+    box.wantsLayer = true
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.layer?.cornerRadius = 5
+    box.layer?.borderWidth = 1
+    box.layer?.borderColor = T.line.cgColor
+    let l = tx(s, size: 9, color: T.tx3)
+    l.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(l)
+    NSLayoutConstraint.activate([
+        l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 4),
+        l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -4),
+        l.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        box.heightAnchor.constraint(equalToConstant: 15),
+    ])
+    return box
+}
+
+/// `==xxx==` → 高亮。网页版 `fwText()` 把它换成 `<mark>`（暖底暖字）；
+/// 原生原来把两个等号原样画出来，截图里那条「==给go姐发工资」看着像乱码。
+/// 手写底稿里一半的 `==` 没写收尾 —— 从 `==` 高亮到行尾，总比露出等号好。
+@MainActor
+private func flowAttr(_ s: String, size: CGFloat, weight: NSFont.Weight,
+                      color: NSColor) -> NSAttributedString {
+    let f = T.font(size, weight)
+    let plain: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
+    let hot: [NSAttributedString.Key: Any] = [.font: f,
+                                              .foregroundColor: T.warn,
+                                              .backgroundColor: T.warn.withAlphaComponent(0.15)]
+    let out = NSMutableAttributedString()
+    var rest = s[s.startIndex...]
+    while let r = rest.range(of: "==") {
+        out.append(NSAttributedString(string: String(rest[..<r.lowerBound]), attributes: plain))
+        let tail = rest[r.upperBound...]
+        if let e = tail.range(of: "==") {
+            out.append(NSAttributedString(string: String(tail[..<e.lowerBound]), attributes: hot))
+            rest = tail[e.upperBound...]
+        } else {
+            out.append(NSAttributedString(string: String(tail), attributes: hot))
+            return out
+        }
+    }
+    out.append(NSAttributedString(string: String(rest), attributes: plain))
+    return out
 }
 
 // MARK: - 服务与磁盘
