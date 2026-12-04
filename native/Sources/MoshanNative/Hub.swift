@@ -146,7 +146,7 @@ final class Hub {
 
         if let dashV { dash = dashV }
         if let ledgerV { ledger = ledgerV }
-        if let briefV { brief = briefV }
+        if let briefV { adoptBrief(briefV) }
         if let planV { plan = planV }
         if let appsV {
             builtin = appsV.builtin ?? []
@@ -437,10 +437,114 @@ final class Hub {
     func selectBriefDay(_ d: String) async {
         guard d != Self.briefDay else { return }
         Self.briefDay = d
+        Self.briefSent = ""
         if let b = await load("/api/brief", BriefPayload.self, query: ["day": d]) {
-            brief = b
+            adoptBrief(b)
         }
         onChange?()
+    }
+
+    /// 简报到手先过这里：网页版第一段（中台运行）默认就是展开的 ——
+    /// 早上进来第一眼要看「服务活没活」，不该再点一下才能看见。
+    /// 只在第一次装载时展开，之后用户收起来就尊重他的选择。
+    static var briefInit = false
+
+    private func adoptBrief(_ b: BriefPayload) {
+        brief = b
+        guard !Self.briefInit else { return }
+        Self.briefInit = true
+        if (b.sections ?? []).contains(where: { $0.id == "middle" }) {
+            Self.expanded.insert("brief|middle")
+        }
+    }
+
+    // MARK: - 每日简报的三颗按钮（重建 / 发微信 / 每段的小喇叭）
+
+    /// 重建在跑的时候按钮要显示「重算中…」，而卡片每轮刷新都会整片重建，
+    /// 所以这个「正在跑」也得放静态，否则按钮状态活不过一次重画。
+    nonisolated(unsafe) static var briefBusy = false
+    /// 发完微信那一句「已分 5 条发出」。没有 toast 层，就写在卡底右端，
+    /// 下次重建 / 换日 / 再发时清掉。
+    static var briefSent: String = ""
+
+    /// `POST /api/brief/run` —— 现算一遍（要探十几个端口 + 扫会话流水，慢，给足 180 秒）。
+    /// 网页版那颗「重建」是同一个接口。
+    func rebuildBrief() async {
+        guard !Self.briefBusy else { return }
+        Self.briefBusy = true
+        defer {
+            Self.briefBusy = false
+            onChange?()
+        }
+        Self.briefSent = ""
+        onChange?()
+        do {
+            _ = try await api.post("/api/brief/run",
+                                   json: ["day": Self.briefDay], timeout: 180)
+            errorText = nil
+        } catch {
+            errorText = "重建失败：\(error.localizedDescription)"
+        }
+        let q: [String: String] = Self.briefDay.isEmpty ? [:] : ["day": Self.briefDay]
+        if let b = await load("/api/brief", BriefPayload.self, query: q) { adoptBrief(b) }
+    }
+
+    /// `POST /api/brief/push` —— 一段一条发给微信。回报里 `sent/fail` 各是数组。
+    func pushBrief() async {
+        guard !Self.briefBusy else { return }
+        Self.briefBusy = true
+        Self.briefSent = ""
+        onChange?()
+        defer {
+            Self.briefBusy = false
+            onChange?()
+        }
+        do {
+            let data = try await api.post("/api/brief/push",
+                                          json: ["day": Self.briefDay], timeout: 120)
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            let n = (obj["sent"] as? [Any])?.count ?? 0
+            let f = (obj["fail"] as? [Any])?.count ?? 0
+            Self.briefSent = f > 0 ? "发出 \(n) 条，\(f) 条失败" : "已分 \(n) 条发出"
+            errorText = nil
+        } catch {
+            Self.briefSent = "推送失败"
+            errorText = "推送失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 段头那只小喇叭：只改「这段发不发」，不重建简报。
+    /// 存档在服务端（`_工作台/brief-push.json`），网页、原生、早 8 点的定时推送读同一份。
+    func toggleBriefPush(_ sid: String) async {
+        guard let secs = brief?.sections, !secs.isEmpty else { return }
+        var on = Set(secs.filter { $0.push != false }.map(\.id))
+        if on.contains(sid) { on.remove(sid) } else { on.insert(sid) }
+        let ids = secs.map(\.id).filter { on.contains($0) }
+        guard !ids.isEmpty else {
+            errorText = "至少留一段播报"
+            onChange?()
+            return
+        }
+        do {
+            try await api.post("/api/brief/pushsel", json: ["ids": ids], timeout: 60)
+            var next = secs
+            for i in next.indices { next[i].push = on.contains(next[i].id) }
+            brief?.sections = next
+            Self.briefSent = ""
+            errorText = nil
+        } catch {
+            errorText = "播报开关没存上：\(error.localizedDescription)"
+        }
+        onChange?()
+    }
+
+    /// 日期下拉里能选的日子：只要 `YYYY-MM-DD`，`.sent` 与 `_推送` 这类文件不算。
+    var briefDays: [String] {
+        let raw = brief?.days ?? []
+        let ok = raw.filter { s in
+            s.count == 10 && s.allSatisfy { $0.isNumber || $0 == "-" }
+        }
+        return ok.isEmpty ? [brief?.day, brief?.yest].compactMap { $0 }.filter { !$0.isEmpty } : ok
     }
 
     func toggleExpanded(_ key: String) {

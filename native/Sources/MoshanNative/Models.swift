@@ -521,6 +521,9 @@ struct BriefPayload: Decodable {
     var weekday: String?
     var generatedAt: String?
     var sections: [Section]?
+    /// 落过盘的日子（新的在前）。服务端把 `10-系统记录/简报/` 下的文件名直接吐出来了 ——
+    /// 里面混着 `_推送` 和 `<日期>.sent`，用之前得自己筛一遍（见 `briefDays`）。
+    var days: [String]?
     struct Section: Decodable, Identifiable {
         var id: String
         var title: String

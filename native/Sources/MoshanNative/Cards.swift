@@ -1619,58 +1619,294 @@ private func makeMoonCard(_ hub: Hub) -> NSView {
 
 // MARK: - 每日简报
 
+/// 段头那只小喇叭（网页版 `.bf-push`）：亮 = 这段会发到微信，斜杠 = 不发。
+/// 整段头是一个热区（RowView），所以这里必须打 `RowInlineClickable`
+/// 才抢得到点击 —— 否则点喇叭等于点「展开」。
+final class BriefHorn: NSView, RowInlineClickable {
+    var onTap: (() -> Void)?
+    private let img = NSImageView()
+
+    init(push: Bool) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        img.imageScaling = .scaleProportionallyUpOrDown
+        img.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(img)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 20),
+            heightAnchor.constraint(equalToConstant: 20),
+            img.centerXAnchor.constraint(equalTo: centerXAnchor),
+            img.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        set(push: push)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    func set(push: Bool) {
+        img.image = NSImage(systemSymbolName: push ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                            accessibilityDescription: "播报")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        img.contentTintColor = push ? T.pri : T.tx3
+        toolTip = push ? "这段会发到微信，点一下不播" : "这段不发微信，点一下播"
+    }
+
+    override func mouseDown(with e: NSEvent) { onTap?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+/// 工具行左边那颗日期下拉（网页版 `.bf-sel` 的 `<select>`）。
+/// 原生没有现成的圆角下拉可抄，用一个小小的自绘控件 + NSMenu：
+/// 点开列出落过盘的日子，`12-04` 这种只显示后 5 位。
+final class BriefDayPick: NSView {
+    var onPick: ((String) -> Void)?
+    private let label = NSTextField(labelWithString: "")
+    private let days: [String]
+    private let current: String
+
+    init(days: [String], current: String) {
+        self.days = days
+        self.current = current
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.backgroundColor = T.card2.cgColor
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        layer?.borderColor = T.line.cgColor
+
+        label.stringValue = String(current.suffix(5))
+        label.font = T.font(11.5)
+        label.textColor = T.tx2
+        label.maximumNumberOfLines = 1
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let chev = iconView("chevron.down", size: 8, color: T.tx3)
+        addSubview(label)
+        addSubview(chev)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 26),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chev.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 5),
+            chev.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chev.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+        ])
+        toolTip = "选日期（只列落过盘的那几天）"
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override func mouseDown(with e: NSEvent) {
+        guard days.count > 1 else { return }
+        let menu = NSMenu()
+        for d in days {
+            let it = NSMenuItem(title: d, action: #selector(fire(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = d
+            it.state = d == current ? .on : .off
+            menu.addItem(it)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 4), in: self)
+    }
+
+    @objc private func fire(_ it: NSMenuItem) {
+        guard let d = it.representedObject as? String else { return }
+        onPick?(d)
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+}
+
+/// 工具行那两颗按钮（重建 / 发微信）。网页版 26 高、圆角 8、11.5px。
+/// 发微信是实底主色那颗 —— 这是整张卡唯一一个「真会出去」的动作，得最显眼。
+@MainActor
+private func briefBtn(_ title: String, primary: Bool = false, dim: Bool = false,
+                      onTap: @escaping () -> Void) -> NSView {
+    let chip = TapChip()
+    chip.onTap = { _ in onTap() }
+    chip.toolTip = title
+    chip.wantsLayer = true
+    chip.layer?.cornerRadius = 8
+    chip.translatesAutoresizingMaskIntoConstraints = false
+    if primary {
+        chip.layer?.backgroundColor = T.pri.cgColor
+    } else {
+        chip.layer?.backgroundColor = T.card2.cgColor
+        chip.layer?.borderWidth = 1
+        chip.layer?.borderColor = T.line.cgColor
+    }
+    // 主色底上的字：浅色主题用白，深色主题用近黑（强调色在深色下是浅灰）
+    let ink: NSColor = primary ? (T.isDarkNow ? T.hex(0x0b0d12, 0x0b0d12) : .white) : T.tx2
+    let l = tx(title, size: 11.5, weight: primary ? .semibold : .regular, color: ink)
+    chip.addSubview(l)
+    NSLayoutConstraint.activate([
+        chip.heightAnchor.constraint(equalToConstant: 26),
+        l.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: 10),
+        l.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -10),
+        l.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+    ])
+    if dim { chip.alphaValue = 0.5 }
+    return chip
+}
+
+/// 工具行：日期 / 重建 / 发微信（网页版 `.bf-bar`）。
+@MainActor
+private func briefBar(_ hub: Hub) -> NSView {
+    let busy = Hub.briefBusy
+    let cur = Hub.briefDay.isEmpty ? (hub.brief?.day ?? "") : Hub.briefDay
+    let pick = BriefDayPick(days: Array(hub.briefDays.prefix(8)), current: cur)
+    pick.onPick = { d in Task { await hub.selectBriefDay(d) } }
+
+    let rebuild = briefBtn(busy ? "重算中…" : "重建", dim: busy) {
+        Task { await hub.rebuildBrief() }
+    }
+    // 关掉几段之后还写「发微信」会让人以为全都发 —— 跟网页版一样把条数带上
+    let secs = hub.brief?.sections ?? []
+    let willPush = secs.filter { $0.push != false }.count
+    let send = briefBtn(willPush == secs.count ? "发微信" : "发微信 \(willPush)",
+                        primary: true, dim: busy || secs.isEmpty) {
+        Task { await hub.pushBrief() }
+    }
+    return hstack([pick, rebuild, send, spacer()], spacing: 7)
+}
+
+/// 一段 = 一个圆角小卡（网页版 `.bf-sec`）：序号圆标 + 标题 + 右对齐摘要 + 小喇叭 + 状态点，
+/// 点一下展开正文。原来这些段是平铺的裸行，粗看像一列表格，跟网页版差着一层「卡片」。
+@MainActor
+private func briefSection(_ hub: Hub, _ s: BriefPayload.Section, number: Int?) -> NSView {
+    let muted = s.push == false
+    let key = "brief|\(s.id)"
+    let open = Hub.expanded.contains(key)
+    let lines = (s.lines ?? []).filter { !$0.isEmpty }
+    let hasBody = !lines.isEmpty
+
+    let box = PanelView()
+    box.fill = T.card2
+    box.border = T.line
+    box.radius = 10
+    box.dropShadow = false
+    box.translatesAutoresizingMaskIntoConstraints = false
+
+    // 序号圆标（`.bf-n`）：17×17、主色软底；关掉播报的那段变空心灰
+    let numBox = PanelView()
+    numBox.fill = muted ? .clear : T.priSoft
+    numBox.border = muted ? T.line : nil
+    numBox.radius = 8.5
+    numBox.translatesAutoresizingMaskIntoConstraints = false
+    let num = tx(number.map(String.init) ?? "·", size: 9.5, weight: .bold,
+                 color: muted ? T.tx3 : T.pri)
+    num.alignment = .center
+    num.translatesAutoresizingMaskIntoConstraints = false
+    numBox.addSubview(num)
+    NSLayoutConstraint.activate([
+        numBox.widthAnchor.constraint(equalToConstant: 17),
+        numBox.heightAnchor.constraint(equalToConstant: 17),
+        num.centerXAnchor.constraint(equalTo: numBox.centerXAnchor),
+        num.centerYAnchor.constraint(equalTo: numBox.centerYAnchor),
+    ])
+
+    let title = tx(s.title, size: 12.5, weight: .semibold, color: muted ? T.tx2 : T.tx)
+    let warn = s.badge == "warn"
+    let head = tx(s.head ?? "—", size: 11, color: warn ? T.warn : T.tx3)
+    head.alignment = .right
+    // 摘要靠右但要让位：卡一窄，先把摘要截掉，不许把标题挤没
+    head.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+    let horn = BriefHorn(push: !muted)
+    horn.onTap = { Task { await hub.toggleBriefPush(s.id) } }
+
+    let dot = PanelView()
+    dot.fill = warn ? T.warn : T.ok
+    dot.border = nil
+    dot.radius = 3
+    dot.translatesAutoresizingMaskIntoConstraints = false
+    dot.widthAnchor.constraint(equalToConstant: 6).isActive = true
+    dot.heightAnchor.constraint(equalToConstant: 6).isActive = true
+
+    let row = RowView(height: 34)
+    row.fill([numBox, title, spacer(), head, horn, dot], spacing: 8)
+    row.toolTip = hasBody ? (open ? "点一下收起来" : "点一下看这段的正文") : nil
+    if hasBody { row.onClick = { hub.toggleExpanded(key) } }
+    box.addSubview(row)
+    NSLayoutConstraint.activate([
+        row.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+        row.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+        row.topAnchor.constraint(equalTo: box.topAnchor),
+    ])
+    // 摘要最宽只占段头的 56%（网页版 `.bf-s`）。这条**必须**等 head 和 box 都在树里
+    // 再激活：跨视图约束在两边还没共同祖先时激活会抛异常，而异常被事件循环吞掉，
+    // 表现是「窗口出来了，卡片只画到一半」—— 排查起来完全看不出是约束的锅。
+    head.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, multiplier: 0.56).isActive = true
+
+    guard open, hasBody else {
+        row.bottomAnchor.constraint(equalTo: box.bottomAnchor).isActive = true
+        return box
+    }
+    // 展开：一条分隔线 + 缩进 35 的正文（左边界跟标题对齐，网页版 `.bf-l` 是 35px）。
+    // 正文用**一个**多行标签整段画（网页版也是 `white-space: pre-wrap` 的一整块）：
+    // 每行一个小标签塞进栈里时，AppKit 量不出换行后的高度，块会塌成 0 高 —— 只剩一条空白带。
+    let sep = hairline(T.lineSoft)
+    let para = NSMutableParagraphStyle()
+    para.lineSpacing = 4          // 网页版 line-height 1.66
+    para.paragraphSpacing = 0
+    para.lineBreakMode = .byWordWrapping
+    let attr = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [
+        .font: T.font(12),
+        .foregroundColor: T.tx2,
+        .paragraphStyle: para,
+    ])
+    let text = NSTextField(wrappingLabelWithString: "")
+    text.attributedStringValue = attr
+    text.maximumNumberOfLines = 0
+    text.preferredMaxLayoutWidth = 300      // 真宽在布局时由约束覆盖
+    text.translatesAutoresizingMaskIntoConstraints = false
+    sep.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(sep)
+    box.addSubview(text)
+    NSLayoutConstraint.activate([
+        sep.topAnchor.constraint(equalTo: row.bottomAnchor),
+        sep.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+        sep.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+
+        text.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 8),
+        text.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 35),
+        text.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+        text.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -9),
+    ])
+    return box
+}
+
 @MainActor
 private func makeBriefCard(_ hub: Hub) -> NSView {
     let b = hub.brief
-    let when = [b?.day, b?.weekday].compactMap { $0 }.joined(separator: " · ")
+    // 卡头右边跟网页版一样报「昨天那天的账」：简报算的是昨天的数，日期让工具行那颗下拉去显
+    let at = (b?.yest ?? "").count >= 10
+        ? String((b?.yest ?? "").suffix(5)) + " 的账"
+        : (b?.day ?? "")
     let (panel, body) = cardShell("每日简报", icon: CardCatalog.icon("brief"),
-                                  trailing: tx(when, size: 10, color: T.tx3, mono: true))
-    // ① 日期筛选：今天 / 昨天两档（网页版那个 `<select>` 就这两天的内容有意义）
-    var dayItems: [(String, String)] = []
-    if let d = b?.day, !d.isEmpty { dayItems.append((d, "今天")) }
-    if let y = b?.yest, !y.isEmpty { dayItems.append((y, "昨天")) }
-    if dayItems.count > 1 {
-        let pick = MChips(items: dayItems, current: Hub.briefDay.isEmpty ? (b?.day ?? "") : Hub.briefDay)
-        pick.onPick = { k in Task { await hub.selectBriefDay(k) } }
-        body.addArrangedSubview(pick)
-    }
+                                  trailing: tx(at, size: 10, color: T.tx3, mono: true))
 
-    // ② 五段：中台运行 / 虫巢思维 / 昨日消耗 / 工作与计划 / 新闻
-    let sections = Array((b?.sections ?? []).prefix(6))
+    body.addArrangedSubview(briefBar(hub))
+
+    let sections = b?.sections ?? []
     if sections.isEmpty {
-        body.addArrangedSubview(tx("今天还没生成（早 8 点推微信）", size: 11.5, color: T.tx3))
+        body.addArrangedSubview(tx("还没有简报。点「重建」算一份。", size: 11.5, color: T.tx3))
+        body.addArrangedSubview(hairline())
+        body.addArrangedSubview(footBar("早上 8 点推微信", right: "0 段"))
         return panel
     }
-    let tones: [NSColor] = [T.accent, T.ok, T.warn, Who.color("虫巢"), Who.color("影音"), T.pri]
-    for (i, s) in sections.enumerated() {
-        // 网页上关掉播报的段，这里也要看得出来 —— 否则两个前端读到同一份简报，
-        // 一个说「会发」一个说「不发」。灰掉 + 尾巴「不播」，不再占位造按钮。
-        let muted = s.push == false
-        let tone: NSColor = muted ? T.tx3 : tones[i % tones.count]
-        let key = "brief|\(s.id)"
-        let open = Hub.expanded.contains(key)
-        let hasBody = (s.lines ?? []).contains { !$0.isEmpty }
 
-        let name = tx(s.title, size: 10, color: muted ? T.tx3 : T.tx2)
-        name.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        let head = (s.head ?? "—") + (muted ? " · 不播" : "")
-        let caret = hasBody ? tx(open ? "▾" : "▸", size: 8, color: T.tx3) : tx("", size: 8)
-        let row = RowView(height: 19)
-        row.fill([dotView(tone), name,
-                  tx(head, size: 11, color: muted ? T.tx3 : (s.badge == "warn" ? T.warn : T.tx2), lines: 1),
-                  spacer(), caret], spacing: 7)
-        if hasBody { row.onClick = { hub.toggleExpanded(key) } }
-        body.addArrangedSubview(row)
-
-        if open, let lines = s.lines {
-            for line in lines where !line.isEmpty {
-                let l = tx("　" + line, size: 10, color: T.tx3, lines: 2)
-                body.addArrangedSubview(l)
-            }
-        }
+    // 序号只看「会发的那几段」—— 关掉中间一段后，页面上的编号才跟手机收到的对得上
+    var pn = 0
+    let list = VStackFill([], spacing: 6)
+    for s in sections {
+        if s.push != false { pn += 1 }
+        list.addArrangedSubview(briefSection(hub, s, number: s.push == false ? nil : pn))
     }
+    body.addArrangedSubview(list)
     body.addArrangedSubview(hairline())
-    body.addArrangedSubview(footBar("早上 8 点推微信", right: "\(sections.count) 段"))
+    let tail = Hub.briefSent.isEmpty
+        ? "\(sections.count) 段"
+        : "\(sections.count) 段 · \(Hub.briefSent)"
+    body.addArrangedSubview(footBar("早上 8 点推微信", right: tail))
     return panel
 }
 

@@ -393,6 +393,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 触发文件版的逐卡导出（2026-12-04）：沙箱里用 `open -g` 起 App 时
+        // **环境变量传不进去** —— `open --env` 和 Info.plist 的 LSEnvironment 都被系统挡了，
+        // 直接跑二进制又会被沙箱按进程组收掉。所以留一个文件口子：启动前写
+        // `/tmp/moshan-cardshot`（第一行 = 输出目录，第二行 = 等几秒，缺省 18），
+        // 这里用「跑主循环等一会儿」代替 asyncAfter（那种时钟在被挂起的进程里不走），
+        // 导出完直接退出。没有这个文件时一条都不执行，正常启动不受影响。
+        if let raw = Self.probeText("moshan-cardshot") {
+            let parts = raw.split(separator: "\n").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }.filter { !$0.isEmpty }
+            let dir = parts.first ?? ""
+            if !dir.isEmpty {
+                Hub.log("触发文件导出：\(dir)")
+                if let w = self.window ?? NSApp.windows.first {
+                    let vis = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
+                    let wide = min(1240, vis.width - 40)
+                    w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y,
+                                      width: wide, height: min(900, vis.height - 40)),
+                               display: true)
+                }
+                let wait = Double(parts.count > 1 ? parts[1] : "") ?? 18
+                let end = Date().addingTimeInterval(wait)
+                while Date() < end {
+                    _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.2))
+                }
+                dumpCards(to: dir)
+                try? FileManager.default.removeItem(atPath: "/tmp/moshan-cardshot")
+                exit(0)
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
             // 截晚了不行（卡片还没来），截早了也不行（加载中）。给个可调的延迟。
             let d = Double(ProcessInfo.processInfo.environment["MOSHAN_SHOT_DELAY"] ?? "") ?? 5.0
@@ -704,6 +735,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     nonisolated private static func slug(_ s: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:*?\"<>| \n\t")
         return s.components(separatedBy: bad).joined(separator: "-").prefix(24).description
+    }
+
+    /// 读自测触发文件（沙箱里 `open -g` 起 App 传不进环境变量，只能落到文件）。
+    /// 依次找 /tmp、运行目录、配置目录 —— 有的沙箱只放行其中一处。
+    nonisolated static func probeText(_ name: String) -> String? {
+        let home = NSHomeDirectory()
+        let cands = ["/tmp/" + name,
+                     home + "/MoshanRT/" + name,
+                     home + "/Library/Application Support/Moshan/" + name]
+        for p in cands {
+            if let s = try? String(contentsOfFile: p, encoding: .utf8), !s.isEmpty {
+                return s
+            }
+        }
+        return nil
     }
 
     private func snap(_ win: NSWindow?, _ path: String) {
