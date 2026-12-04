@@ -55,7 +55,7 @@ enum CardRows {
         // pocketwork 7 格：四排筛选 + 按天分组（两三组头）+ 六行，6 格塞不下 ——
         // 少一格 NSStackView 不会滚动，而是把最后一组头压扁成 0 高（2026-12-04 实测）。
         "pocketwork": 7, "hostwork": 7, "flowlog": 7,
-        "moon": 6, "brief": 6, "aiplan": 5,
+        "moon": 6, "brief": 6, "aiplan": 8,
         "transfer": 6, "todo": 4, "event": 4, "diary": 4,
         "ledger": 5, "memo": 5, "collect": 6, "read": 5,
         "ops": 5, "svcgrid": 5, "trends": 5, "media": 4,
@@ -127,6 +127,11 @@ final class BoardStore {
             if (saved.v ?? 1) < 7 {
                 for i in boards.indices { boards[i].sizes?["transfer"] = nil }
             }
+            // v7 → v8：AI 工作计划补了网页版那三件（工具行 / 左下折叠箭头 / 贴底收件箱），
+            // 5 格只够画四行项目 + 一条紫进度条。整版重做，给 8 格（546）。只清这一张。
+            if (saved.v ?? 1) < 8 {
+                for i in boards.indices { boards[i].sizes?["aiplan"] = nil }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -183,7 +188,7 @@ final class BoardStore {
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 7)
+        let payload = Saved(boards: boards, active: active, v: 8)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }

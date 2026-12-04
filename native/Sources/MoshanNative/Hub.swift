@@ -156,7 +156,7 @@ final class Hub {
         if let ledgerV { ledger = ledgerV }
         if let tfV { transfer = tfV }
         if let briefV { adoptBrief(briefV) }
-        if let planV { plan = planV }
+        if let planV { adoptPlan(planV) }
         if let appsV {
             builtin = appsV.builtin ?? []
             custom = appsV.custom ?? []
@@ -589,6 +589,110 @@ final class Hub {
         errorText = nil
         onChange?()
         return nil
+    }
+
+    // MARK: - AI 工作计划（树 / 收件箱 / 导入）
+
+    /// 卡内导入面板这次是摊开还是收着；草稿同理。
+    /// 卡是整片重建的（60 秒一轮刷新也会重建），不放在静态里，粘一半的计划会被刷没。
+    static var planImpOpen = false
+    static var planImpDraft = ""
+    /// 树末尾那个虚线框点开之后是输入行（网页版 `.pl-newrow`）
+    static var planNewOpen = false
+    /// 「AI 归位」在跑：这颗按钮要当场变成「判断中…」，否则连着点会发一串请求
+    static var planTriageBusy = false
+    /// 正在「归位」的那条收件箱 id：点开下拉后整页一刷，下拉不能自己合上。
+    static var planPickID: String = ""
+
+    struct PlanOutcome {
+        var error: String?
+        var raw: [String: Any] = [:]
+    }
+
+    private func adoptPlan(_ p: PlanPayload) { plan = p }
+
+    func reloadPlan() async {
+        if let p = await load("/api/plan", PlanPayload.self) {
+            adoptPlan(p)
+            onChange?()
+        }
+    }
+
+    private func applyPlanView(_ v: Any) {
+        guard let d = try? JSONSerialization.data(withJSONObject: v) else { return }
+        let dec = JSONDecoder()
+        dec.keyDecodingStrategy = .convertFromSnakeCase
+        if let p = try? dec.decode(PlanPayload.self, from: d) { adoptPlan(p) }
+    }
+
+    /// 所有计划写操作都走这一个口：`/api/plan/act` 成功会回**整份视图**，
+    /// 直接用它覆盖本地快照（网页版也是这个原则 —— 不猜状态，以服务端为准）。
+    @discardableResult
+    func planAct(_ body: [String: Any], timeout: Double = 25) async -> PlanOutcome {
+        do {
+            let data = try await api.post("/api/plan/act", json: body, timeout: timeout)
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if obj["ok"] as? Bool == false {
+                return PlanOutcome(error: (obj["error"] as? String) ?? "操作没成功", raw: obj)
+            }
+            if let v = obj["view"] {
+                applyPlanView(v)
+            } else {
+                await reloadPlan()
+            }
+            errorText = nil
+            onChange?()
+            return PlanOutcome(error: nil, raw: obj)
+        } catch {
+            Self.log("/api/plan/act 失败：\(error)")
+            return PlanOutcome(error: error.localizedDescription)
+        }
+    }
+
+    /// 「AI 归位」：先让服务端判（代码打分 + 拿不准的问本机模型），
+    /// 判得出项目的那些再一次性落库。网页版是同样两步，这里不要合成一个动作。
+    func planTriage() async -> String? {
+        do {
+            let data = try await api.post("/api/plan/triage", json: ["ai": 1], timeout: 150)
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if obj["ok"] as? Bool == false { return (obj["error"] as? String) ?? "判断失败" }
+            let note = (obj["note"] as? String) ?? ""
+            let items = (obj["items"] as? [[String: Any]]) ?? []
+            var good: [[String: Any]] = []
+            for it in items {
+                guard let id = it["id"] as? String,
+                      let hint = it["hint"] as? [String: Any],
+                      let proj = hint["proj"] as? String, !proj.isEmpty else { continue }
+                good.append([
+                    "id": id, "proj": proj,
+                    "parent": (hint["task_id"] as? String) ?? "",
+                    "title": (hint["task"] as? String) ?? (it["t"] as? String) ?? "",
+                ])
+            }
+            guard !good.isEmpty else {
+                await reloadPlan()
+                return note.isEmpty ? "没有能直接归位的，点每条右边的「归位」" : note
+            }
+            let d2 = try await api.post("/api/plan/assign", json: ["items": good], timeout: 60)
+            let o2 = (try? JSONSerialization.jsonObject(with: d2)) as? [String: Any] ?? [:]
+            if let v = o2["view"] { applyPlanView(v) } else { await reloadPlan() }
+            onChange?()
+            let n = o2["applied"] as? Int ?? good.count
+            return "归位 \(n) 条" + (note.isEmpty ? "" : "（\(note)）")
+        } catch {
+            Self.log("/api/plan/triage 失败：\(error)")
+            return "判断失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 卡内「导入」：直接 apply（不弹预览确认框 —— 原生这张卡没有第二屏）
+    func planImport(_ text: String) async -> String? {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return "先把计划粘进来" }
+        let r = await planAct(["action": "import", "text": body, "name": "", "apply": 1], timeout: 90)
+        if let e = r.error { return e }
+        let added = r.raw["added"] as? Int ?? 0
+        return added > 0 ? nil : "没解析出新任务（内容里要有 # 标题 / - [ ] 勾选 / 1. 编号）"
     }
 
     private func pushNotes() async {

@@ -2165,61 +2165,424 @@ private func makeBriefCard(_ hub: Hub) -> NSView {
 
 // MARK: - AI 工作计划
 
+/// 卡头那两颗小按钮（网页版 `.mini`：卡片底 + 细边 + 10.5px，19 高）。
+/// 强调色默认是石墨灰，纯文字放卡头会像一句说明 —— 给个描边壳才像按钮。
+@MainActor
+private func planMini(_ title: String, tip: String,
+                      onTap: @escaping (NSView) -> Void) -> NSView {
+    let box = TapChip()
+    box.toolTip = tip
+    box.wantsLayer = true
+    box.layer?.backgroundColor = T.cardBg.cgColor
+    box.layer?.cornerRadius = 6
+    box.layer?.borderWidth = 0.5
+    box.layer?.borderColor = T.line.cgColor
+    box.translatesAutoresizingMaskIntoConstraints = false
+    let l = tx(title, size: 10.5, color: T.text2)
+    box.addSubview(l)
+    NSLayoutConstraint.activate([
+        box.heightAnchor.constraint(equalToConstant: 19),
+        l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 7),
+        l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -7),
+        l.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    box.onTap = { [weak box] _ in
+        guard let b = box else { return }
+        onTap(b)
+    }
+    return box
+}
+
+/// 树末尾那条虚线框（网页版 `.pl-newproj`）：新建入口，也把卡下半截填得像一页纸。
+@MainActor
+private final class PlanNewBox: NSView {
+    var onTap: (() -> Void)?
+    private var hot = false {
+        didSet {
+            label.textColor = hot ? T.accent : T.text3
+            needsDisplay = true
+        }
+    }
+    private var tracking: NSTrackingArea?
+    private let label = NSTextField(labelWithString: "＋ 新建计划")
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        label.font = T.font(11)
+        label.textColor = T.text3
+        label.isBezeled = false
+        label.drawsBackground = false
+        label.isEditable = false
+        label.isSelectable = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 24),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+    override func mouseEntered(with e: NSEvent) { hot = true }
+    override func mouseExited(with e: NSEvent) { hot = false }
+    override func mouseUp(with e: NSEvent) { onTap?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let p = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
+        (hot ? T.priSoft : T.cardBg).setFill()
+        p.fill()
+        (hot ? T.priLine : T.line).setStroke()
+        p.lineWidth = 1
+        p.setLineDash([3, 3], count: 2, phase: 0)
+        p.stroke()
+    }
+}
+
+/// 收件箱「归位」那颗下拉菜单的回调落点（NSMenuItem 需要一个 target/action）。
+/// 只做一件事：把 `representedObject`（项目 id，空串 = 新建计划）交回去。
+@MainActor
+private final class PlanPickSink: NSObject {
+    static let shared = PlanPickSink()
+    var onPick: ((String) -> Void)?
+    @objc func fire(_ sender: NSMenuItem) {
+        onPick?((sender.representedObject as? String) ?? "")
+    }
+}
+
+/// 导入框的草稿要跨整卡重建活着（60 秒一轮刷新会重建），
+/// 所以变更一律写回 `Hub.planImpDraft`。
+@MainActor
+private final class PlanDraftSink: NSObject, NSTextViewDelegate {
+    static let shared = PlanDraftSink()
+    func textDidChange(_ notification: Notification) {
+        guard let tv = notification.object as? NSTextView else { return }
+        Hub.planImpDraft = tv.string
+    }
+}
+
+@MainActor
+private func planToast(_ s: String) {
+    let win = NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible }
+    Toast.show(s, in: win)
+}
+
+/// 把多级任务摊平（最多两层、最多 limit 条）。原生这张卡不滚，
+/// 一个项目展开四行刚好，再多就把下面的项目挤没了。
+private func planFlat(_ nodes: [PlanPayload.Task], depth: Int = 0,
+                      into out: inout [(PlanPayload.Task, Int)], limit: Int) {
+    for n in nodes {
+        if out.count >= limit { return }
+        out.append((n, depth))
+        if depth < 2, let c = n.children, !c.isEmpty {
+            planFlat(c, depth: depth + 1, into: &out, limit: limit)
+        }
+    }
+}
+
 @MainActor
 private func makePlanCard(_ hub: Hub) -> NSView {
     let p = hub.plan
     let projects = p?.projects ?? []
-    var open = 0
-    for pr in projects { open += (pr.tasks ?? []).filter { $0.done != true }.count }
-    let (panel, body) = cardShell("AI 工作计划", icon: CardCatalog.icon("aiplan"),
-                                  trailing: tx("\(projects.count) 个项目", size: 10, color: T.tx3, mono: true))
-    body.addArrangedSubview(hstack([
-        metricBlock("待办", "\(open)"),
-        metricBlock("收件箱", "\(p?.inboxN ?? 0)"),
-        metricBlock("更新", String((p?.updatedAt ?? "").prefix(10)))
-    ], spacing: 14))
-    let top = Array(projects.filter { pr in (pr.tasks ?? []).contains { $0.done != true } }.prefix(4))
-    if top.isEmpty { return panel }
-    body.addArrangedSubview(hairline())
-    body.addArrangedSubview(groupHead("在推", "\(top.count) 个"))
+    let done = p?.stat?.done ?? projects.reduce(0) { $0 + ($1.stat?.done ?? 0) }
+    let total = p?.stat?.total ?? projects.reduce(0) { $0 + ($1.stat?.total ?? 0) }
+    let pct = p?.stat?.pct ?? (total > 0 ? Int(Double(done) / Double(total) * 100) : 0)
 
-    for pr in top {
-        let tasks = pr.tasks ?? []
-        let done = tasks.filter { $0.done == true }.count
-        let key = "aiplan|\(pr.id)"
-        let isOpen = Hub.expanded.contains(key)
-        // 行：项目名 ······ token 徽章 + 完成度 + 展开箭头
-        let name = tx(pr.name, size: 11, color: T.tx2, lines: 1)
-        var bits: [NSView] = [name, spacer()]
-        if let tk = pr.usage?.tok, tk > 0 {
-            bits.append(tagView(mNum(Double(tk)), tone: Who.color("Token")))
-        }
-        bits.append(tx("\(done)/\(tasks.count)", size: 9.5, color: T.tx3, mono: true))
-        bits.append(tx(isOpen ? "▾" : "▸", size: 8, color: T.tx3))
-        let row = RowView(height: 24)
-        row.fill(bits, spacing: 6)
-        row.onClick = { hub.toggleExpanded(key) }
-        body.addArrangedSubview(row)
-
-        if isOpen {
-            // 展开：把这一项的子任务列出来（最多 5 条），完成的划灰
-            for t in tasks.prefix(5) {
-                body.addArrangedSubview(hstack([
-                    iconView(t.done == true ? "checkmark.circle.fill" : "circle", size: 9,
-                             color: t.done == true ? T.ok : T.tx3),
-                    tx(t.t, size: 10, color: t.done == true ? T.tx3 : T.tx3, lines: 1),
-                    spacer()
-                ], spacing: 5))
-            }
-        } else {
-            // 收起时保留一条细进度条（网页版一行一条）
-            let ratio = tasks.isEmpty ? 0 : Double(done) / Double(tasks.count)
-            body.addArrangedSubview(BarView(value: ratio, tint: ratio >= 1 ? T.ok : T.accent))
+    // 卡头右侧三件：同步 / 导入 / 147/171（网页版 #plSync / #plImportBtn / #plStat）
+    let sync = planMini("同步", tip: "把未完成的计划推进 Agent 总线，别的 AI 就能读到") { _ in
+        Task {
+            let r = await hub.planAct(["action": "agent.export"], timeout: 60)
+            if let e = r.error { planToast("同步失败：\(e)"); return }
+            let n = r.raw["written"] as? Int ?? 0
+            planToast(n > 0 ? "已同步 \(n) 条到 Agent 总线" : "全部已同步，没有新条目")
         }
     }
-    body.addArrangedSubview(hairline())
-    body.addArrangedSubview(footBar("点项目展开子任务", right: "待办 \(open)"))
+    let imp = planMini("导入", tip: "把 AI 写的长期计划表粘进来") { _ in
+        Hub.planImpOpen.toggle()
+        if !Hub.planImpOpen { Hub.planImpDraft = "" }
+        hub.onChange?()
+    }
+    let statView = tx("\(done)/\(total)", size: 10, color: T.tx3, mono: true)
+    statView.toolTip = "已完成 / 全部" + (p?.stat?.doneToday ?? 0 > 0 ? "　今日完成 \(p!.stat!.doneToday!)" : "")
+
+    let (panel, body) = cardShell("AI 工作计划", icon: CardCatalog.icon("aiplan"),
+                                  trailing: hstack([sync, imp, statView], spacing: 6))
+
+    // ① 总进度条（网页版 `.pl-bar` 那条 4px 通栏）
+    body.addArrangedSubview(BarView(value: Double(pct) / 100.0, tint: T.accent))
+
+    // ② 导入面板：网页版展开时把树整个藏起来（一张卡塞不下「树 + 粘贴框」）
+    if Hub.planImpOpen {
+        let hint = tx("把 AI 写的长期计划整段粘进来：认得 # 标题、- [ ] 勾选、1. 编号，缩进会自动变成子任务。",
+                      size: 10.5, color: T.tx3, lines: 2)
+        body.addArrangedSubview(hint)
+
+        let tv = NSTextView()
+        tv.isRichText = false
+        tv.font = T.font(11.5)
+        tv.textColor = T.text
+        tv.backgroundColor = T.cardBg
+        tv.drawsBackground = true
+        tv.string = Hub.planImpDraft
+        tv.delegate = PlanDraftSink.shared
+        tv.textContainerInset = NSSize(width: 6, height: 6)
+        tv.minSize = NSSize(width: 0, height: 0)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+
+        let scroll = NSScrollView()
+        scroll.documentView = tv
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = T.cardBg
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 7
+        scroll.layer?.borderWidth = 0.5
+        scroll.layer?.borderColor = T.line.cgColor
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        body.addArrangedSubview(scroll)
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 210).isActive = true
+
+        let row = hstack([
+            tx("导入后落在新项目里，任务会自动打进 Agent 总线", size: 9.5, color: T.tx3, lines: 1),
+            spacer(),
+            planMini("取消", tip: "收起，不导入") { _ in
+                Hub.planImpOpen = false
+                Hub.planImpDraft = ""
+                hub.onChange?()
+            },
+            planMini("导入", tip: "按这份文本建一个新计划") { _ in
+                let text = Hub.planImpDraft
+                Task {
+                    let err = await hub.planImport(text)
+                    if let err { planToast(err); return }
+                    Hub.planImpOpen = false
+                    Hub.planImpDraft = ""
+                    planToast("导进来了")
+                    hub.onChange?()
+                }
+            },
+        ], spacing: 6)
+        body.addArrangedSubview(row)
+        return panel
+    }
+
+    // ③ 树：项目行 +（展开时）子任务。整段套一个 spacing:1 的栈 ——
+    //    直接往 body 里逐行 add，每行要吃一份 6pt 间距，九行就是 54pt 白缝。
+    let tree = NSStackView(views: [])
+    tree.orientation = .vertical
+    tree.alignment = .leading
+    tree.spacing = 1
+    tree.translatesAutoresizingMaskIntoConstraints = false
+
+    /// 卡高 8 格 = 546：卡头 ~40、进度条 5、收件箱 ~165，剩给树约 290。
+    /// 留 30 给末尾「＋ 新建计划 / 还有 N 个」，其余按行算（折叠 28、展开再加四行子任务）。
+    let cap: CGFloat = 230
+    var used: CGFloat = 0
+    var shown = 0
+
+    for pr in projects {
+        let key = "aiplan|\(pr.id)"
+        let isOpen = Hub.expanded.contains(key)
+        var kids: [(PlanPayload.Task, Int)] = []
+        if isOpen { planFlat(pr.tasks ?? [], into: &kids, limit: 4) }
+        let need = 28 + (isOpen ? CGFloat(kids.count) * 19 : 0)
+        // 前三个无论多高都画（不能一展开就整张卡只剩一个项目）
+        if shown >= 3 && used + need > cap { break }
+        used += need
+        shown += 1
+
+        let caret = iconView(isOpen ? "chevron.down" : "chevron.right", size: 7.5, color: T.tx3)
+        caret.setContentHuggingPriority(.required, for: .horizontal)
+        let name = tx(pr.name, size: 12, weight: .semibold, color: T.tx)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var bits: [NSView] = [caret, name, spacer()]
+        // token 徽章：网页版 > 5 亿是主色，否则灰；没绑定的那个「未绑定」只在悬停显，
+        // 原生没悬停态，干脆不画（免得十几个项目全是灰字）
+        if let tk = pr.usage?.tok, tk > 0 {
+            bits.append(tagView(mNum(Double(tk)), tone: tk > 500_000_000 ? T.accent : T.tx3))
+        }
+        let pDone = pr.stat?.done ?? (pr.tasks ?? []).filter { $0.done == true }.count
+        let pTotal = pr.stat?.total ?? (pr.tasks ?? []).count
+        bits.append(tx("\(pDone)/\(pTotal)", size: 10, color: T.tx3, mono: true))
+
+        let row = RowView(height: 27)
+        row.fill(bits, spacing: 6)
+        row.toolTip = isOpen ? "点一下收起来" : "点一下看这一项的子任务"
+        row.onClick = { hub.toggleExpanded(key) }
+        tree.addArrangedSubview(row)
+        // 宽度约束必须等它进了树（有共同祖先）再加，否则 AppKit 抛异常被事件循环吞掉
+        row.widthAnchor.constraint(equalTo: tree.widthAnchor).isActive = true
+
+        guard isOpen else { continue }
+        for (t, d) in kids {
+            let mark = iconView(t.done == true ? "checkmark.square.fill" : "square",
+                                size: 9.5, color: t.done == true ? T.ok : T.tx3)
+            mark.setContentHuggingPriority(.required, for: .horizontal)
+            let indent = NSView()
+            indent.translatesAutoresizingMaskIntoConstraints = false
+            indent.widthAnchor.constraint(equalToConstant: CGFloat(d) * 11 + 10).isActive = true
+            let title = tx(t.t, size: 10.5, color: t.done == true ? T.tx3 : T.tx2, lines: 1)
+            title.lineBreakMode = .byTruncatingTail
+            title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            var kb: [NSView] = [indent, mark, title, spacer()]
+            if let due = t.due, !due.isEmpty { kb.append(tx(String(due.suffix(5)), size: 9.5, color: T.tx3)) }
+            let krow = RowView(height: 19)
+            krow.fill(kb, spacing: 5)
+            krow.toolTip = t.done == true ? "点一下标回未完成" : "点一下打钩"
+            krow.onClick = {
+                Task {
+                    let r = await hub.planAct(["action": "task.toggle", "proj": pr.id,
+                                               "id": t.id, "done": t.done != true])
+                    if let e = r.error { planToast("没改成：\(e)") }
+                }
+            }
+            tree.addArrangedSubview(krow)
+            krow.widthAnchor.constraint(equalTo: tree.widthAnchor).isActive = true
+        }
+    }
+
+    if projects.isEmpty {
+        tree.addArrangedSubview(tx("还没有计划。点右上「导入」把 AI 写的表粘进来，或在下面直接写一条。",
+                                   size: 11, color: T.tx3, lines: 2))
+    }
+    body.addArrangedSubview(tree)
+    tree.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+
+    // ④ 新建计划：虚线框 → 点开变成输入行（网页版 .pl-newproj / .pl-newrow）
+    if Hub.planNewOpen {
+        body.addArrangedSubview(inputRow(placeholder: "新计划的名字", action: "建") { name in
+            Task {
+                let r = await hub.planAct(["action": "proj.add", "name": name])
+                if let e = r.error { planToast("没建成：\(e)"); return }
+                Hub.planNewOpen = false
+                planToast("建好了")
+                hub.onChange?()
+            }
+        })
+    } else {
+        let nb = PlanNewBox()
+        nb.onTap = {
+            Hub.planNewOpen = true
+            hub.onChange?()
+        }
+        body.addArrangedSubview(nb)
+    }
+    if projects.count > shown {
+        let rest = tx("还有 \(projects.count - shown) 个项目 · 打开网页看全部",
+                      size: 9.5, color: T.tx3)
+        // 这一行被压成半截过一次：整卡塞满时 AppKit 先砍它。给成必需。
+        rest.setContentCompressionResistancePriority(.required, for: .vertical)
+        body.addArrangedSubview(rest)
+    }
+
+    // ⑤ 收件箱（网页版 `.pl-inbox` 贴底）：自由添加 + AI 归位 + 每条「归位 / ×」+ 输入行
+    body.addArrangedSubview(hairline(T.line))
+    let inbox = p?.inbox ?? []
+    let ibHead = hstack([
+        tx("自由添加", size: 11, weight: .semibold, color: T.tx2),
+        tx(inbox.isEmpty ? "" : "\(inbox.count) 条待归位", size: 10, color: T.tx3),
+        spacer(),
+        planMini(Hub.planTriageBusy ? "判断中…" : "AI 归位",
+                 tip: "拿不准归哪的，让本机模型判一下") { _ in
+            guard !Hub.planTriageBusy else { return }
+            Hub.planTriageBusy = true
+            hub.onChange?()
+            Task {
+                let msg = await hub.planTriage()
+                Hub.planTriageBusy = false
+                if let msg { planToast(msg) }
+                hub.onChange?()
+            }
+        },
+    ], spacing: 6)
+    body.addArrangedSubview(ibHead)
+
+    for it in inbox.prefix(2) {
+        // 标题单独一行（长句要折两行），下面一行放「为什么这么建议 + 归位 + ×」——
+        // 挤在同一行里，418 宽会把这句话截成「换别的大模型…」看不出是什么。
+        let lineOne = tx(it.t, size: 11, color: T.tx2, lines: 2)
+        // 多行标题在 NSStackView 里最容易被压成 0 高（卡一挤，AppKit 先砍它）——
+        // 这是这张卡里唯一不能少的字，给成必需。
+        lineOne.setContentCompressionResistancePriority(.required, for: .vertical)
+        body.addArrangedSubview(lineOne)
+        var meta: [NSView] = []
+        if let why = it.hint?.why, !why.isEmpty {
+            let w = tx(why + (it.hint?.ai == true ? "　· 模型判断" : ""), size: 9.5, color: T.tx3, lines: 1)
+            w.setContentCompressionResistancePriority(.required, for: .vertical)
+            w.lineBreakMode = .byTruncatingTail
+            w.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            meta.append(w)
+        }
+        meta.append(spacer())
+        meta.append(planMini("归位", tip: "放进某个计划，或新建一个") { anchor in
+            planAssignMenu(from: anchor, item: it, hub: hub)
+        })
+        meta.append(planMini("×", tip: "删掉这条") { _ in
+            Task { _ = await hub.planAct(["action": "inbox.del", "id": it.id]) }
+        })
+        body.addArrangedSubview(hstack(meta, spacing: 5))
+    }
+    if inbox.count > 2 {
+        body.addArrangedSubview(tx("还有 \(inbox.count - 2) 条 · 打开网页归位", size: 9.5, color: T.tx3))
+    }
+
+    body.addArrangedSubview(inputRow(placeholder: "不知道归哪个子任务？写在这里，回车", action: "加") { text in
+        Task {
+            let r = await hub.planAct(["action": "inbox.add", "text": text])
+            if let e = r.error { planToast("没加上：\(e)") }
+        }
+    })
     return panel
+}
+
+/// 「归位」下拉：先选项目（或「新建一个计划」），再把这条原文放进去。
+/// 网页版还要再选一条父任务、改标题；原生先给最常用的一步 —— 归到项目下当一条新任务，
+/// 标题就是它的原文（服务端拿不到标题时会自动取原文）。
+@MainActor
+private func planAssignMenu(from anchor: NSView, item: PlanPayload.Inbox, hub: Hub) {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    let ps = hub.plan?.projects ?? []
+    for p in ps {
+        let mi = NSMenuItem(title: p.name, action: #selector(PlanPickSink.fire(_:)), keyEquivalent: "")
+        mi.target = PlanPickSink.shared
+        mi.representedObject = p.id
+        menu.addItem(mi)
+    }
+    if !ps.isEmpty { menu.addItem(.separator()) }
+    let nw = NSMenuItem(title: "＋ 新建一个计划", action: #selector(PlanPickSink.fire(_:)),
+                        keyEquivalent: "")
+    nw.target = PlanPickSink.shared
+    nw.representedObject = ""
+    menu.addItem(nw)
+
+    let title = (item.hint?.task?.isEmpty == false) ? item.hint!.task! : item.t
+    PlanPickSink.shared.onPick = { pid in
+        Task {
+            let r = await hub.planAct(["action": "inbox.assign", "id": item.id,
+                                       "proj": pid, "parent": "", "title": title])
+            if let e = r.error { planToast("没归成：\(e)") }
+            else { planToast(pid.isEmpty ? "建了新计划" : "归进去了") }
+        }
+    }
+    menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 4), in: anchor)
 }
 
 // MARK: - 未迁移

@@ -594,16 +594,28 @@ struct PlanPayload: Decodable {
     var ok: Bool?
     var updatedAt: String?
     var projects: [Project]?
+    var inbox: [Inbox]?
     var inboxN: Int?
+    /// 整份计划的账（卡头那枚 `147/171` 和下面那根 4px 总进度条）
+    var stat: Stat?
+    struct Stat: Decodable {
+        var done: Int?
+        var total: Int?
+        var doneToday: Int?
+        var pct: Int?
+    }
     struct Project: Decodable, Identifiable {
         var id: String
         var name: String
         var status: String?
         var tasks: [Task]?
+        /// 这个项目自己的完成度（网页版项目行尾的 `11/13`）。不是所有接口都带。
+        var stat: Stat?
         /// 这个项目吃掉多少 token（`usage.tok`，网页版行尾那枚 7.19B 的徽章）
         var usage: Usage?
         struct Usage: Decodable {
             var tok: Int?
+            var n: Int?
         }
     }
     struct Task: Decodable, Identifiable {
@@ -611,6 +623,27 @@ struct PlanPayload: Decodable {
         var t: String
         var done: Bool?
         var due: String?
+        /// 已经在 Agent 总线里（网页版那个 ↑ 变主色）
+        var a: Bool?
+        /// 多级子任务。网页版能折能展开，原生也要，不然「Agent 总线 7/8」点开只有一层。
+        var children: [Task]?
+    }
+    /// 收件箱里那条「想到什么先写」的原文 + 服务端算出来的归位建议。
+    struct Inbox: Decodable, Identifiable {
+        var id: String
+        var t: String
+        var agentAt: String?
+        var hint: Hint?
+        struct Hint: Decodable {
+            var proj: String?
+            var projName: String?
+            var task: String?
+            var taskId: String?
+            var newTask: Bool?
+            var score: Double?
+            var why: String?
+            var ai: Bool?
+        }
     }
 }
 
