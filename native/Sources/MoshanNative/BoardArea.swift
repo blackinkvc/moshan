@@ -335,7 +335,8 @@ final class BoardArea: NSView {
     }
 
     private func makeBox(id: String, hub: Hub, store: BoardStore) -> CardBox {
-        let box = CardBox(card: makeCard(id: id, hub: hub))
+        let card = makeCard(id: id, hub: hub)
+        let box = CardBox(card: card)
 
         box.onResizeBegan = { [weak self] _ in
             // 一上手就把导轨线淡进来（网页版 body.rszing）

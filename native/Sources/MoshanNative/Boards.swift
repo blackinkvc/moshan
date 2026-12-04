@@ -52,11 +52,11 @@ enum CardH {
 enum CardRows {
     static let table: [String: Int] = [
         // —— 工作台 ——（对着网页版 448×488 这种比例定的，不再一律 4 格）
-        "pocketwork": 4, "hostwork": 5, "flowlog": 7,
-        "moon": 4, "brief": 4, "aiplan": 8,
-        "transfer": 6, "todo": 4, "event": 4, "diary": 4,
-        "ledger": 7, "memo": 4, "collect": 6, "read": 5,
-        "ops": 7, "svcgrid": 4, "trends": 4, "media": 4,
+        "pocketwork": 6, "hostwork": 7, "flowlog": 6,
+        "moon": 6, "brief": 4, "aiplan": 4,
+        "transfer": 4, "todo": 4, "event": 3, "diary": 4,
+        "ledger": 5, "memo": 4, "collect": 6, "read": 5,
+        "ops": 5, "svcgrid": 5, "trends": 5, "media": 4,
         "llmcost": 4, "apps": 4,
         // —— 巡检 ——（插件页会按内容自动量，这里只是下限）
         "hwkpi": 6, "mspec": 7, "diskbrowse": 8, "inspLog": 7,
@@ -274,6 +274,11 @@ final class BoardStore {
     func geom(_ card: String, in boardID: String) -> CardGeom {
         if let g = Self.parse(boards.first { $0.id == boardID }?.sizes?[card]) { return g }
         return CardGeom(w: Self.wideByDefault.contains(card) ? CardGridSpec.cols : 3, h: 0)
+    }
+
+    /// 这张卡有没有定过尺寸（工作台首次排版的「按内容定高」只动没定过的）
+    func hasSize(_ card: String, in boardID: String) -> Bool {
+        boards.first { $0.id == boardID }?.sizes?[card] != nil
     }
 
     /// 实际行数：存档里 0 就取这张卡的默认行数

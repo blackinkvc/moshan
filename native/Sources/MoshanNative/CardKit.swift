@@ -192,6 +192,8 @@ final class MChips: NSView {
     private var chips: [MChip] = []
     private var row: NSStackView!
     var onPick: ((String) -> Void)?
+    /// false = 只做展示（卡片里的统计行）：点一下不改高亮，免得「亮了却没换内容」。
+    var interactive = true
     private(set) var current: String
 
     /// `dots` 只给「这一档讲的是谁」的芯片（客户端 / agent / 模型）：
@@ -260,7 +262,7 @@ final class MChips: NSView {
     }
 
     func pick(_ k: String) {
-        guard k != current else { return }
+        guard interactive, k != current else { return }
         current = k
         for c in chips { c.on = (c.key == k) }
         onPick?(k)

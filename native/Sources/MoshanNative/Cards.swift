@@ -32,7 +32,8 @@ final class BlockButton: NSButton {
 /// （网页版那颗「图例 ▸」的原生版）。
 @MainActor
 func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
-               legend: MLegend? = nil) -> (PanelView, NSStackView) {
+               legend: MLegend? = nil,
+               stretchBody: Bool = false) -> (PanelView, NSStackView) {
     let panel = PanelView()
     panel.dropShadow = true
     // 材质与玻璃：五套材质皮肤在卡片上自绘那一层（金属/砂砾/虹彩/铜线/金线），
@@ -49,6 +50,7 @@ func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
     let headLine = hairline(T.lineSoft)
     let body = VStackFill([], spacing: 6)
     body.translatesAutoresizingMaskIntoConstraints = false
+    panel.bodyStack = body
     head.translatesAutoresizingMaskIntoConstraints = false
     headLine.translatesAutoresizingMaskIntoConstraints = false
     head.setContentHuggingPriority(.defaultHigh, for: .vertical)
@@ -71,6 +73,20 @@ func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
         // 拉高之后内容留在顶部、下面留白，而不是报约束冲突（等号会把面板高度钉死在内容高度上）。
         body.bottomAnchor.constraint(lessThanOrEqualTo: panel.bottomAnchor, constant: -13)
     ])
+    // 有几张卡的内容是「能拉长的」（月历、图表）：给一条低优先的等号约束，
+    // 卡被拉高时正文跟着长，而不是底下空一块。纯文本卡不要开 —— 那会把行距撑散。
+    if stretchBody {
+        let fill = body.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -13)
+        fill.priority = .init(520)
+        fill.isActive = true
+    }
+    // 有几张卡的内容是「能拉长的」（月历、图表）：给一条低优先的等号约束，
+    // 卡被拉高时正文跟着长，而不是底下空一块。纯文本卡不要开 —— 那会把行距撑散。
+    if stretchBody {
+        let fill = body.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -13)
+        fill.priority = .init(520)
+        fill.isActive = true
+    }
     return (panel, body)
 }
 
@@ -79,26 +95,43 @@ func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
 @MainActor
 private func makeTodoCard(_ hub: Hub) -> NSView {
     let open = hub.openTodos.count
+    let done = hub.todos.filter { $0.done == true }.count
     let (panel, body) = cardShell("待办", icon: CardCatalog.icon("todo"),
-                                  trailing: tx(open == 0 ? "清空" : "\(open) 项", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx(open == 0 ? "清空" : "\(open) 项", size: 10, color: T.tx3, mono: true))
     if hub.todos.isEmpty {
         body.addArrangedSubview(tx("还没有待办（P1-b 会在卡里直接加）", size: 11.5, color: T.tx3))
         return panel
     }
-    for item in hub.todos.prefix(8) {
-        let row = RowView(height: 27)
+    let today = hub.dash?.today ?? ""
+    let dueToday = hub.openTodos.filter { ($0.due ?? "").prefix(10) == String(today.prefix(10)) }.count
+    let overdue = hub.openTodos.filter {
+        let d = $0.due ?? ""
+        return !d.isEmpty && !today.isEmpty && d < today
+    }.count
+    body.addArrangedSubview(statChips([
+        ("all", "全部", hub.todos.count),
+        ("today", "今天", dueToday),
+        ("late", "逾期", overdue),
+        ("done", "已办", done)
+    ], dots: ["today": T.accent, "late": T.bad, "done": T.ok]))
+
+    for item in hub.todos.prefix(7) {
+        let row = RowView(height: 26)
         row.onClick = { Task { await hub.toggleTodo(item.id) } }
-        let mark = iconView(item.done ? "checkmark.circle.fill" : "circle",
-                            size: 12, color: item.done ? T.ok : T.tx3)
-        let title = tx(item.text, size: 12, color: item.done ? T.tx3 : T.tx, lines: 2)
+        let mark = iconView(item.done == true ? "checkmark.circle.fill" : "circle",
+                            size: 12, color: item.done == true ? T.ok : T.tx3)
+        let title = tx(item.text, size: 11.5, color: item.done == true ? T.tx3 : T.tx, lines: 1)
         var views: [NSView] = [mark, title]
         if let due = item.due, !due.isEmpty {
+            let late = !today.isEmpty && due < today
             views.append(spacer())
-            views.append(tx(String(due.suffix(5)), size: 10, color: T.tx3, mono: true))
+            views.append(tagView(String(due.suffix(5)), tone: late ? T.warn : T.tx3))
         }
         row.fill(views, spacing: 7)
         body.addArrangedSubview(row)
     }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("点一下勾掉，再点一下取消", right: "完成 \(done)/\(hub.todos.count)"))
     return panel
 }
 
@@ -107,22 +140,29 @@ private func makeTodoCard(_ hub: Hub) -> NSView {
 @MainActor
 private func makeEventCard(_ hub: Hub) -> NSView {
     let (panel, body) = cardShell("行程", icon: CardCatalog.icon("event"),
-                                  trailing: tx(hub.dash?.today ?? "", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx(hub.dash?.today ?? "", size: 10, color: T.tx3, mono: true))
     let list = hub.todayEvents
     if list.isEmpty {
         body.addArrangedSubview(tx("今天没有行程", size: 11.5, color: T.tx3))
+        body.addArrangedSubview(hairline())
+        body.addArrangedSubview(footBar("一天里要去的地方会列在这", right: "0 项"))
         return panel
     }
+    body.addArrangedSubview(groupHead("今天", "\(list.count) 项"))
     for ev in list {
-        let row = RowView(height: 30)
-        let time = tx(ev.time ?? "—", size: 11, weight: .medium, color: T.accent, mono: true)
-        time.widthAnchor.constraint(equalToConstant: 38).isActive = true
-        let stack = vstack([tx(ev.title, size: 12),
-                            tx(ev.place ?? "", size: 10.5, color: T.tx3)], spacing: 1)
-        row.fill([time, stack, spacer(), iconView("checkmark.circle", size: 11)], spacing: 8)
+        let row = RowView(height: 32)
+        let time = tagView(ev.time ?? "—", tone: T.accent)
+        time.widthAnchor.constraint(greaterThanOrEqualToConstant: 38).isActive = true
+        let stack = vstack([tx(ev.title, size: 11.5, color: T.tx2, lines: 1),
+                            tx(ev.place ?? "没写地点", size: 9.5, color: T.tx3, lines: 1)], spacing: 1)
+        row.fill([time, stack, spacer(),
+                  iconView(ev.done == true ? "checkmark.circle.fill" : "circle",
+                           size: 11, color: ev.done == true ? T.ok : T.tx3)], spacing: 8)
         row.onClick = { Task { await hub.toggleEvent(ev.id) } }
         body.addArrangedSubview(row)
     }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("点一下标记去过", right: "今天 \(list.count) 项"))
     return panel
 }
 
@@ -161,6 +201,13 @@ private func makeServiceCard(_ hub: Hub) -> NSView {
                                   trailing: tx("\(up.up)/\(up.total)", size: 11, weight: .medium,
                                                color: up.up == up.total ? T.ok : T.warn, mono: true))
     let services = (hub.dash?.services ?? []).filter { ($0.installed ?? true) && !($0.soon ?? false) }
+    if !services.isEmpty {
+        body.addArrangedSubview(statChips([
+            ("all", "全部", services.count),
+            ("up", "在线", up.up),
+            ("down", "停着", max(0, up.total - up.up))
+        ], dots: ["up": T.ok, "down": T.tx3]))
+    }
     let half = (services.count + 1) / 2
     let left = Array(services.prefix(half))
     let right = Array(services.dropFirst(half))
@@ -173,18 +220,19 @@ private func makeServiceCard(_ hub: Hub) -> NSView {
     }
 
     if let disk = hub.dash?.disk {
-        body.addArrangedSubview(hairline())
         let used = disk.usedPct ?? 0
+        body.addArrangedSubview(hairline())
         body.addArrangedSubview(hstack([
-            tx("磁盘", size: 11, color: T.tx3),
+            tx("磁盘", size: 10.5, color: T.tx3),
             spacer(),
-            tx("\(disk.freeH ?? "") 可用 · 共 \(disk.totalH ?? "")", size: 10.5, color: T.tx3, mono: true)
+            tx("\(disk.freeH ?? "") 可用 · 共 \(disk.totalH ?? "")", size: 9.5,
+               color: used > 88 ? T.bad : T.tx3, mono: true)
         ], spacing: 6))
         body.addArrangedSubview(BarView(value: used / 100, tint: used > 88 ? T.bad : T.accent))
     }
     if let h = hub.dash?.health, (h.anomalyCount ?? 0) > 0 {
-        let w = tx("\(h.anomalyCount ?? 0) 条异常待看", size: 11, color: T.warn)
-        body.addArrangedSubview(hstack([iconView("exclamationmark.triangle", size: 10.5, color: T.warn), w], spacing: 5))
+        let w = tx("\(h.anomalyCount ?? 0) 条异常待看", size: 10.5, color: T.warn)
+        body.addArrangedSubview(hstack([iconView("exclamationmark.triangle", size: 10, color: T.warn), w], spacing: 5))
     }
     return panel
 }
@@ -205,9 +253,9 @@ private func makeMediaCard(_ hub: Hub) -> NSView {
     let (panel, body) = cardShell("看图与阅读", icon: CardCatalog.icon("collect"),
                                   trailing: tx("今日 +\(g?.todayNew ?? 0)", size: 10.5, color: T.tx3, mono: true))
     let row = hstack([
-        statBlock("存图", "\(g?.articles ?? 0)", "篇", g?.bytesH ?? "—"),
-        statBlock("阅读", "\(r?.unread ?? 0)", "篇未读", "\(r?.charsH ?? "—") · 进度 \(Int(r?.pct ?? 0))%"),
-        statBlock("影音", "\(m?.titles ?? 0)", "部", (m?.up ?? false) ? "服务在线" : "服务没开")
+        statBlock("存图", "\(g?.articles ?? 0)", "篇", g?.bytesH ?? "—", tone: Who.color("看图")),
+        statBlock("阅读", "\(r?.unread ?? 0)", "篇未读", "\(r?.charsH ?? "—") · 进度 \(Int(r?.pct ?? 0))%", tone: Who.color("阅读")),
+        statBlock("影音", "\(m?.titles ?? 0)", "部", (m?.up ?? false) ? "服务在线" : "服务没开", tone: Who.color("影音"))
     ], spacing: 16)
     row.distribution = .fillEqually
     // 库读不到时上面三个数全是 0，得说一句是「读不到」而不是「没了」。
@@ -216,14 +264,18 @@ private func makeMediaCard(_ hub: Hub) -> NSView {
                                    size: 10.5, color: T.bad))
     }
     body.addArrangedSubview(row)
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("三处库存一起看", right: "点开各自的侧栏"))
     return panel
 }
 
 @MainActor
-private func statBlock(_ title: String, _ value: String, _ unit: String, _ sub: String) -> NSView {
-    let big = hstack([tx(value, size: 21, weight: .medium, mono: true),
+private func statBlock(_ title: String, _ value: String, _ unit: String, _ sub: String,
+                       tone: NSColor? = nil) -> NSView {
+    let big = hstack([tx(value, size: 21, weight: .medium, color: tone ?? T.text, mono: true),
                       tx(unit, size: 10.5, color: T.tx3)], spacing: 3, align: .lastBaseline)
-    return vstack([tx(title, size: 10.5, color: T.tx3), big, tx(sub, size: 10.5, color: T.tx3)], spacing: 2)
+    return vstack([tx(title, size: 10.5, color: tone ?? T.tx3), big,
+                   tx(sub, size: 10.5, color: T.tx3, lines: 1)], spacing: 2)
 }
 
 // MARK: - Agent 监控
@@ -501,34 +553,84 @@ private func metricBlock(_ k: String, _ v: String) -> NSView {
 
 // MARK: - 中台在做的事
 
-/// worklog 里 plugin 是英文 id，卡片上用人话
-private let pluginCN: [String: String] = [
-    "pocket": "口袋", "gallery": "看图", "reader": "阅读", "media": "影音",
-    "inspect": "巡检", "follow": "关注", "review": "评审", "llmcost": "算价",
-    "nest": "虫巢", "molu": "墨录", "transfer": "传输", "trends": "趋势"
-]
-
 @MainActor
 private func makePocketWorkCard(_ hub: Hub) -> NSView {
-    let items = Array((hub.dash?.worklog?.items ?? []).prefix(4))
+    let all = hub.dash?.worklog?.items ?? []
+    let total = hub.dash?.worklog?.total ?? all.count
     let (panel, body) = cardShell("中台在做的事", icon: CardCatalog.icon("pocketwork"),
                                   trailing: tx(hub.dash?.report?.latest?.key ?? "",
-                                               size: 10.5, color: T.tx3, mono: true))
-    if items.isEmpty {
-        body.addArrangedSubview(tx("还没有流水 —— 中台没记到活", size: 11.5, color: T.tx3))
+                                               size: 10, color: T.text3, mono: true))
+    if all.isEmpty {
+        body.addArrangedSubview(tx("还没有流水 —— 中台没记到活", size: 11.5, color: T.text3))
         return panel
     }
-    for it in items {
-        let who = pluginCN[it.plugin ?? ""] ?? (it.plugin ?? "中台")
-        let what = (it.detail?.isEmpty == false ? it.detail! : (it.task ?? ""))
-        let row = hstack([DotView(on: (it.status ?? "ok") == "ok"),
-                          tx(who, size: 11.5, color: T.tx2),
-                          tx(what, size: 11.5, color: T.tx3, lines: 1),
-                          spacer(),
-                          tx(String((it.start ?? "").suffix(5)), size: 10, color: T.tx3, mono: true)],
-                         spacing: 7)
-        body.addArrangedSubview(row)
+
+    // ① 栏目行：按插件统计（用全量，不受下面显示条数限制）
+    var byPlugin: [String: Int] = [:]
+    for it in all { byPlugin[it.plugin ?? "work", default: 0] += 1 }
+    var chips: [(String, String, Int)] = [("all", "全部", total)]
+    var dots: [String: NSColor] = [:]
+    for (k, v) in byPlugin.sorted(by: { $0.value > $1.value }).prefix(4) {
+        let cn = pluginCN[k] ?? k
+        chips.append((k, cn, v))
+        dots[k] = Who.color(cn)
     }
+    body.addArrangedSubview(statChips(chips, dots: dots))
+
+    // ② 同一条 task 的重复记一条，右侧带 ×N（网页版「收到 · 链接 ×13」）
+    struct Agg {
+        let plugin: String?
+        let task: String
+        var count: Int
+        let detail: String?
+        let at: String?
+    }
+    func key(_ s: String?) -> String { String((s ?? "").prefix(10)) }
+    var order: [String] = []
+    var days: [String: [Agg]] = [:]
+    var index: [String: (String, Int)] = [:]       // 天|插件|任务 → (天, 第几条)
+    for it in all {
+        let d = key(it.start)
+        let task = (it.task?.isEmpty == false ? it.task! : (it.detail ?? "—"))
+        let k = "\(d)|\(it.plugin ?? "")|\(task)"
+        if let hit = index[k], days[d] != nil, hit.1 < days[d]!.count {
+            days[d]![hit.1].count += 1
+        } else {
+            if days[d] == nil { order.append(d) }
+            days[d, default: []].append(Agg(plugin: it.plugin, task: task,
+                                            count: 1, detail: it.detail, at: it.start))
+            index[k] = (d, days[d]!.count - 1)
+        }
+    }
+
+    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+    let todayKey = df.string(from: Date())
+    let ydayKey = df.string(from: Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date())
+    func dayLabel(_ k: String) -> String {
+        if k == todayKey { return "今天" }
+        if k == ydayKey { return "昨天" }
+        return k.count >= 10 ? String(k.suffix(5)) : "更早"
+    }
+
+    // ③ 分组 + 条目：每天最多 2 条，全卡最多 6 条（再多的交给底栏「展开全部」）
+    var budget = 5
+    for d in order where budget > 0 {
+        let list = days[d] ?? []
+        guard !list.isEmpty else { continue }
+        body.addArrangedSubview(groupHead(dayLabel(d), "\(list.count) 条"))
+        for a in list.prefix(min(2, budget)) {
+            let clock = String((a.at ?? "").suffix(5))
+            let sub = (a.detail?.isEmpty == false && a.detail != a.task) ? a.detail : nil
+            body.addArrangedSubview(EntryRow(plugin: a.plugin, title: a.task,
+                                             sub: sub, right: clock, count: a.count))
+            budget -= 1
+        }
+    }
+
+    // ④ 底栏：一句话说清这张卡在干什么 + 总量入口
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("各插件的日志自动汇的账，不用手填",
+                                    right: "展开全部 \(total) 条"))
     return panel
 }
 
@@ -538,24 +640,24 @@ private func makePocketWorkCard(_ hub: Hub) -> NSView {
 private func makeTransferCard(_ hub: Hub) -> NSView {
     let f = hub.dash?.files
     let (panel, body) = cardShell("文件传输助手", icon: CardCatalog.icon("transfer"),
-                                  trailing: tx("收件箱 \(f?.inbox ?? 0)", size: 10.5, color: T.tx3, mono: true))
-    body.addArrangedSubview(hstack([
-        metricBlock("今日", "\(f?.today ?? 0) 个"),
-        metricBlock("体积", f?.todayH ?? "0 B"),
-        metricBlock("待整理", "\(f?.inbox ?? 0)")
-    ], spacing: 14))
-    let recent = Array((f?.recent ?? []).prefix(3))
+                                  trailing: tx("收件箱 \(f?.inbox ?? 0)", size: 10, color: T.tx3, mono: true))
+    body.addArrangedSubview(statChips([
+        ("today", "今日", f?.today ?? 0),
+        ("size", "体积", 0),
+        ("inbox", "待整理", f?.inbox ?? 0)
+    ], dots: ["today": T.accent, "inbox": T.warn]))
+    let recent = Array((f?.recent ?? []).prefix(4))
     if recent.isEmpty {
         body.addArrangedSubview(tx("最近没有新文件", size: 11.5, color: T.tx3))
         return panel
     }
-    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(groupHead("最近", "\(recent.count) 个 · \(f?.todayH ?? "0 B")"))
     for r in recent {
         body.addArrangedSubview(hstack([
-            iconView("doc", size: 10.5, color: T.tx3),
-            tx(r.name, size: 11, color: T.tx2),
+            iconView("doc.text", size: 10, color: T.tx3),
+            tx(r.name, size: 10.5, color: T.tx2, lines: 1),
             spacer(),
-            tx(r.size ?? "", size: 10, color: T.tx3, mono: true)
+            tx(r.size ?? "", size: 9.5, color: T.tx3, mono: true)
         ], spacing: 6))
     }
     return panel
@@ -568,23 +670,28 @@ private func makeReadCard(_ hub: Hub) -> NSView {
     let r = hub.dash?.reader
     let pct = r?.pct ?? 0
     let (panel, body) = cardShell("阅读进度", icon: CardCatalog.icon("read"),
-                                  trailing: tx("\(r?.unread ?? 0) 篇未读", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx("\(r?.unread ?? 0) 篇未读", size: 10, color: T.tx3, mono: true))
+    body.addArrangedSubview(statChips([
+        ("read", "已读", r?.read ?? 0),
+        ("unread", "未读", r?.unread ?? 0),
+        ("chars", "字数", 0)
+    ], dots: ["read": T.ok, "unread": Who.color("阅读")]))
     body.addArrangedSubview(hstack([
-        tx("\(Int(pct))%", size: 21, weight: .medium, mono: true),
-        tx("已读 \(r?.read ?? 0) / \(r?.total ?? 0)", size: 10.5, color: T.tx3),
+        tx("\(Int(pct))%", size: 20, weight: .medium, color: Who.color("阅读"), mono: true),
+        tx("读完 \(r?.read ?? 0) / \(r?.total ?? 0)", size: 10, color: T.tx3),
         spacer(),
-        tx(r?.charsH ?? "", size: 10.5, color: T.tx3, mono: true)
+        tx(r?.charsH ?? "", size: 9.5, color: T.tx3, mono: true)
     ], spacing: 8, align: .lastBaseline))
-    body.addArrangedSubview(BarView(value: pct / 100, tint: T.accent))
+    body.addArrangedSubview(BarView(value: pct / 100, tint: Who.color("阅读")))
     let unread = Array((r?.unreadList ?? []).prefix(3))
     if unread.isEmpty { return panel }
-    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(groupHead("待读", "\(unread.count) 篇"))
     for u in unread {
         body.addArrangedSubview(hstack([
-            tx("·", size: 11.5, color: T.tx3),
-            tx(u.title, size: 11.5, color: T.tx2),
+            tx("·", size: 11, color: T.tx3),
+            tx(u.title, size: 11, color: T.tx2, lines: 1),
             spacer(),
-            tx(u.topic ?? "", size: 10, color: T.tx3)
+            tx(u.topic ?? "", size: 9.5, color: T.tx3)
         ], spacing: 6))
     }
     return panel
@@ -605,27 +712,37 @@ private func makeOpsCard(_ hub: Hub) -> NSView {
                                   trailing: tx(paused
                                                ? "已停 \(h?.stoppedDays ?? 0) 天"
                                                : (state == "ok" ? "全部正常" : "\(h?.anomalyCount ?? 0) 条异常"),
-                                               size: 10.5, color: tint, mono: true))
+                                               size: 10, color: tint, mono: true))
     if paused {
         body.addArrangedSubview(hstack([
             iconView("pause.circle", size: 10.5, color: T.tx3),
-            tx("采集服务已停，最后一份体检是 \(h?.stoppedAt ?? "——") 的", size: 11.5, color: T.tx3, lines: 2)
+            tx("采集服务已停，最后一份体检是 \(h?.stoppedAt ?? "——") 的", size: 11, color: T.tx3, lines: 2)
         ], spacing: 6))
         return panel
     }
-    for a in Array((h?.anomalies ?? []).prefix(2)) {
-        body.addArrangedSubview(hstack([
-            iconView("exclamationmark.triangle", size: 10.5, color: T.warn),
-            tx(a.summary, size: 11.5, color: T.tx2, lines: 2)
-        ], spacing: 6))
-    }
-    if (h?.anomalies ?? []).isEmpty {
+    let anomalies = h?.anomalies ?? []
+    body.addArrangedSubview(statChips([
+        ("ok", "正常", 1),
+        ("bad", "异常", anomalies.count),
+        ("warn", "待看", 0)
+    ], dots: ["ok": T.ok, "bad": T.bad, "warn": T.warn]))
+
+    if anomalies.isEmpty {
+        body.addArrangedSubview(groupHead("本轮", "没发现异常"))
         body.addArrangedSubview(hstack([iconView("checkmark.seal", size: 10.5, color: T.ok),
-                                        tx("没发现异常", size: 11.5, color: T.tx3)], spacing: 6))
+                                        tx("磁盘、内存、服务、进程都过了一遍", size: 11, color: T.tx2, lines: 1)], spacing: 6))
+    } else {
+        body.addArrangedSubview(groupHead("本轮异常", "\(anomalies.count) 条"))
+        for a in anomalies.prefix(4) {
+            body.addArrangedSubview(hstack([
+                iconView("exclamationmark.triangle", size: 10, color: T.warn),
+                tx(a.summary, size: 11, color: T.tx2, lines: 1)
+            ], spacing: 6))
+        }
     }
-    if let age = h?.ageMinutes {
-        body.addArrangedSubview(tx("上次巡检 \(Int(age)) 分钟前", size: 10, color: T.tx3))
-    }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("每 30 分钟自己跑一遍",
+                                    right: h?.ageMinutes.map { "上次 \(Int($0)) 分钟前" } ?? ""))
     return panel
 }
 
@@ -637,20 +754,25 @@ private func makeTrendsCard(_ hub: Hub) -> NSView {
     let s = t?.stats
     let failed = (t?.sources ?? []).filter { $0.ok != true }.count
     let (panel, body) = cardShell("新闻与磁盘", icon: CardCatalog.icon("trends"),
-                                  trailing: tx(t?.date ?? "", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx(t?.date ?? "", size: 10, color: T.tx3, mono: true))
     body.addArrangedSubview(hstack([
         metricBlock("新增", "\(s?.new ?? 0)"),
         metricBlock("新闻", "\(s?.news ?? 0)"),
         metricBlock("GitHub", "\(s?.github ?? 0)"),
         metricBlock("HF", "\(s?.hf ?? 0)")
     ], spacing: 14))
+    let srcs = Array((t?.sources ?? []).prefix(5))
     body.addArrangedSubview(hairline())
-    body.addArrangedSubview(hstack([
-        tx("\(t?.sources?.count ?? 0) 个源", size: 10.5, color: T.tx3),
-        spacer(),
-        tx(failed == 0 ? "全部抓到" : "\(failed) 个源失败", size: 10.5,
-           color: failed == 0 ? T.tx3 : T.warn, mono: true)
-    ], spacing: 6))
+    body.addArrangedSubview(groupHead("各源", "\(t?.sources?.count ?? 0) 个 · \(failed > 0 ? "\(failed) 失败" : "全部抓到")"))
+    for src in srcs {
+        let ok = src.ok == true
+        body.addArrangedSubview(hstack([
+            DotView(on: ok),
+            tx(src.source, size: 10.5, color: ok ? T.tx2 : T.bad, lines: 1),
+            spacer(),
+            tx(src.items.map { "\($0) 条" } ?? "—", size: 9.5, color: T.tx3, mono: true)
+        ], spacing: 6))
+    }
     return panel
 }
 
@@ -661,14 +783,24 @@ private func makeLibraryCard(_ hub: Hub) -> NSView {
     let m = hub.dash?.media
     let up = m?.up ?? false
     let (panel, body) = cardShell("媒体库", icon: CardCatalog.icon("media"),
-                                  trailing: tx(up ? "在线" : "服务没开", size: 10.5,
+                                  trailing: tx(up ? "在线" : "服务没开", size: 10,
                                                color: up ? T.tx3 : T.warn, mono: true))
+    body.addArrangedSubview(statChips([
+        ("film", "影片", m?.titles ?? 0),
+        ("ep", "集数", m?.episodes ?? 0),
+        ("todo", "待看", m?.pending ?? 0)
+    ], dots: ["film": Who.color("影音"), "todo": T.warn]))
     body.addArrangedSubview(hstack([
-        metricBlock("影片", "\(m?.titles ?? 0)"),
-        metricBlock("集数", "\(m?.episodes ?? 0)"),
-        metricBlock("待看", "\(m?.pending ?? 0)")
-    ], spacing: 14))
-    body.addArrangedSubview(tx(m?.bytesH ?? "0 B", size: 10.5, color: T.tx3, mono: true))
+        tx("\(m?.titles ?? 0)", size: 20, weight: .medium, color: Who.color("影音"), mono: true),
+        tx("部收录", size: 10, color: T.tx3),
+        spacer(),
+        tx(m?.bytesH ?? "0 B", size: 10, color: T.tx3, mono: true)
+    ], spacing: 6, align: .lastBaseline))
+    if !up {
+        body.addArrangedSubview(tx("影音服务没起，数字是上次的", size: 10, color: T.tx3))
+    }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("扫盘结果，跟 Jellyfin 同一份目录", right: "待看 \(m?.pending ?? 0)"))
     return panel
 }
 
@@ -678,26 +810,30 @@ private func makeLibraryCard(_ hub: Hub) -> NSView {
 private func makeLLMCostCard(_ hub: Hub) -> NSView {
     let c = hub.dash?.llmcost
     let (panel, body) = cardShell("Token 价格追踪", icon: CardCatalog.icon("llmcost"),
-                                  trailing: tx("\(c?.age ?? 0) 天前", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx("\(c?.age ?? 0) 天前", size: 10, color: T.tx3, mono: true))
+    body.addArrangedSubview(statChips([
+        ("api", "API", c?.nApi ?? 0),
+        ("plan", "套餐", c?.nPlans ?? 0),
+        ("rig", "本机", c?.nRigs ?? 0)
+    ], dots: ["api": Who.color("算价"), "plan": T.ok, "rig": T.accent]))
     if let best = c?.cheapest {
         body.addArrangedSubview(hstack([
-            tx("最低价", size: 10.5, color: T.tx3),
-            tx(best.name, size: 11.5, color: T.tx2),
+            tagView("最低价", tone: T.ok),
+            tx(best.name, size: 11, color: T.tx2, lines: 1),
             spacer(),
-            tx(String(format: "¥%.2f/M", best.cny ?? 0), size: 11.5, weight: .medium, mono: true)
+            tx(String(format: "¥%.2f/M", best.cny ?? 0), size: 11, weight: .medium, color: T.ok, mono: true)
         ], spacing: 6))
     }
     if let plan = c?.bestPlan {
         body.addArrangedSubview(hstack([
-            tx("套餐", size: 10.5, color: T.tx3),
-            tx(plan.name, size: 11.5, color: T.tx2),
+            tagView("套餐", tone: T.accent),
+            tx(plan.name, size: 11, color: T.tx2, lines: 1),
             spacer(),
-            tx(String(format: "¥%.3f/次", plan.cny ?? 0), size: 11.5, weight: .medium, mono: true)
+            tx(String(format: "¥%.3f/次", plan.cny ?? 0), size: 11, weight: .medium, mono: true)
         ], spacing: 6))
     }
     body.addArrangedSubview(hairline())
-    body.addArrangedSubview(tx("\(c?.nApi ?? 0) 个 API · \(c?.nPlans ?? 0) 个套餐 · \(c?.nRigs ?? 0) 台本机方案",
-                               size: 10.5, color: T.tx3))
+    body.addArrangedSubview(footBar("\(c?.nSources ?? 0) 个来源在盯价", right: "价目表"))
     return panel
 }
 
@@ -708,11 +844,16 @@ private func makeAppsCard(_ hub: Hub) -> NSView {
     let apps = (hub.builtin + hub.custom).filter { ($0.nav ?? 0) == 0 && ($0.scope ?? "") != "ext" }
     let up = apps.filter { $0.up == true }.count
     let (panel, body) = cardShell("外部插件", icon: CardCatalog.icon("apps"),
-                                  trailing: tx("\(up)/\(apps.count) 在线", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx("\(up)/\(apps.count) 在线", size: 10, color: T.tx3, mono: true))
     if apps.isEmpty {
         body.addArrangedSubview(tx("清单还没回来（中台没连上）", size: 11.5, color: T.tx3))
         return panel
     }
+    body.addArrangedSubview(statChips([
+        ("all", "全部", apps.count),
+        ("up", "在线", up),
+        ("down", "停着", apps.count - up)
+    ], dots: ["up": T.ok, "down": T.tx3]))
     let half = (min(apps.count, 8) + 1) / 2
     let left = Array(apps.prefix(half))
     let right = Array(apps.dropFirst(half).prefix(half))
@@ -724,6 +865,8 @@ private func makeAppsCard(_ hub: Hub) -> NSView {
         row.distribution = .fillEqually
         body.addArrangedSubview(row)
     }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("挂着的外挂插件，点开在侧栏", right: "停着 \(apps.count - up)"))
     return panel
 }
 
@@ -737,20 +880,26 @@ private func appCell(_ a: AppEntry) -> NSView {
 
 @MainActor
 private func makeMemoCard(_ hub: Hub) -> NSView {
-    let list = Array(hub.memos.prefix(3))
+    let list = Array(hub.memos.prefix(4))
     let (panel, body) = cardShell("备忘", icon: CardCatalog.icon("memo"),
-                                  trailing: tx("\(hub.memos.count) 条", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx("\(hub.memos.count) 条", size: 10, color: T.tx3, mono: true))
     if list.isEmpty {
         body.addArrangedSubview(tx("没有备忘", size: 11.5, color: T.tx3))
         return panel
     }
+    let today = String((hub.dash?.today ?? "").suffix(5))
     for m in list {
+        let at = m.at ?? ""
+        let isToday = !today.isEmpty && at.contains(today)
         body.addArrangedSubview(hstack([
-            tx(m.text, size: 11.5, color: T.tx2, lines: 2),
-            spacer(),
-            tx(m.at ?? "", size: 10, color: T.tx3, mono: true)
-        ], spacing: 8, align: .top))
+            tagView(isToday ? "今天" : (at.count >= 5 ? String(at.suffix(5)) : at),
+                    tone: isToday ? T.accent : T.tx3),
+            tx(m.text, size: 11, color: T.tx2, lines: 2),
+            spacer()
+        ], spacing: 7, align: .top))
     }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("随手写的几句，存在本地", right: "共 \(hub.memos.count) 条"))
     return panel
 }
 
@@ -763,13 +912,20 @@ private func makeDiaryCard(_ hub: Hub) -> NSView {
     let entry = all.first { $0.day == today } ?? all.first
     let (panel, body) = cardShell("日记", icon: CardCatalog.icon("diary"),
                                   trailing: tx(entry.map { $0.day == today ? "今天" : $0.day } ?? "",
-                                               size: 10.5, color: T.tx3, mono: true))
+                                               size: 10, color: T.tx3, mono: true))
     guard let entry else {
         body.addArrangedSubview(tx("今天还没写", size: 11.5, color: T.tx3))
         return panel
     }
-    body.addArrangedSubview(tx(entry.text, size: 11.5, color: T.tx2, lines: 4))
-    body.addArrangedSubview(tx("\(entry.text.count) 字", size: 10, color: T.tx3, mono: true))
+    body.addArrangedSubview(hstack([
+        tagView(entry.day == today ? "今天" : entry.day, tone: Who.color("手记")),
+        tx("\(entry.text.count) 字", size: 9.5, color: T.tx3, mono: true),
+        spacer(),
+        tx("\(all.count) 天有记", size: 9.5, color: T.tx3, mono: true)
+    ], spacing: 6))
+    body.addArrangedSubview(tx(entry.text, size: 11, color: T.tx2, lines: 4))
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("写给自己看的", right: "全部 \(all.count) 天"))
     return panel
 }
 
@@ -778,23 +934,28 @@ private func makeDiaryCard(_ hub: Hub) -> NSView {
 @MainActor
 private func makeLedgerCard(_ hub: Hub) -> NSView {
     let s = hub.ledger?.summary
-    let items = Array((hub.ledger?.items ?? []).prefix(3))
+    let items = Array((hub.ledger?.items ?? []).prefix(4))
+    let pnl = s?.pnl ?? 0
     let (panel, body) = cardShell("记账", icon: CardCatalog.icon("ledger"),
-                                  trailing: tx("\(s?.total ?? 0) 件", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx("\(s?.total ?? 0) 件", size: 10, color: T.tx3, mono: true))
     body.addArrangedSubview(hstack([
         metricBlock("在用", "\(s?.owned ?? 0)"),
         metricBlock("花费", String(format: "¥%.2f", s?.spent ?? 0)),
-        metricBlock("盈亏", String(format: "%@¥%.2f", (s?.pnl ?? 0) < 0 ? "-" : "", abs(s?.pnl ?? 0)))
-    ], spacing: 14))
+        vstack([tx("盈亏", size: 10, color: T.tx3),
+                tx(String(format: "%@¥%.2f", pnl < 0 ? "-" : "+", abs(pnl)),
+                   size: 13, weight: .medium, color: pnl < 0 ? T.bad : (pnl > 0 ? T.ok : T.tx3), mono: true)], spacing: 2)
+    ], spacing: 16, align: .top))
     if items.isEmpty { return panel }
     body.addArrangedSubview(hairline())
+    body.addArrangedSubview(groupHead("最近", "\(items.count) 件"))
     for it in items {
         body.addArrangedSubview(hstack([
-            tx(it.name, size: 11, color: T.tx2),
+            tx(it.name, size: 10.5, color: T.tx2, lines: 1),
             spacer(),
-            tx(String(format: "¥%.2f", it.price ?? 0), size: 10.5, color: T.tx3, mono: true)
+            tx(String(format: "¥%.2f", it.price ?? 0), size: 10, color: T.tx3, mono: true)
         ], spacing: 6))
     }
+    body.addArrangedSubview(footBar("记一笔在侧栏「记账」里", right: "共 \(s?.total ?? 0) 件"))
     return panel
 }
 
@@ -804,22 +965,30 @@ private func makeLedgerCard(_ hub: Hub) -> NSView {
 /// 只算亮面比例和月龄，画不画月亮图是后话 —— 先让这张卡不再是「还在网页版里跑」。
 @MainActor
 private func makeMoonCard(_ hub: Hub) -> NSView {
-    let synodic = 29.530588853
-    let ref = Date(timeIntervalSince1970: 947182440)
-    var age = (Date().timeIntervalSince(ref) / 86400).truncatingRemainder(dividingBy: synodic)
-    if age < 0 { age += synodic }
-    let lit = (1 - cos(2 * .pi * age / synodic)) / 2
-    let names = ["新月", "娥眉月", "上弦月", "盈凸月", "满月", "亏凸月", "下弦月", "残月"]
-    let idx = Int((age / synodic * 8 + 0.5).rounded(.down)) % 8
+    let age = Moon.age()
+    let lit = Moon.lit()
     let (panel, body) = cardShell("月相", icon: CardCatalog.icon("moon"),
-                                  trailing: tx(hub.dash?.weekday ?? "", size: 10.5, color: T.tx3))
+                                  trailing: tx(hub.dash?.weekday ?? "", size: 10, color: T.text3))
     body.addArrangedSubview(hstack([
-        tx(names[idx], size: 21, weight: .medium),
+        tx(Moon.name(), size: 14, weight: .medium),
+        tx("\(Int((lit * 100).rounded()))% 亮", size: 10.5, color: T.text3, mono: true),
         spacer(),
-        tx("\(Int((lit * 100).rounded()))% 亮", size: 10.5, color: T.tx3, mono: true)
+        tx(String(format: "月龄 %.1f 天", age), size: 10, color: T.text3, mono: true)
     ], spacing: 8, align: .lastBaseline))
-    body.addArrangedSubview(tx(String(format: "月龄 %.1f 天 · 距下次新月 %.1f 天",
-                                      age, synodic - age), size: 10.5, color: T.tx3))
+
+    body.addArrangedSubview(MoonGrid())
+
+    // 本月满月有几天 —— 底栏给个能读的读数，不留空
+    let cal = Calendar.current
+    let first = cal.date(from: cal.dateComponents([.year, .month], from: Date())) ?? Date()
+    let days = cal.range(of: .day, in: .month, for: first)?.count ?? 30
+    let full = (0..<days).filter { d in
+        guard let day = cal.date(byAdding: .day, value: d, to: first) else { return false }
+        return Moon.lit(day) > 0.96
+    }.count
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("每天一颗，跟月龄对得上",
+                                    right: "距新月 \(String(format: "%.1f", Moon.synodic - age)) 天 · 本月 \(full) 天满月"))
     return panel
 }
 
@@ -830,26 +999,29 @@ private func makeBriefCard(_ hub: Hub) -> NSView {
     let b = hub.brief
     let when = [b?.day, b?.weekday].compactMap { $0 }.joined(separator: " · ")
     let (panel, body) = cardShell("每日简报", icon: CardCatalog.icon("brief"),
-                                  trailing: tx(when, size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx(when, size: 10, color: T.tx3, mono: true))
     // 五段：中台运行 / 虫巢思维 / 昨日消耗 / 工作与计划 / 新闻（关注 2026-12-02 退役）
     let sections = Array((b?.sections ?? []).prefix(6))
     if sections.isEmpty {
         body.addArrangedSubview(tx("今天还没生成（早 8 点推微信）", size: 11.5, color: T.tx3))
         return panel
     }
-    for s in sections {
+    let tones: [NSColor] = [T.accent, T.ok, T.warn, Who.color("虫巢"), Who.color("影音"), T.pri]
+    for (i, s) in sections.enumerated() {
         // 网页上关掉播报的段，这里也要看得出来 —— 否则两个前端读到同一份简报，
         // 一个说「会发」一个说「不发」。灰掉 + 尾巴「不播」，不再占位造按钮。
         let muted = s.push == false
-        let name = tx(s.title, size: 10.5, color: T.tx3)
+        let name = tx(s.title, size: 10, color: muted ? T.tx3 : T.tx2)
         name.widthAnchor.constraint(equalToConstant: 56).isActive = true
         let head = (s.head ?? "—") + (muted ? " · 不播" : "")
-        body.addArrangedSubview(hstack([
-            name,
-            tx(head, size: 11.5,
-               color: muted ? T.tx3 : (s.badge == "warn" ? T.warn : T.tx2), lines: 1)
-        ], spacing: 8))
+        let tone: NSColor = muted ? T.tx3 : tones[i % tones.count]
+        let row = hstack([dotView(tone), name,
+                          tx(head, size: 11, color: muted ? T.tx3 : (s.badge == "warn" ? T.warn : T.tx2), lines: 1)],
+                         spacing: 7)
+        body.addArrangedSubview(row)
     }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("早上 8 点推微信", right: "\(sections.count) 段"))
     return panel
 }
 
@@ -862,7 +1034,7 @@ private func makePlanCard(_ hub: Hub) -> NSView {
     var open = 0
     for pr in projects { open += (pr.tasks ?? []).filter { $0.done != true }.count }
     let (panel, body) = cardShell("AI 工作计划", icon: CardCatalog.icon("aiplan"),
-                                  trailing: tx("\(projects.count) 个项目", size: 10.5, color: T.tx3, mono: true))
+                                  trailing: tx("\(projects.count) 个项目", size: 10, color: T.tx3, mono: true))
     body.addArrangedSubview(hstack([
         metricBlock("待办", "\(open)"),
         metricBlock("收件箱", "\(p?.inboxN ?? 0)"),
@@ -871,15 +1043,19 @@ private func makePlanCard(_ hub: Hub) -> NSView {
     let top = projects.filter { pr in (pr.tasks ?? []).contains { $0.done != true } }.prefix(3)
     if top.isEmpty { return panel }
     body.addArrangedSubview(hairline())
+    body.addArrangedSubview(groupHead("在推", "\(top.count) 个"))
     for pr in top {
         let tasks = pr.tasks ?? []
         let done = tasks.filter { $0.done == true }.count
+        let ratio = tasks.isEmpty ? 0 : Double(done) / Double(tasks.count)
         body.addArrangedSubview(hstack([
-            tx(pr.name, size: 11.5, color: T.tx2),
+            tx(pr.name, size: 10.5, color: T.tx2, lines: 1),
             spacer(),
-            tx("\(done)/\(tasks.count)", size: 10, color: T.tx3, mono: true)
+            tx("\(done)/\(tasks.count)", size: 9.5, color: T.tx3, mono: true)
         ], spacing: 6))
+        body.addArrangedSubview(BarView(value: ratio, tint: ratio >= 1 ? T.ok : T.accent))
     }
+    body.addArrangedSubview(footBar("按项目算完成度", right: "待办 \(open)"))
     return panel
 }
 

@@ -488,6 +488,10 @@ func hairline(_ color: NSColor = T.lineSoft) -> NSView {
 /// `dropShadow` 给卡片用（CSS --sh1：0 1px 2px 4% + 0 1px 3px 3%）。
 /// 有阴影就必须有 shadowPath，否则 Core Animation 按 alpha 现场算，圆角会糊、滚动会卡。
 class PanelView: NSView {
+    /// 正文栈（`cardShell` 塞进来的那个）。量「这张卡内容到底需要多高」时要用：
+    /// 面板自己带的是 `body.bottom <= bottom-13`（允许被拉高），所以
+    /// `panel.fittingSize` 只能拿到**最小**高度，量出来永远是两档。
+    weak var bodyStack: NSStackView?
     var fill: NSColor = T.cardBg { didSet { repaint() } }
     var border: NSColor? = T.line { didSet { repaint() } }
     var radius: CGFloat = T.radius {
