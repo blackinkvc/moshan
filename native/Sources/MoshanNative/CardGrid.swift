@@ -90,7 +90,7 @@ final class CardGrid: NSView {
         var out: [String: CGRect] = [:]
         var bottom: CGFloat = 0
         for id in ids {
-            let w = max(1, min(cols, geoms[id]?.w ?? 2))
+            let w = max(1, min(cols, geoms[id]?.w ?? 3))
             let h = max(1, min(CardGridSpec.maxRows, rowsOf[id] ?? CardRows.default(id)))
             var r = 0
             var done = false

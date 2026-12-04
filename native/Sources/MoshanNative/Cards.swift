@@ -636,7 +636,7 @@ private func makeTrendsCard(_ hub: Hub) -> NSView {
     let t = hub.dash?.trends
     let s = t?.stats
     let failed = (t?.sources ?? []).filter { $0.ok != true }.count
-    let (panel, body) = cardShell("趋势", icon: CardCatalog.icon("trends"),
+    let (panel, body) = cardShell("新闻与磁盘", icon: CardCatalog.icon("trends"),
                                   trailing: tx(t?.date ?? "", size: 10.5, color: T.tx3, mono: true))
     body.addArrangedSubview(hstack([
         metricBlock("新增", "\(s?.new ?? 0)"),
@@ -707,7 +707,7 @@ private func makeLLMCostCard(_ hub: Hub) -> NSView {
 private func makeAppsCard(_ hub: Hub) -> NSView {
     let apps = (hub.builtin + hub.custom).filter { ($0.nav ?? 0) == 0 && ($0.scope ?? "") != "ext" }
     let up = apps.filter { $0.up == true }.count
-    let (panel, body) = cardShell("我的应用", icon: CardCatalog.icon("apps"),
+    let (panel, body) = cardShell("外部插件", icon: CardCatalog.icon("apps"),
                                   trailing: tx("\(up)/\(apps.count) 在线", size: 10.5, color: T.tx3, mono: true))
     if apps.isEmpty {
         body.addArrangedSubview(tx("清单还没回来（中台没连上）", size: 11.5, color: T.tx3))
@@ -908,6 +908,15 @@ private func makePlaceholder(_ id: String) -> NSView {
 
 @MainActor
 func makeCard(id: String, hub: Hub) -> NSView {
+    let v = makeCardInner(id: id, hub: hub)
+    // 每张卡记住自己的 id。逐卡导出（`MOSHAN_CARDSHOT`）靠它跟网页版的
+    // `data-card` 配对 —— 用标题配会被「服务与磁盘 / 服务方阵」这种改名搞错。
+    v.identifier = NSUserInterfaceItemIdentifier(id)
+    return v
+}
+
+@MainActor
+private func makeCardInner(id: String, hub: Hub) -> NSView {
     switch id {
     case "todo": return makeTodoCard(hub)
     case "event": return makeEventCard(hub)

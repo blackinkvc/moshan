@@ -19,7 +19,7 @@ struct Board: Codable, Identifiable, Equatable {
 
 /// 一张卡在板上的几何：跨几列 × 跨几行（按 6 列网格算，单位都是「格」）
 struct CardGeom: Equatable {
-    var w: Int = 2
+    var w: Int = 3
     /// 0 = 用这张卡自己的默认行数（`CardRows.default`）
     var h: Int = 0
 }
@@ -51,22 +51,24 @@ enum CardH {
 /// 旧版跟着内容走，工作流水约 336、别的约 190~270，换算成 56+14 一格就是下面这些。
 enum CardRows {
     static let table: [String: Int] = [
-        "flowlog": 9,     // 工作流水：一屏十几行流水，给足九格免得内容被裁
-        "hostwork": 5,
-        "todo": 5,
-        "event": 4,
-        "svcgrid": 4,
-        "collect": 4,
-        "agentwatch": 6,
-        "llmcost": 4,
-        "media": 5,
-        "meter": 4,
-        "diary": 4,
-        "memo": 4,
-        "trends": 4,
-        "ops": 4,
+        // —— 工作台 ——（对着网页版 448×488 这种比例定的，不再一律 4 格）
+        "pocketwork": 4, "hostwork": 5, "flowlog": 7,
+        "moon": 4, "brief": 4, "aiplan": 8,
+        "transfer": 6, "todo": 4, "event": 4, "diary": 4,
+        "ledger": 7, "memo": 4, "collect": 6, "read": 5,
+        "ops": 7, "svcgrid": 4, "trends": 4, "media": 4,
+        "llmcost": 4, "apps": 4,
+        // —— 巡检 ——（插件页会按内容自动量，这里只是下限）
+        "hwkpi": 6, "mspec": 7, "diskbrowse": 8, "inspLog": 7,
+        "sysmap": 8, "fdocs": 5, "storm": 5, "hwproc": 8,
+        "hwmemday": 6, "lifecyc": 8,
+        // —— Agent 监控 ——
+        "hwtask": 9, "hwtok": 7, "hwbill": 6, "hwptok": 4,
+        "hwpsec": 6, "hwagent": 6, "hwprm": 6, "hwphr": 6,
+        "hwlink": 6, "hwcal": 6, "hwhod": 6, "hwscreen": 6,
+        "hwtime": 6, "hwhour": 6, "hwstrat": 6, "hwindex": 6,
     ]
-    static let fallback = 4
+    static let fallback = 5
 
     static func `default`(_ card: String) -> Int {
         max(CardH.floor, table[card] ?? fallback)
@@ -101,6 +103,7 @@ final class BoardStore {
             active = saved.active
             // v1 → v2：老存档里 w 是「1=半宽 / 2=整行」、h 是像素，这里一次性换成格数
             if (saved.v ?? 1) < 2 { migrate() }
+            if (saved.v ?? 1) < 3 { relayout() }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -137,10 +140,27 @@ final class BoardStore {
         }
     }
 
+    /// v2 → v3（2026-12-04）：卡片从 2 列（274 宽）改成 3 列（418 宽），高度整档重排，
+    /// 顺手把原生一直没摆的月相 / 每日简报 / AI 工作计划补到「Agent 监控」后面。
+    /// 尺寸一律清空 —— 用户手拖过的版面这次会被新版式覆盖，这是刻意的一次性重排。
+    private func relayout() {
+        let extra = ["moon", "brief", "aiplan"]
+        for i in boards.indices {
+            boards[i].sizes = nil
+            var cards = boards[i].cards
+            var at = cards.firstIndex(of: "hostwork").map { $0 + 1 } ?? min(3, cards.count)
+            for id in extra where !cards.contains(id) {
+                cards.insert(id, at: min(at, cards.count))
+                at += 1
+            }
+            boards[i].cards = cards
+        }
+    }
+
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 2)
+        let payload = Saved(boards: boards, active: active, v: 3)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -253,7 +273,7 @@ final class BoardStore {
 
     func geom(_ card: String, in boardID: String) -> CardGeom {
         if let g = Self.parse(boards.first { $0.id == boardID }?.sizes?[card]) { return g }
-        return CardGeom(w: Self.wideByDefault.contains(card) ? CardGridSpec.cols : 2, h: 0)
+        return CardGeom(w: Self.wideByDefault.contains(card) ? CardGridSpec.cols : 3, h: 0)
     }
 
     /// 实际行数：存档里 0 就取这张卡的默认行数

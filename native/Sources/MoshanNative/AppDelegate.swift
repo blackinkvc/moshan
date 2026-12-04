@@ -349,6 +349,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 逐卡导出：`MOSHAN_CARDSHOT=<dir>` 把当前这页的每张卡片各自画成 PNG，
+        // 附一份 index.json（顺序 / 标题 / 尺寸）。
+        // 比「滚动 + 抓整窗」可靠：滚动区外的卡也在视图树里，一次就能全导出来，
+        // 不用为了看下半页反复重启（一次启动 25 秒，页面上十张卡能耗掉十分钟）。
+        if let dir = ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT"], !dir.isEmpty {
+            let d = Double(ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT_DELAY"] ?? "") ?? 22.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                self?.dumpCards(to: dir)
+                NSApp.terminate(nil)
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
             // 截晚了不行（卡片还没来），截早了也不行（加载中）。给个可调的延迟。
             let d = Double(ProcessInfo.processInfo.environment["MOSHAN_SHOT_DELAY"] ?? "") ?? 5.0
@@ -565,6 +577,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 自测用：把某个窗口的内容渲染成 PNG。
     /// 用 `cacheDisplay(in:to:)` 让视图**自己画自己**，完全不碰 CGWindowList / ScreenCaptureKit ——
     /// 那些是「抓屏」API，要屏幕录制权限；墨山不申请这个权限，一行都不调。
+    /// 逐卡导出（自测口子）。只认「够大的最外层 PanelView」，嵌套的小盒子
+    /// （图标底托、药丸）不算卡 —— 判据是宽 ≥ 220 且高 ≥ 110，并且它上面
+    /// 没有另一个同样够大的 PanelView。
+    private func dumpCards(to dir: String) {
+        guard let root = window?.contentView else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+
+        /// 插件页是**叠**在工作台上的一层，工作台那 17 张卡还在视图树里没被拆掉。
+        /// 不先缩到当前页，导出会得到「这一页的卡 + 工作台的卡」两份混在一起。
+        func topPage(_ v: NSView) -> PluginPage? {
+            if let p = v as? PluginPage, !p.isHidden, p.frame.width > 200 { return p }
+            for s in v.subviews.reversed() {
+                if let f = topPage(s) { return f }
+            }
+            return nil
+        }
+        let scope: NSView = topPage(root) ?? root
+
+        func firstText(_ v: NSView) -> String? {
+            if let f = v as? NSTextField {
+                let s = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !s.isEmpty { return s }
+            }
+            for s in v.subviews { if let t = firstText(s) { return t } }
+            return nil
+        }
+        func big(_ v: NSView) -> Bool {
+            v.bounds.width >= 220 && v.bounds.height >= 110
+        }
+
+        var found: [(v: PanelView, title: String, f: NSRect)] = []
+        func walk(_ v: NSView) {
+            if let p = v as? PanelView, big(p) {
+                var par = p.superview
+                while let q = par {
+                    if let pp = q as? PanelView, big(pp) { return }   // 嵌套在另一张卡里
+                    par = q.superview
+                }
+                // frame 换算到窗口坐标，用来还原「先上后下、先左后右」的阅读顺序
+                let inWin = p.convert(p.bounds, to: nil)
+                found.append((p, firstText(p) ?? "?", inWin))
+                return
+            }
+            for s in v.subviews { walk(s) }
+        }
+        walk(scope)
+        found.sort { a, b in
+            if abs(a.f.minY - b.f.minY) > 8 { return a.f.minY < b.f.minY }
+            return a.f.minX < b.f.minX
+        }
+
+        let page = ProcessInfo.processInfo.environment["MOSHAN_INHUB"] ?? "board"
+        // 直启的窗口没上过屏，backingScaleFactor 是 1 —— 导出的图放进对比页里
+        // 会比网页版截图糊一半。自己按 2 倍光栅化一遍。
+        let scale: CGFloat = 2
+        var idx: [[String: Any]] = []
+        for (i, it) in found.enumerated() {
+            let r = it.v.bounds
+            guard r.width > 1, r.height > 1 else { continue }
+            let pxW = Int(r.width * scale), pxH = Int(r.height * scale)
+            guard let hi = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                            pixelsWide: pxW, pixelsHigh: pxH,
+                                            bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB,
+                                            bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+            hi.size = r.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: hi)
+            NSGraphicsContext.current?.cgContext.scaleBy(x: scale, y: scale)
+            // 卡片底下垫一层页面色：毛玻璃卡本身是半透明的，直接导会得到
+            // 一张「透明的图」，放进对比页里字会跟背景糊在一起。
+            T.page.setFill()
+            NSRect(origin: .zero, size: r.size).fill()
+            it.v.cacheDisplay(in: r, to: hi)
+            NSGraphicsContext.restoreGraphicsState()
+            guard let png = hi.representation(using: .png, properties: [:]) else { continue }
+            let name = String(format: "%02d_%@.png", i, Self.slug(it.title))
+            try? png.write(to: URL(fileURLWithPath: dir + "/" + name))
+            idx.append([
+                "i": i, "file": name, "title": it.title,
+                "id": it.v.identifier?.rawValue ?? "",
+                "w": Int(r.width.rounded()), "h": Int(r.height.rounded()),
+            ])
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: ["page": page, "cards": idx],
+                                                  options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: dir + "/index.json"))
+        }
+        Hub.log("逐卡导出：\(found.count) 张 → \(dir)")
+    }
+
+    nonisolated private static func slug(_ s: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:*?\"<>| \n\t")
+        return s.components(separatedBy: bad).joined(separator: "-").prefix(24).description
+    }
+
     private func snap(_ win: NSWindow?, _ path: String) {
         guard let win, let view = win.contentView else { return }
         let rect = view.bounds

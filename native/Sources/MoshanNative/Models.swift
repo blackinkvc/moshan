@@ -527,7 +527,7 @@ struct PlanPayload: Decodable {
 enum CardCatalog {
     /// 网页版默认首页的卡片顺序（DEFAULT_COLS 摊平），Swift 版第一块板照它建。
     static let defaultBoardCards = [
-        "pocketwork", "hostwork", "flowlog",
+        "pocketwork", "hostwork", "moon", "brief", "aiplan", "flowlog",
         "transfer", "todo", "event", "diary", "ledger",
         "memo", "collect", "read",
         "ops", "svcgrid", "trends", "media", "llmcost", "apps"
@@ -562,10 +562,10 @@ enum CardCatalog {
         "read": "阅读进度",
         "ops": "系统巡检",
         "svcgrid": "服务与磁盘",
-        "trends": "趋势",
+        "trends": "新闻与磁盘",
         "media": "媒体库",
         "llmcost": "Token 价格追踪",
-        "apps": "我的应用",
+        "apps": "外部插件",
         "moon": "月相",
         "brief": "每日简报",
         "aiplan": "AI 工作计划",
