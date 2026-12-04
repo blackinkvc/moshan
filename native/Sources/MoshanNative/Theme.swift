@@ -23,7 +23,9 @@ enum T {
     static var text2 = hex(0x565f6e, 0xb4bccb)
     static var text3 = hex(0x7c8698, 0x8d97a9)
 
-    static var pri = hex(0x4f46e5, 0xa49dfb)
+    /// 主色初值 = 默认强调色（石墨灰）：`applySkin` 一定会重算，
+    /// 但启动那一帧（以及忘调 applySkin 的边角）不该还闪一下靛紫。
+    static var pri = hex(0x3b4252, 0x8d919b)
     static var priHi = hex(0x7c72f2, 0xc3befd)
     static var priSoft = hex(0xeef0fe, 0x1c1b31)
     static var priLine = hex(0xdcdcfb, 0x2d2b4c)
@@ -142,7 +144,8 @@ enum T {
     ///   g1 拟物 = 亚麻底 + 深线 + 小圆角（卡片在网页那边是渐变，这里取中间调）；
     ///   g2 毛玻璃 = 冷蓝底 + 18 圆角（网页靠 backdrop-filter，原生不做实时模糊，卡片给不透明色）；
     ///   g3 液态玻璃 = 大圆角 + 半透明卡片 + 白边。
-    /// 强调色只在非经典皮肤下生效 —— 这一条跟 `appearance.py` 的口径一致。
+    /// 强调色**九套皮肤共用**（含经典和五套材质皮肤）：`applyAccent` 在每个分支都跑，
+    /// 材质皮肤不再把 `pri` 钉死 —— 用户选了什么色，九套一起变。
     static func applySkin(_ skin: String, accentHex: String) {
         T.skin = skin
         T.isDarkNow = AppMode.isDark
@@ -204,9 +207,9 @@ enum T {
 
         // MARK: 五套材质皮肤
         //
-        // 跟 g1/g2/g3 的区别：它们不吃强调色。机甲那圈青 HUD、岩石的苔绿、
-        // 深渊的荧绿、吸血鬼的血红、奇幻的金 —— 主色是材质本身的一部分，
-        // 换成系统蓝那身壳就散了。所以这里直接把 pri 钉死（设置面板里强调色会置灰）。
+        // 材质（金属边、砂砾、虹彩、丝绒、金线）和 `pri2`（第二主色）归皮肤自己，
+        // 但 `pri` 跟其余皮肤一样听用户的强调色 —— 以前这里把 pri 钉成各家的招牌色，
+        // 结果用户选了石墨灰、切到机甲还是满屏青。主色是「人的选择」，材质才是「壳」。
 
         case "mecha":
             // 透明聚碳酸酯壳 + 拉丝金属边 + 青色 HUD
@@ -230,7 +233,7 @@ enum T {
             veil = 0.42
             titleMono = true
             titleSpacing = 0.5
-            applyAccent("#38e1ff")
+            applyAccent(accentHex)
             pri2 = hex(0xffb340, 0xffb340)
 
         case "stone":
@@ -252,7 +255,7 @@ enum T {
             radiusSm = 5
             surface = .stone
             grain = 0.11
-            applyAccent("#8fae6a")
+            applyAccent(accentHex)
             pri2 = hex(0xc9b98a, 0xc9b98a)
 
         case "cthulhu":
@@ -277,7 +280,7 @@ enum T {
             veil = 0.50
             titleMono = true
             titleSpacing = 0.4
-            applyAccent("#4fe0a0")
+            applyAccent(accentHex)
             pri2 = hex(0x8b5cf6, 0x8b5cf6)
 
         case "vampire":
@@ -302,7 +305,7 @@ enum T {
             veil = 0.62
             titleSerif = true
             titleSpacing = 0.2
-            applyAccent("#c31f43")
+            applyAccent(accentHex)
             pri2 = hex(0x9a7440, 0x9a7440)
 
         case "fantasy":
@@ -327,7 +330,7 @@ enum T {
             veil = 0.52
             titleSerif = true
             titleSpacing = 0.2
-            applyAccent("#d8b25a")
+            applyAccent(accentHex)
             pri2 = hex(0x7ad0ff, 0x7ad0ff)
 
         default:
@@ -343,7 +346,7 @@ enum T {
             text3 = hex(0x7c8698, 0x8d97a9)
             radius = 16
             radiusSm = 10
-            applyAccent("#4f46e5")
+            applyAccent(accentHex)
             pri2 = hex(0x7c72f2, 0xc3befd)
         }
     }

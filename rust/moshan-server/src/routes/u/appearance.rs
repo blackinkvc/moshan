@@ -14,7 +14,12 @@ use std::path::{Path, PathBuf};
 pub const SKINS: [&str; 9] = [
     "classic", "g1", "g2", "g3", "mecha", "stone", "cthulhu", "vampire", "fantasy",
 ];
-pub const DEFAULT_ACCENT: &str = "#0a84ff";
+/// 默认强调色 = 石墨灰。
+///
+/// 以前是系统蓝 #0a84ff，而经典皮肤那边压根不吃强调色、一直显靛紫 #4f46e5，
+/// 于是「默认是什么色」有三个答案。现在九套皮肤共用同一个色、默认统一成灰：
+/// 不选的人得到一套中性界面，选了什么就一眼看见真的换了（2026-12-04 用户要求）。
+pub const DEFAULT_ACCENT: &str = "#3b4252";
 pub const BG_KEYS: [&str; 18] = [
     "dawn", "mist", "glass", "dusk", "moss", "graphite", // 原有六张
     "clay", "sakura", "olive", "ember", "linen", // 暖色五张（无蓝）
@@ -42,8 +47,8 @@ rgba(6,10,18,.55))";
 const SKINS_CSS: &str = include_str!("assets/appearance_skins.css");
 
 const WALL_HEAD: &str = r#"/* ===================== 背景 =====================
-   强调色是全局一个值（四套皮肤天然共用）；背景反过来 ——
-   auto 时各皮肤用自己的默认底，选了某一张则是四套共用那一张。 */
+   强调色是全局一个值（九套皮肤天然共用）；背景反过来 ——
+   auto 时各皮肤用自己的默认底，选了某一张则是九套共用那一张。 */
 :root{--wall:none}
 :root[data-theme="dark"]{--wall:none}
 "#;
@@ -54,9 +59,17 @@ const CLASSIC_BODY: &str = r#":root[data-skin="classic"] body{
   background-size:cover;background-position:center;background-attachment:fixed;
 }"#;
 
+/// 强调色：**九套皮肤共用同一个**（含经典和五套材质皮肤）。
+///
+/// 这里以前排除 classic，材质皮肤那边又在自己的规则里把 `--pri` 钉死，
+/// 结果「改强调色」只在 g1/g2/g3 上看得见 —— 用户选了石墨灰，界面还是靛紫。
+/// 现在选择器只按深浅分两条、不再按皮肤排除：
+///   · 特异性 `:root` + `:not([data-theme])` = (0,2,0)，与 `:root[data-skin="mecha"]`
+///     同档，而这段 CSS 生成在皮肤规则**之后**，同档后者胜 —— 材质皮肤的主色
+///     因此会被这里盖掉，`--pri2` 仍归皮肤自己（机甲的琥珀、吸血鬼的铜）。
 const ACCENT_TPL: &str = r#"
-/* ===================== 强调色（只作用于 g1/g2/g3） ===================== */
-:root:not([data-skin="classic"]):not([data-theme="dark"]){
+/* ===================== 强调色（九套皮肤共用） ===================== */
+:root:not([data-theme="dark"]){
   --pri:@@LIGHT@@;
   --pri-hi:color-mix(in srgb, var(--pri) 62%, #fff);
   --pri-solid:var(--pri);
@@ -64,7 +77,7 @@ const ACCENT_TPL: &str = r#"
   --pri-line:color-mix(in srgb, var(--pri) 30%, var(--card));
   --sh-pri:0 6px 18px -8px color-mix(in srgb, var(--pri) 55%, transparent);
 }
-:root:not([data-skin="classic"])[data-theme="dark"]{
+:root[data-theme="dark"]{
   --pri:@@DARK@@;
   --pri-hi:color-mix(in srgb, var(--pri) 58%, #fff);
   --pri-solid:color-mix(in srgb, var(--pri) 82%, #000);
@@ -325,7 +338,7 @@ pub fn state(cfg: &Value) -> Value {
         ("琥珀", "#a86a04"),
         ("朱红", "#cf3a3a"),
         ("玫红", "#cc2e76"),
-        ("石墨", "#3b4252"),
+        ("石墨（默认）", "#3b4252"),   // DEFAULT_ACCENT：不选就是这一颗
     ];
     let preset_bgs: [(&str, &str, &str); 17] = [
         ("dawn", "晨光", "暖米金主光，拟物默认"),
@@ -373,7 +386,7 @@ pub fn state(cfg: &Value) -> Value {
         },
         "v": 3,
         "skins": [
-            { "id": "classic", "name": "经典", "note": "工作台原本的靛紫 + 中性 slate" },
+            { "id": "classic", "name": "经典", "note": "中性 slate 底 + 细描边卡；主色跟强调色" },
             { "id": "g1", "name": "拟物", "note": "Aqua / iOS 6：亚麻底、斜面高光、小圆角" },
             { "id": "g2", "name": "扁平毛玻璃", "note": "iOS 7–18：色块 + vibrancy，密度最高" },
             { "id": "g3", "name": "液态玻璃", "note": "iOS 26：镜面白边、大圆角、字重更粗" },
