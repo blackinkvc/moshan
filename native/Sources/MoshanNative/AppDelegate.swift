@@ -354,6 +354,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 比「滚动 + 抓整窗」可靠：滚动区外的卡也在视图树里，一次就能全导出来，
         // 不用为了看下半页反复重启（一次启动 25 秒，页面上十张卡能耗掉十分钟）。
         if let dir = ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT"], !dir.isEmpty {
+            // 导出前把窗口固定到一个宽度：卡片宽度是**跟着窗口走**的，两次导出窗口
+            // 不一样，评审台上「宽 93%」和「宽 68%」就全是噪声（2026-12-04 实测
+            // 同一条命令一次出 418、一次出 305）。宁可固定成偏宽的尺寸，别让
+            // 「这次为什么变窄了」变成每轮都要解释的问题。
+            if let w = self.window ?? NSApp.windows.first {
+                let vis = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
+                let wide = min(1620, vis.width - 40)
+                let tall = min(900, vis.height - 40)
+                w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y,
+                                  width: wide, height: tall), display: true)
+            }
             let d = Double(ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT_DELAY"] ?? "") ?? 22.0
             DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
                 self?.dumpCards(to: dir)

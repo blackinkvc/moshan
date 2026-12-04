@@ -352,6 +352,36 @@ final class Hub {
     /// 「展开」状态也同理：工作流水的项目 / 简报的段落，键是 卡id|项id
     static var expanded: Set<String> = []
 
+    /// 「中台在做的事」的四把筛子（网页版同一套：tab / 插件 / 状态 / 视图 + 搜索词）。
+    /// 卡是整片重建的，所以全放静态 —— 点一次筛选不该把视图跳回默认。
+    /// 初值可以从环境变量灌进来（`MOSHAN_PKTAB=script` 这种）：
+    /// 原生没有脚本化点击的路子，逐档截图只能靠启动时预置。
+    nonisolated(unsafe) static var pkTab: String =
+        ProcessInfo.processInfo.environment["MOSHAN_PKTAB"] ?? "task"
+    nonisolated(unsafe) static var pkPlug: String =
+        ProcessInfo.processInfo.environment["MOSHAN_PKPLUG"] ?? "all"
+    nonisolated(unsafe) static var pkStatus: String =
+        ProcessInfo.processInfo.environment["MOSHAN_PKSTATUS"] ?? "all"
+    nonisolated(unsafe) static var pkView: String =
+        ProcessInfo.processInfo.environment["MOSHAN_PKVIEW"] ?? "table"
+    nonisolated(unsafe) static var pkQuery: String =
+        ProcessInfo.processInfo.environment["MOSHAN_PKQ"] ?? ""
+
+    /// 胶囊点击后重画（不重新拉接口：数据是同一份，筛的是本地 items）
+    func pickPK(_ kind: String, _ v: String) {
+        switch kind {
+        case "tab": Hub.pkTab = v
+        case "plug": Hub.pkPlug = v
+        case "status": Hub.pkStatus = v
+        case "view": Hub.pkView = v
+        default: break
+        }
+        onChange?()
+    }
+
+    /// 搜索词只存不重画 —— 调用方自己重填列表，输入框才不失焦。
+    func setPKQuery(_ q: String) { Hub.pkQuery = q }
+
     /// 卡片内部改了状态（筛选、展开）后重画一次，不重新拉接口
     func rerender() { onChange?() }
 

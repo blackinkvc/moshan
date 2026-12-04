@@ -704,82 +704,219 @@ private func metricBlock(_ k: String, _ v: String) -> NSView {
 
 @MainActor
 private func makePocketWorkCard(_ hub: Hub) -> NSView {
-    let all = hub.dash?.worklog?.items ?? []
-    let total = hub.dash?.worklog?.total ?? all.count
+    let wl = hub.dash?.worklog
+    let all = wl?.items ?? []
+    let total = wl?.total ?? all.count
     let (panel, body) = cardShell("中台在做的事", icon: CardCatalog.icon("pocketwork"),
                                   trailing: tx(hub.dash?.report?.latest?.key ?? "",
-                                               size: 10, color: T.text3, mono: true))
-    if all.isEmpty {
-        body.addArrangedSubview(tx("还没有流水 —— 中台没记到活", size: 11.5, color: T.text3))
+                                               size: 10, color: T.tx3, mono: true))
+
+    // ① tab：任务 / 口袋脚本（网页版 `#pkTab`）。两个档的数据源不是一个接口：
+    //    任务 = worklog.items（各插件现算的账）；脚本 = pocket.jsonl 按脚本归的堆。
+    body.addArrangedSubview(pickRow([("task", "任务"), ("script", "口袋脚本")],
+                                    current: Hub.pkTab) { hub.pickPK("tab", $0) })
+
+    if Hub.pkTab == "script" { return pockScriptBody(hub, panel, body) }
+
+    guard !all.isEmpty else {
+        body.addArrangedSubview(tx("还没有流水 —— 中台没记到活", size: 11.5, color: T.tx3))
         return panel
     }
 
-    // ① 栏目行：按插件统计（用全量，不受下面显示条数限制）
-    var byPlugin: [String: Int] = [:]
-    for it in all { byPlugin[it.plugin ?? "work", default: 0] += 1 }
-    var chips: [(String, String, Int)] = [("all", "全部", total)]
-    var dots: [String: NSColor] = [:]
-    for (k, v) in byPlugin.sorted(by: { $0.value > $1.value }).prefix(4) {
-        let cn = pluginCN[k] ?? k
-        chips.append((k, cn, v))
-        dots[k] = Who.color(cn)
+    // ② 插件筛：名单来自 `worklog.plugins`（后端读 plugins.json 现生成）。
+    //    网页版把 11 个全列出来横滚；418 宽放不下，只列「出过活」的前四个，
+    //    剩下的用右边那颗「+N」兜底 —— 别像以前那样把 zerocount 的也塞进来。
+    var names: [String: String] = [:]
+    for p in wl?.plugins ?? [] { names[p.id] = p.name ?? p.id }
+    let live = (wl?.plugins ?? []).filter { ($0.n ?? 0) > 0 }
+        .sorted { ($0.n ?? 0) > ($1.n ?? 0) }
+    var plugItems: [(String, String)] = [("all", "全部 \(all.count)")]
+    var plugTones: [String: NSColor] = [:]
+    for p in live.prefix(4) {
+        plugItems.append((p.id, "\(p.name ?? p.id) \(p.n ?? 0)"))
+        plugTones[p.id] = Who.color(p.name ?? p.id)
     }
-    body.addArrangedSubview(statChips(chips, dots: dots))
+    if live.count > 4 { plugItems.append(("more", "+\(live.count - 4)")) }
+    body.addArrangedSubview(pickRow(plugItems, current: Hub.pkPlug, dots: plugTones) {
+        hub.pickPK("plug", $0)
+    })
 
-    // ② 同一条 task 的重复记一条，右侧带 ×N（网页版「收到 · 链接 ×13」）
-    struct Agg {
-        let plugin: String?
-        let task: String
-        var count: Int
-        let detail: String?
-        let at: String?
+    // ③ 状态筛：两把筛子是**叠加**的，计数也按插件 scope 现算 ——
+    //    选了「App 监工」，右边「失败 2」就该是它自己的失败数，不是全中台的。
+    let scope = Hub.pkPlug == "all" ? all
+        : all.filter { ($0.plugin ?? "pocket") == Hub.pkPlug }
+    func isAI(_ it: DashWorklog.Item) -> Bool {
+        (it.sources ?? []).contains { $0.kind == "ai" }
     }
-    func key(_ s: String?) -> String { String((s ?? "").prefix(10)) }
-    var order: [String] = []
-    var days: [String: [Agg]] = [:]
-    var index: [String: (String, Int)] = [:]       // 天|插件|任务 → (天, 第几条)
-    for it in all {
-        let d = key(it.start)
-        let task = (it.task?.isEmpty == false ? it.task! : (it.detail ?? "—"))
-        let k = "\(d)|\(it.plugin ?? "")|\(task)"
-        if let hit = index[k], days[d] != nil, hit.1 < days[d]!.count {
-            days[d]![hit.1].count += 1
+    let nRun = scope.filter { $0.status == "run" }.count
+    let nFail = scope.filter { $0.status == "fail" }.count
+    let nAI = scope.filter(isAI).count
+    func num(_ n: Int) -> String { n > 0 ? " \(n)" : "" }
+    body.addArrangedSubview(pickRow([
+        ("all", "全部\(num(scope.count))"),
+        ("run", "进行中\(num(nRun))"),
+        ("fail", "失败\(num(nFail))"),
+        ("ai", "AI\(num(nAI))")
+    ], current: Hub.pkStatus) { hub.pickPK("status", $0) })
+
+    // ④ 视图 + 搜索：一行放不下，搜索框吃掉剩余宽度（网页版窄了也是这样折的）
+    let viewPick = pickRow([("table", "表格"), ("flow", "流水")],
+                           current: Hub.pkView) { hub.pickPK("view", $0) }
+    var refill: ((String) -> Void)?
+    let search = SearchBox(placeholder: "搜索", text: Hub.pkQuery) { q in
+        hub.setPKQuery(q)
+        refill?(q)
+    }
+    // 搜索框必须「低 hugging + 低抗压」，否则 NSStackView 按 placeholder 的固有宽度
+    // 分给它十几个点，右边只剩一条灰缝（2026-12-04 实测）。
+    // 不用 hstack：SearchBox 是纯 NSView（没有 intrinsicContentSize），
+    // NSStackView 在 fill 分配下会把它压到十几个点，只剩一条灰缝。
+    // 这里手摆：左边胶囊定宽，右边搜索吃满剩下的。
+    let tool = NSView()
+    tool.translatesAutoresizingMaskIntoConstraints = false
+    tool.addSubview(viewPick)
+    tool.addSubview(search)
+    viewPick.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+        tool.heightAnchor.constraint(equalToConstant: 24),
+        viewPick.leadingAnchor.constraint(equalTo: tool.leadingAnchor),
+        viewPick.centerYAnchor.constraint(equalTo: tool.centerYAnchor),
+        search.leadingAnchor.constraint(equalTo: viewPick.trailingAnchor, constant: 6),
+        search.trailingAnchor.constraint(equalTo: tool.trailingAnchor),
+        search.topAnchor.constraint(equalTo: tool.topAnchor),
+        search.bottomAnchor.constraint(equalTo: tool.bottomAnchor),
+        search.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
+    ])
+    body.addArrangedSubview(tool)
+
+    // ⑤ 列表：搜索只重填这一块（整卡重建会让输入框失焦）
+    let listBox = VStackFill([], spacing: 1)
+    body.addArrangedSubview(listBox)
+
+    func pick(_ it: DashWorklog.Item) -> Bool {
+        switch Hub.pkStatus {
+        case "run":  return it.status == "run"
+        case "fail": return it.status == "fail"
+        case "ai":   return isAI(it)
+        default:     return true
+        }
+    }
+    /// 右列：跑着的写「跑着」，有耗时的写耗时，否则退回**开始时刻**。
+    /// pocket 记的活 secs 全是 0（瞬时动作），只写「—」等于白占一列。
+    func rightText(_ it: DashWorklog.Item) -> String {
+        if it.status == "run" { return "跑着" }
+        let s = it.secs ?? 0
+        if s >= 60 { return s < 3600 ? String(format: "%.0fm", s / 60) : String(format: "%.1fh", s / 3600) }
+        if s > 0 { return String(format: "%.0fs", s) }
+        let t = String((it.start ?? "").suffix(5))
+        return t.isEmpty ? "—" : t
+    }
+
+    func rows(_ q: String) -> [NSView] {
+        let qq = q.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let list = scope.filter { it in
+            guard pick(it) else { return false }
+            guard !qq.isEmpty else { return true }
+            let hay = ([it.task ?? "", it.detail ?? ""]
+                        + (it.sources ?? []).compactMap { $0.name })
+                        .joined(separator: " ").lowercased()
+            return hay.contains(qq)
+        }
+        guard !list.isEmpty else {
+            let why = qq.isEmpty
+                ? (Hub.pkStatus == "fail" ? "这段时间没有失败记录"
+                   : Hub.pkStatus == "run" ? "现在没有在跑的任务"
+                   : Hub.pkStatus == "ai" ? "还没有 AI 参与的记录" : "没有记录")
+                : "没搜到「\(q.trimmingCharacters(in: .whitespaces))」"
+            return [tx(why, size: 11, color: T.tx3)]
+        }
+        var out: [NSView] = []
+        if Hub.pkView == "flow" {
+            // 流水：按时序一条条读，带上时刻与执行者（不分组 —— 本来就一串）
+            for it in list.prefix(5) {
+                let t = String((it.start ?? "").suffix(5))
+                let who = (it.sources ?? []).first?.name
+                    ?? names[it.plugin ?? ""] ?? it.plugin ?? ""
+                let title = (it.task?.isEmpty == false ? it.task! : (it.detail ?? "—"))
+                let sub = (it.detail?.isEmpty == false && it.detail != it.task) ? it.detail! : who
+                out.append(EntryRow(plugin: it.plugin, title: title, sub: sub,
+                                    right: t, count: it.count ?? 1))
+            }
         } else {
-            if days[d] == nil { order.append(d) }
-            days[d, default: []].append(Agg(plugin: it.plugin, task: task,
-                                            count: 1, detail: it.detail, at: it.start))
-            index[k] = (d, days[d]!.count - 1)
+            // 表格：状态点 + 任务 …… 执行者 + 耗时（网页版那五列，压成三列）
+            for it in list.prefix(9) {
+                let title = (it.task?.isEmpty == false ? it.task! : (it.detail ?? "—"))
+                let who = (it.sources ?? []).first?.name
+                    ?? names[it.plugin ?? ""] ?? (it.plugin ?? "")
+                let row = hstack([
+                    dotView(it.status == "fail" ? T.bad
+                            : it.status == "run" ? T.ok
+                            : it.status == "warn" ? T.warn : T.line, size: 5),
+                    tx(title, size: 11, color: it.status == "fail" ? T.bad : T.tx2, lines: 1),
+                    spacer(),
+                    tx(who, size: 9, color: T.tx3, lines: 1),
+                    tx(rightText(it), size: 9, color: T.tx3, mono: true)
+                ], spacing: 6)
+                row.heightAnchor.constraint(equalToConstant: 21).isActive = true
+                out.append(row)
+            }
         }
+        return out
     }
 
-    let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
-    let todayKey = df.string(from: Date())
-    let ydayKey = df.string(from: Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date())
-    func dayLabel(_ k: String) -> String {
-        if k == todayKey { return "今天" }
-        if k == ydayKey { return "昨天" }
-        return k.count >= 10 ? String(k.suffix(5)) : "更早"
+    func fill(_ q: String) {
+        for v in listBox.arrangedSubviews { v.removeFromSuperview() }
+        for v in rows(q) { listBox.addArrangedSubview(v) }
+        listBox.needsLayout = true
     }
+    fill(Hub.pkQuery)
+    refill = { fill($0) }
 
-    // ③ 分组 + 条目：每天最多 2 条，全卡最多 6 条（再多的交给底栏「展开全部」）
-    var budget = 5
-    for d in order where budget > 0 {
-        let list = days[d] ?? []
-        guard !list.isEmpty else { continue }
-        body.addArrangedSubview(groupHead(dayLabel(d), "\(list.count) 条"))
-        for a in list.prefix(min(2, budget)) {
-            let clock = String((a.at ?? "").suffix(5))
-            let sub = (a.detail?.isEmpty == false && a.detail != a.task) ? a.detail : nil
-            body.addArrangedSubview(EntryRow(plugin: a.plugin, title: a.task,
-                                             sub: sub, right: clock, count: a.count))
-            budget -= 1
-        }
-    }
-
-    // ④ 底栏：一句话说清这张卡在干什么 + 总量入口
+    // ⑥ 底栏
     body.addArrangedSubview(hairline())
     body.addArrangedSubview(footBar("各插件的日志自动汇的账，不用手填",
                                     right: "展开全部 \(total) 条"))
+    return panel
+}
+
+/// 「口袋脚本」档：pocket.jsonl 按脚本归堆（次数 / 失败 / 最近一次）。
+/// 数据在 `/api/overview` 的 `pocket.scripts` —— 跟任务档不是一个接口，
+/// 所以切 tab 时整卡重画一次（不重新拉：overview 一轮刷新里就有了）。
+@MainActor
+private func pockScriptBody(_ hub: Hub, _ panel: NSView, _ body: NSStackView) -> NSView {
+    let scripts = cjA(cjD(hub.overviewRaw["pocket"])["scripts"])
+    guard !scripts.isEmpty else {
+        // 空档不能只写一句「没有」—— 用户会以为卡坏了。说清为什么空：
+        // 这档只认 pocket.jsonl 里的**脚本级事件**，链接/文章那类只进「任务」档。
+        body.addArrangedSubview(tx("这 7 天没有脚本级记录", size: 12, color: T.tx2))
+        body.addArrangedSubview(tx("pocket.jsonl 里只有链接 / 文章这类事件时，它们只算「任务」档；"
+                                   + "脚本运行（去重、趋势、微信守卫…）才会记到这里。",
+                                   size: 10, color: T.tx3, lines: 3))
+        body.addArrangedSubview(hairline())
+        body.addArrangedSubview(footBar("口袋里跑过的脚本，按名字归堆", right: "0 个"))
+        return panel
+    }
+    var failN = 0
+    for r in scripts { failN += Int(cjN(r, "fail")) }
+    body.addArrangedSubview(groupHead("按脚本归",
+                                      "\(scripts.count) 个" + (failN > 0 ? " · 失败 \(failN)" : "")))
+    for r in scripts.prefix(6) {
+        let name = cjS(r, "script", "—")
+        let n = Int(cjN(r, "n"))
+        let f = Int(cjN(r, "fail"))
+        let last = cjS(r, "last").replacingOccurrences(of: "T", with: " ")
+        let row = hstack([
+            tx(name, size: 10.5, color: T.tx2, lines: 1, mono: true),
+            spacer(),
+            tx("\(n) 次", size: 9.5, color: T.tx3, mono: true),
+            tx(f > 0 ? "失败 \(f)" : "—", size: 9.5, color: f > 0 ? T.bad : T.tx3, mono: true),
+            tx(String(last.suffix(5)), size: 9.5, color: T.tx3, mono: true)
+        ], spacing: 8)
+        row.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        body.addArrangedSubview(row)
+    }
+    body.addArrangedSubview(hairline())
+    body.addArrangedSubview(footBar("口袋里跑过的脚本，按名字归堆", right: "\(scripts.count) 个"))
     return panel
 }
 

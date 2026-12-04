@@ -182,6 +182,114 @@ func chipView(_ text: String, tone: NSColor, on: Bool) -> NSView {
     return box
 }
 
+// MARK: - 可点胶囊行 / 搜索框
+
+/// 一行**能点**的胶囊（tab、筛选条、视图切换都用它）。
+///
+/// `statChips` 是纯展示的（数数用），这一个是控件：点谁就把 key 交给回调。
+/// 内部每一颗都用 `TapBox` 包一层 —— `NSTextField` 当标签时会自己吃掉
+/// mouseDown，不包的话点字没反应、只有点空白才行。
+@MainActor
+func pickRow(_ items: [(String, String)], current: String,
+             dots: [String: NSColor] = [:], height: CGFloat = 20,
+             onPick: @escaping (String) -> Void) -> NSView {
+    var views: [NSView] = []
+    for it in items {
+        let tone = dots[it.0] ?? T.accent
+        let inner = chipView(it.1, tone: tone, on: it.0 == current)
+        let box = TapBox()
+        box.onTap = { onPick(it.0) }
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(inner)
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            inner.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            inner.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            inner.topAnchor.constraint(equalTo: box.topAnchor),
+            inner.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        views.append(box)
+    }
+    let row = hstack(views, spacing: 4)
+    let shell = NSView()
+    shell.translatesAutoresizingMaskIntoConstraints = false
+    shell.wantsLayer = true
+    shell.layer?.masksToBounds = true
+    shell.addSubview(row)
+    NSLayoutConstraint.activate([
+        row.leadingAnchor.constraint(equalTo: shell.leadingAnchor),
+        row.centerYAnchor.constraint(equalTo: shell.centerYAnchor),
+        shell.heightAnchor.constraint(equalToConstant: height),
+    ])
+    let fit = row.trailingAnchor.constraint(lessThanOrEqualTo: shell.trailingAnchor)
+    fit.priority = .defaultHigh
+    fit.isActive = true
+    return shell
+}
+
+/// 只负责接点击的透明盒子。
+@MainActor
+final class TapBox: NSView {
+    var onTap: (() -> Void)?
+    override func mouseDown(with e: NSEvent) { onTap?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+    /// 子视图（文字标签）会把事件抢走，这里统一收回自己
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        return bounds.contains(p) ? self : nil
+    }
+}
+
+/// 卡片里的搜索框：带放大镜、无边框、**边敲边过滤**（不等回车）。
+///
+/// 网页版那颗 `#wlSearch` 就是这样。原生不能每敲一个字就整板重建 ——
+/// 那样输入框会失焦、第二个字打在空处。所以调用方只重填列表容器，不动输入框。
+@MainActor
+final class SearchBox: NSView {
+    private let field = NSSearchField()
+    private let sink = SearchSink()
+
+    init(placeholder: String, text: String = "",
+         onChange: @escaping (String) -> Void) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.backgroundColor = T.card2.cgColor
+        layer?.cornerRadius = 7
+
+        field.placeholderString = placeholder
+        field.stringValue = text
+        field.font = T.font(10.5)
+        field.textColor = T.text
+        field.controlSize = .small
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.sendsWholeSearchString = false       // 每次改动都回调
+        field.sendsSearchStringImmediately = true
+        field.translatesAutoresizingMaskIntoConstraints = false
+        sink.onChange = onChange
+        field.delegate = sink
+        addSubview(field)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 24),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+}
+
+@MainActor
+private final class SearchSink: NSObject, NSSearchFieldDelegate {
+    var onChange: ((String) -> Void)?
+    func controlTextDidChange(_ n: Notification) {
+        guard let f = n.object as? NSTextField else { return }
+        onChange?(f.stringValue)
+    }
+}
+
 // MARK: - 输入行（卡内直接写一条）
 
 /// 卡片底部的输入行：圆角输入框 + 一颗主色小按钮。

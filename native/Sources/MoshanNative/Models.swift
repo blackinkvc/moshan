@@ -243,6 +243,12 @@ struct DashTrends: Decodable {
 
 struct DashWorklog: Decodable {
     var items: [Item]?
+    /// 插件筛选条的名单：后端按 `_工作台/plugins.json` 现读，加插件这里自动多一颗。
+    /// `n` = 出过多少条活，`fail` = 其中几条挂的。`n == 0` 的也留着 ——
+    /// 网页版就是这个口径（装了却找不到入口比「还没有记录」更让人困惑）。
+    var plugins: [Plugin]?
+    /// 进行中的条数（`items` 里 status == "run" 的）
+    var runs: Int?
     /// agent 会话流水（网页版「Agent 监控」卡的主视图就是这个）。
     /// 跟 items 不是一回事：items 是中台插件自己记的活，host 是各 AI 客户端
     /// 这一轮在干什么 —— 标题、走了几步、用了哪个模型、烧了多少 token。
@@ -253,14 +259,32 @@ struct DashWorklog: Decodable {
     var fail: Int?
     var ai: Int?
 
+    struct Plugin: Decodable, Identifiable {
+        var id: String
+        var name: String?
+        var glyph: String?
+        var n: Int?
+        var fail: Int?
+    }
+
     struct Item: Decodable, Identifiable {
         var id: String
         var plugin: String?
         var task: String?
         var detail: String?
-        var status: String?
+        var status: String?      // run / ok / fail / warn / skip
         var start: String?
+        var end: String?
         var secs: Double?
+        /// 谁干的：`kind == "ai"` 的那条就是状态栏「AI N」数的东西
+        var sources: [Source]?
+        /// 同一天同一条任务重复了几次（网页版「收到 · 链接 ×13」）
+        var count: Int?
+
+        struct Source: Decodable {
+            var kind: String?
+            var name: String?
+        }
     }
 
     struct Client: Decodable, Identifiable {
