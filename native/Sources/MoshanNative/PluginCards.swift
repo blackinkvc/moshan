@@ -1641,6 +1641,11 @@ func makeFdocsCard(_ hub: Hub) -> NSView {
 }
 
 /// 风暴看门狗：机器是不是被一堆终端/渲染进程拖住了
+///
+/// 照网页版重排（2026-12-05）：一只狗 + 一个大数字（此刻终端类进程合计多少，跟基线比），
+/// 下面那片是「过去几场风暴」的流水；没出事时那片只有一句「没发现终端风暴」。
+/// 以前这里是三行小字：`65.6` 带小数没单位、基线写成「阈值」、底下一句「最近没出事」——
+/// 读不出「这算不算高」，历史也一条都看不到（模型读的还是另一个口子的字段）。
 @MainActor
 func makeStormCard(_ hub: Hub) -> NSView {
     let st = hub.dash?.storm
@@ -1649,34 +1654,292 @@ func makeStormCard(_ hub: Hub) -> NSView {
     let thr = st?.thresholdMb ?? 0
     let items = st?.items ?? []
     let sampled = st?.sampled ?? false
-    let (panel, body) = cardShell("风暴看门狗", icon: "shield.lefthalf.filled",
-                                  trailing: tx(st?.at ?? "", size: 10.5, color: T.text3, mono: true))
+    let rawAt = st?.at ?? ""
+    let at = rawAt.count >= 16 ? String(rawAt.dropFirst(5).prefix(11)) : rawAt
+    let hot = thr > 0 && now >= thr
+
+    let legend = MLegend("风暴看门狗", [
+        "「此刻」= 这一轮采样里，终端类进程（终端、编辑器、渲染进程）合计占多少内存。"
+        + "基线是平时的水位，门槛是「该抬头了」那条线（默认 1.2 GB）。",
+        "没出事时它只是一只趴着的狗，账一直在记：每 5 分钟扫一遍进程采样，超门槛才记一场。",
+        "下面那片是过去几场风暴：起止时间、峰值、那一刻最占内存的几个进程。"
+        + "原生卡固定档不滚，只画最近几场；全部历史在网页版这张卡里。",
+    ])
+    let (panel, body) = cardShell("风暴看门狗", icon: "dog",
+                                  customIcon: swDogChip(),
+                                  trailing: tx(at, size: 10.5, color: T.text3, mono: true),
+                                  legend: legend, stretchBody: true)
     guard st != nil else {
         body.addArrangedSubview(mEmpty("没读到看门狗账本（dash 里没有 storm 段）"))
         return panel
     }
-    let hot = thr > 0 && now >= thr
-    body.addArrangedSubview(hstack([
-        tx(String(format: "%.1f", now), size: 22, weight: .semibold,
-           color: hot ? T.bad : T.text, mono: true),
-        tx("MB 当前", size: 10.5, color: T.text3),
-        spacer(),
-        tx(thr > 0 ? String(format: "基线 %.1f · 阈值 %.0f", base, thr) : String(format: "基线 %.1f", base),
-           size: 10.5, color: T.text3, mono: true),
-    ], spacing: 6))
-    if !sampled { body.addArrangedSubview(tx("这一轮没采到样", size: 10.5, color: T.warn)) }
+
+    // —— 顶部：狗 + 此刻 / 基线 ——
+    // 数字与单位同一个 label、同一个字号，照网页 `swMB` 取整（65 MB，不是 65.6）；
+    // 拆成两个的话，窄卡里它们会各让各的宽度。
+    let big = tx(sampled ? (now > 0 ? swMem(now) : "0 MB") : "—",
+                 size: 20, weight: .semibold, color: hot ? T.bad : T.text)
+    let sub = tx(swSubtitle(now: now, base: base, thr: thr, sampled: sampled, hot: hot),
+                 size: 11.5, color: T.text3)
+    body.addArrangedSubview(hstack([DogHeadView(size: 54, hot: hot),
+                                    vstack([big, sub], spacing: 3, align: .leading),
+                                    spacer()], spacing: 13))
+
+    // —— 剩下那片：没出事是一句居中的人话，出事是每场一格的流水 ——
+    // 高度跟着卡高走（卡能被拖高）：body 可用高 = 卡高 − 77（卡头 12+26+12+1 与上下各 13），
+    // 这里已经有 54 的狗 + 6 的间距，剩下的都给这片。
+    let rest = NSView()
+    rest.translatesAutoresizingMaskIntoConstraints = false
+    body.addArrangedSubview(rest)
+    rest.heightAnchor.constraint(equalTo: panel.heightAnchor, constant: -137).isActive = true
+
     if items.isEmpty {
-        body.addArrangedSubview(mLine("最近没出事", right: "狗在睡觉", dot: true))
+        let stack = vstack([
+            tx(sampled ? "没发现终端风暴" : "采样刚接上", size: 13.5, weight: .semibold,
+               color: sampled ? T.ok : T.text3),
+            tx(sampled ? "终端一直在门槛以下" : "很快就会有数", size: 12.5, color: T.text3),
+        ], spacing: 5, align: .centerX)
+        rest.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: rest.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: rest.centerYAnchor),
+        ])
     } else {
-        for it in items.prefix(8) {
-            body.addArrangedSubview(mLine(it.name ?? it.n ?? "—",
-                                          right: String(format: "%.0f MB · %@", it.mb ?? 0, it.at ?? ""),
-                                          dot: false, tone: T.warn))
+        // 网页那张是「越新越靠下、整片自己滚」；原生不滚，就取最近三场、从新到旧排。
+        let shown = Array(items.suffix(3).reversed())
+        let top = max(1, items.map { $0.peakMb ?? 0 }.max() ?? 1)
+        let list = VStackFill([], spacing: 5)
+        for it in shown { list.addArrangedSubview(swItem(it, peakMax: top)) }
+        rest.addSubview(list)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: rest.topAnchor),
+            list.leadingAnchor.constraint(equalTo: rest.leadingAnchor),
+            list.trailingAnchor.constraint(equalTo: rest.trailingAnchor),
+        ])
+        if items.count > shown.count {
+            let foot = tx("共 \(items.count) 场 · 更早的在网页版这张卡里", size: 10, color: T.text3)
+            rest.addSubview(foot)
+            foot.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                foot.topAnchor.constraint(equalTo: list.bottomAnchor, constant: 6),
+                foot.leadingAnchor.constraint(equalTo: rest.leadingAnchor),
+            ])
         }
     }
-    body.addArrangedSubview(tx("每 5 分钟扫一遍进程采样，超阈值才抬头；没出事时它只是一只趴着的狗。",
-                               size: 9.5, color: T.text3, lines: 2))
     return panel
+}
+
+/// `65.6 → 65 MB`、`1180 → 1.2 GB`（网页 `swMB`：过 1024 换 GB，过 10240 不要小数位）
+private func swMem(_ v: Double) -> String {
+    if v <= 0 { return "—" }
+    if v >= 1024 {
+        let g = v / 1024
+        return String(format: g >= 10 ? "%.0f GB" : "%.1f GB", g)
+    }
+    return "\(Int(v.rounded())) MB"
+}
+
+/// 大数字底下那行：没采样 / 超门槛 / 正常 三种说法，照网页 `swBase`
+private func swSubtitle(now: Double, base: Double, thr: Double, sampled: Bool, hot: Bool) -> String {
+    if !sampled { return "还没有进程采样" }
+    if hot { return "超过门槛 \(swMem(thr))，桌面上应该正冒窗口" }
+    if now > 0 { return "基线 \(swMem(base)) · 门槛 \(swMem(thr))" }
+    return "这台机器上没有终端窗口在跑"
+}
+
+/// 一场风暴的起止：「12-04 03:06」；跨小时补上收尾，跨天退化成整串（同网页 `span`）
+private func swSpan(_ it: DashStorm.Item) -> String {
+    let a = it.start ?? "", b = it.end ?? ""
+    let t0 = a.count >= 16 ? String(a.dropFirst(5).prefix(11)) : a
+    guard b.count >= 16, a.prefix(16) != b.prefix(16) else { return t0 }
+    if a.prefix(10) == b.prefix(10) { return t0 + "–" + String(b.dropFirst(11).prefix(5)) }
+    return t0 + "–" + String(b.dropFirst(5).prefix(11))
+}
+
+/// 那一刻最占内存的几个进程：`WezTerm 812 MB · Code 403 MB`
+private func swProcs(_ it: DashStorm.Item) -> String {
+    let ps = (it.procs ?? []).map { "\($0.name) \(swMem($0.mb))" }.joined(separator: " · ")
+    return ps.isEmpty ? "终端类进程" : ps
+}
+
+/// 卡头那颗小方托：26×26 淡紫底 + 紫狗脸（网页 `.ci` 就是把 `.sw-dog` 缩到 16px）
+@MainActor
+private func swDogChip() -> NSView {
+    let chip = NSView()
+    chip.translatesAutoresizingMaskIntoConstraints = false
+    chip.wantsLayer = true
+    // 跟网页 `.ci` 一样是品牌紫的淡底 + 紫线。原生 `T.pri` 是深灰蓝（会变成一块灰方块），
+    // 品牌紫在原生叫 `pri2`，机器规格那颗芯片方块也是这么取的色。
+    chip.layer?.backgroundColor = T.pri2.withAlphaComponent(0.13).cgColor
+    chip.layer?.cornerRadius = 8
+    let dog = DogHeadView(size: 15, tint: T.pri2)
+    chip.addSubview(dog)
+    NSLayoutConstraint.activate([
+        chip.widthAnchor.constraint(equalToConstant: 26),
+        chip.heightAnchor.constraint(equalToConstant: 26),
+        dog.centerXAnchor.constraint(equalTo: chip.centerXAnchor),
+        dog.centerYAnchor.constraint(equalTo: chip.centerYAnchor),
+    ])
+    return chip
+}
+
+/// 一场风暴一格（网页 `.sw-i`）：时间 / 峰值 · 那一刻的进程 / 一条峰值占比的细条
+@MainActor
+private func swItem(_ it: DashStorm.Item, peakMax: Double) -> NSView {
+    let box = RoundBox()
+    box.fill = T.card2
+    box.edge = T.lineSoft
+    box.radius = 9
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.toolTip = (it.peakAt ?? "").isEmpty ? nil : "峰值出现在 \(it.peakAt!)"
+
+    let t = tx(swSpan(it), size: 11.5, color: T.text3, mono: true)
+    let m = tx(swMem(it.peakMb ?? 0), size: 12.5, weight: .semibold, color: T.bad, mono: true)
+    let k = tx(swProcs(it), size: 11.5, color: T.text2)
+
+    let barBox = NSView()
+    barBox.translatesAutoresizingMaskIntoConstraints = false
+    barBox.wantsLayer = true
+    barBox.layer?.backgroundColor = T.line.cgColor
+    barBox.layer?.cornerRadius = 1.5
+    barBox.layer?.masksToBounds = true
+    let barFill = NSView()
+    barFill.translatesAutoresizingMaskIntoConstraints = false
+    barFill.wantsLayer = true
+    barFill.layer?.backgroundColor = T.bad.withAlphaComponent(0.75).cgColor
+    barBox.addSubview(barFill)
+    let ratio = max(0.06, min(1, (it.peakMb ?? 0) / max(1, peakMax)))
+    NSLayoutConstraint.activate([
+        barBox.heightAnchor.constraint(equalToConstant: 3),
+        barFill.leadingAnchor.constraint(equalTo: barBox.leadingAnchor),
+        barFill.topAnchor.constraint(equalTo: barBox.topAnchor),
+        barFill.bottomAnchor.constraint(equalTo: barBox.bottomAnchor),
+        barFill.widthAnchor.constraint(equalTo: barBox.widthAnchor, multiplier: ratio),
+    ])
+
+    for v in [t, m, k, barBox] { box.addSubview(v) }
+    NSLayoutConstraint.activate([
+        t.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 9),
+        t.topAnchor.constraint(equalTo: box.topAnchor, constant: 6),
+        m.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -9),
+        m.centerYAnchor.constraint(equalTo: t.centerYAnchor),
+        m.leadingAnchor.constraint(greaterThanOrEqualTo: t.trailingAnchor, constant: 8),
+        k.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 9),
+        k.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -9),
+        k.topAnchor.constraint(equalTo: t.bottomAnchor, constant: 2),
+        barBox.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 9),
+        barBox.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -9),
+        barBox.topAnchor.constraint(equalTo: k.bottomAnchor, constant: 5),
+        barBox.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -6),
+    ])
+    return box
+}
+
+/// 网页版那只狗脸（`.sw-dog` 的 64×64 描边图）。
+/// SF Symbols 的 `dog` 是整只侧身狗，不是这张脸，所以 SVG 的路径直接搬过来画；
+/// 出事（hot）变红、抬头 1pt —— 不用读数字也知道出事了。
+final class DogHeadView: NSView {
+    private let baked: CGFloat
+    var hot: Bool { didSet { needsDisplay = true } }
+    var tint: NSColor? { didSet { needsDisplay = true } }
+
+    init(size: CGFloat, hot: Bool = false, tint: NSColor? = nil) {
+        self.baked = size
+        self.hot = hot
+        self.tint = tint
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: size).isActive = true
+        heightAnchor.constraint(equalToConstant: size).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: baked, height: baked) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let s = min(bounds.width, bounds.height) / 64
+        guard s > 0 else { return }
+        let ink = tint ?? (hot ? T.bad : T.text2)
+        let stroke = ink.withAlphaComponent(tint == nil && !hot ? 0.9 : 1)
+        let lw = 2.4 * s
+
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        // 抬头：flipped 坐标里往上 = y 减小
+        if hot { ctx.translateBy(x: 0, y: -1) }
+
+        func scaled(_ p: NSBezierPath) {
+            p.transform(using: AffineTransform(scale: s))
+            p.lineWidth = lw
+            p.lineCapStyle = .round
+            p.lineJoinStyle = .round
+        }
+
+        // 耳朵先画：拿卡片底色填上，狗头的轮廓线才不会从耳廓里穿过去。
+        for cx in [16.4, 47.6] {
+            let p = NSBezierPath(ovalIn: NSRect(x: cx - 4.9, y: 29.6 - 9.8,
+                                                width: 9.8, height: 19.6))
+            scaled(p)
+            T.cardBg.setFill()
+            p.fill()
+            stroke.setStroke()
+            p.stroke()
+        }
+
+        // 头（`M17.6 31.4c…` 那串贝塞尔，控制点按 SVG 的反射规则算好）
+        let head = NSBezierPath()
+        head.move(to: NSPoint(x: 17.6, y: 31.4))
+        head.curve(to: NSPoint(x: 32, y: 19.6),
+                   controlPoint1: NSPoint(x: 17.6, y: 24.2),
+                   controlPoint2: NSPoint(x: 24, y: 19.6))
+        head.curve(to: NSPoint(x: 46.4, y: 31.4),
+                   controlPoint1: NSPoint(x: 40, y: 19.6),
+                   controlPoint2: NSPoint(x: 46.4, y: 24.2))
+        head.line(to: NSPoint(x: 46.4, y: 39.6))
+        head.curve(to: NSPoint(x: 32, y: 52.4),
+                   controlPoint1: NSPoint(x: 46.4, y: 47.4),
+                   controlPoint2: NSPoint(x: 40, y: 52.4))
+        head.curve(to: NSPoint(x: 17.6, y: 39.6),
+                   controlPoint1: NSPoint(x: 24, y: 52.4),
+                   controlPoint2: NSPoint(x: 17.6, y: 47.4))
+        head.close()
+        scaled(head)
+        stroke.setStroke()
+        head.stroke()
+
+        // 眼睛（SVG 是 stroke-width 4.2 的圆点）/ 鼻子 / 嘴
+        for ex in [25.6, 38.4] {
+            let p = NSBezierPath(ovalIn: NSRect(x: ex - 2.1, y: 29.3, width: 4.2, height: 4.2))
+            scaled(p)
+            stroke.setFill()
+            p.fill()
+        }
+        let nose = NSBezierPath(ovalIn: NSRect(x: 32 - 3.7, y: 39.4 - 2.7, width: 7.4, height: 5.4))
+        scaled(nose)
+        stroke.setFill()
+        nose.fill()
+
+        let mouth = NSBezierPath()
+        mouth.move(to: NSPoint(x: 32, y: 42.1))
+        mouth.line(to: NSPoint(x: 32, y: 44.7))
+        mouth.move(to: NSPoint(x: 32, y: 44.7))
+        mouth.curve(to: NSPoint(x: 28.6, y: 42.8),
+                    controlPoint1: NSPoint(x: 30.3, y: 44.7),
+                    controlPoint2: NSPoint(x: 29.2, y: 43.8))
+        mouth.move(to: NSPoint(x: 32, y: 44.7))
+        mouth.curve(to: NSPoint(x: 35.4, y: 42.8),
+                    controlPoint1: NSPoint(x: 33.7, y: 44.7),
+                    controlPoint2: NSPoint(x: 34.8, y: 43.8))
+        scaled(mouth)
+        stroke.setStroke()
+        mouth.stroke()
+
+        ctx.restoreGState()
+    }
 }
 
 /// 进程消耗：CPU / 内存两个榜

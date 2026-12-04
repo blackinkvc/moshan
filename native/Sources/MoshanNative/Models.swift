@@ -86,12 +86,31 @@ struct DashStorm: Decodable {
     var thresholdMb: Double?
     var at: String?
     var sampled: Bool?
+    var host: String?
+    /// 一场已结束的风暴。字段照 `stormwatch.py` 写进 `异常.json` 的原样：
+    /// 起点 / 收尾 / 峰值（及峰值那一刻）/ 那一刻最占内存的几个进程。
+    /// 老模型读的是 `name/mb/at` —— 那是另一个口子的形状，看门狗账本里根本没有，
+    /// 所以「过去几场风暴」以前一条都画不出来（错在模型，不是数据）。
     struct Item: Decodable, Identifiable {
-        var name: String?
-        var n: String?
-        var mb: Double?
-        var at: String?
-        var id: String { (name ?? n ?? "") + (at ?? "") }
+        var start: String?
+        var end: String?
+        var peakMb: Double?
+        var peakAt: String?
+        var procs: [Proc]?
+        var samples: Int?
+        var kind: String?
+        var id: String { (start ?? "") + (end ?? "") }
+
+        /// `procs` 每项是 `["WezTerm", 812.4]` 这种二元组，不是对象。
+        struct Proc: Decodable {
+            var name: String
+            var mb: Double
+            init(from d: Decoder) throws {
+                var c = try d.unkeyedContainer()
+                name = (try? c.decode(String.self)) ?? "—"
+                mb = (try? c.decode(Double.self)) ?? 0
+            }
+        }
     }
 }
 

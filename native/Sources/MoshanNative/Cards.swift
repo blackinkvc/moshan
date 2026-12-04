@@ -31,7 +31,8 @@ final class BlockButton: NSButton {
 /// `legend` 不为空时，标题行最右多一颗小问号 —— 点开一段人话，说清这张卡在看什么
 /// （网页版那颗「图例 ▸」的原生版）。
 @MainActor
-func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
+func cardShell(_ title: String, icon: String, customIcon: NSView? = nil,
+               trailing: NSView? = nil,
                legend: MLegend? = nil,
                stretchBody: Bool = false) -> (PanelView, NSStackView) {
     let panel = PanelView()
@@ -42,7 +43,7 @@ func cardShell(_ title: String, icon: String, trailing: NSView? = nil,
     panel.surface = T.surface
     panel.frosty = (T.skin == "g2")
 
-    let headViews: [NSView] = [IconChip(icon),
+    let headViews: [NSView] = [customIcon ?? IconChip(icon),
                                skinTitle(title),
                                spacer()] + (trailing.map { [$0] } ?? [])
         + (legend.map { [MLegendButton($0)] } ?? [])
