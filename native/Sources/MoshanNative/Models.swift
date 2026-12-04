@@ -160,9 +160,15 @@ struct DashMedia: Decodable {
     var pending: Int?
 }
 
+/// `/api/dash` 的 `llmcost` 段（13-算价/out/accuracy.json 的快照，只读不重算）。
+///
+/// 网页版那张卡是「五行键值 + 冲突清单 + 入口」：最低价 / 回本点 / 核验 / 价格史 / 平台。
+/// 原来原生只解了 cheapest / bestPlan 两个字段，所以只能画两行、也说不出「核验过几条」
+/// 和「这三个月谁涨谁跌」—— `counts` 与 `history` 这两段就是那次补的。
 struct DashLLMCost: Decodable {
     var ready: Bool?
     var up: Bool?
+    var at: String?
     var age: Int?
     var nApi: Int?
     var nPlans: Int?
@@ -172,6 +178,42 @@ struct DashLLMCost: Decodable {
     var cheapest: LLMOffer?
     var cheapestAny: LLMOffer?
     var bestPlan: LLMOffer?
+    var counts: Counts?
+    var history: History?
+    var conflicts: [Conflict]?
+
+    struct Counts: Decodable {
+        var conflict: Int?
+        var confirmed: Int?
+        var unverified: Int?
+        var singleSource: Int?
+        var incomparable: Int?
+    }
+
+    /// 价格史：`from`/`to` 是区间两端，`top` 是这段时间里动得最多的几个模型。
+    struct History: Decodable {
+        var nDates: Int?
+        var nChanged: Int?
+        var nModels: Int?
+        var nPlatforms: Int?
+        var spreadMax: Double?
+        var from: String?
+        var to: String?
+        var top: [Move]?
+    }
+
+    struct Move: Decodable {
+        var name: String
+        var pct: Double?
+    }
+
+    /// 同模型在不同平台对不上的一条（`rel` 是跟上游差多少百分比）。
+    struct Conflict: Decodable {
+        var name: String
+        var provider: String?
+        var metric: String?
+        var rel: Double?
+    }
 }
 
 struct LLMOffer: Decodable {

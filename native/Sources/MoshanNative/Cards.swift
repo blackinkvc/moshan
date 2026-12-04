@@ -2071,34 +2071,164 @@ private func makeLibraryCard(_ hub: Hub) -> NSView {
 
 // MARK: - Token 价格追踪
 
+/// 五行键值里的一行（网页版 `.mstat`）：左标签定宽 50，右边值可以是一串混色片段。
+///
+/// 行高给死（单行 19 / 双行 36）—— `VStackFill` 在「卡比内容高」时会把没定高的行
+/// 拉开，五行各拉几像素就是一片虚白（系统巡检那张卡踩过同一个坑）。
+@MainActor
+private func lcKV(_ key: String, height: CGFloat = 19, _ value: NSView) -> NSView {
+    let k = tx(key, size: 10.5, color: T.tx3)
+    k.setContentHuggingPriority(.required, for: .horizontal)
+    k.setContentCompressionResistancePriority(.required, for: .horizontal)
+    k.widthAnchor.constraint(equalToConstant: 50).isActive = true
+    let row = hstack([k, value, spacer()], spacing: 10, align: .top)
+    row.heightAnchor.constraint(equalToConstant: height).isActive = true
+    return row
+}
+
+@MainActor
+private func lcSep() -> NSView { tx("·", size: 10, color: T.tx3) }
+
+/// 卡底那条入口。网页版分两态：服务开着是主色链接「打开 Token 价格追踪 →」，
+/// 关着是一句灰提示「入口条点「Token 价格追踪」即可起服务 →」。
+/// 原生两态都能点 —— 关着点一下就是拉起服务再开页面，比让人回顶栏找入口省事。
+@MainActor
+private func lcFoot(_ hub: Hub) -> NSView {
+    let up = hub.dash?.llmcost?.up ?? false
+    let text = up ? "打开 Token 价格追踪 →" : "入口条点「Token 价格追踪」即可起服务 →"
+    let link = linkButton(text, color: up ? T.accent : T.tx2, size: 10.5, pill: false) {
+        hub.openService(id: "llmcost", name: "Token 价格追踪")
+    }
+    // 自绘小盒子没有固有高度，放进 VStackFill 会被余量拉长 —— 给死。
+    let row = hstack([link, spacer()], spacing: 0)
+    row.heightAnchor.constraint(equalToConstant: 22).isActive = true
+    return row
+}
+
 @MainActor
 private func makeLLMCostCard(_ hub: Hub) -> NSView {
     let c = hub.dash?.llmcost
+    // 卡头右边照网页版写「数据 11-25（9 天前）」：只写「9 天前」看不出是哪天的快照。
+    var stamp = ""
+    if let at = c?.at, at.count >= 10 {
+        stamp = "数据 " + String(at.suffix(5))
+        if let age = c?.age, age > 1 { stamp += "（\(age) 天前）" }
+    }
     let (panel, body) = cardShell("Token 价格追踪", icon: CardCatalog.icon("llmcost"),
-                                  trailing: tx("\(c?.age ?? 0) 天前", size: 10, color: T.tx3, mono: true))
+                                  trailing: tx(stamp, size: 10, color: T.tx3))
+
+    guard c?.ready == true else {
+        body.addArrangedSubview(tx("还没跑过。双击 13-算价/_算价.command，或从「Token 价格追踪」入口进去看一眼，数据就会落下来。",
+                                   size: 11, color: T.tx3, lines: 3))
+        body.addArrangedSubview(hairline())
+        body.addArrangedSubview(lcFoot(hub))
+        return panel
+    }
+
+    // 三条产品线的条数（API / 套餐 / 本机）：网页版把这三个数揉进正文了，
+    // 原生留成一排胶囊，一眼看得出「这份快照覆盖了多少」。
     body.addArrangedSubview(statChips([
         ("api", "API", c?.nApi ?? 0),
         ("plan", "套餐", c?.nPlans ?? 0),
         ("rig", "本机", c?.nRigs ?? 0)
     ], dots: ["api": Who.color("算价"), "plan": T.ok, "rig": T.accent]))
-    if let best = c?.cheapest {
-        body.addArrangedSubview(hstack([
-            tagView("最低价", tone: T.ok),
-            tx(best.name, size: 11, color: T.tx2, lines: 1),
-            spacer(),
-            tx(String(format: "¥%.2f/M", best.cny ?? 0), size: 11, weight: .medium, color: T.ok, mono: true)
-        ], spacing: 6))
+
+    // ① 最低价：三条线里最便宜的那个 API 单价
+    if let ch = c?.cheapest {
+        var v: [NSView] = [tx(ch.name, size: 11, color: T.tx, lines: 1)]
+        if let cny = ch.cny {
+            v.append(lcSep())
+            v.append(tx(String(format: "%.2f 元/百万", cny), size: 11, color: T.tx, mono: true))
+        }
+        body.addArrangedSubview(lcKV("最低价", hstack(v, spacing: 5)))
     }
-    if let plan = c?.bestPlan {
-        body.addArrangedSubview(hstack([
-            tagView("套餐", tone: T.accent),
-            tx(plan.name, size: 11, color: T.tx2, lines: 1),
-            spacer(),
-            tx(String(format: "¥%.3f/次", plan.cny ?? 0), size: 11, weight: .medium, mono: true)
-        ], spacing: 6))
+
+    // ② 回本点：套餐里最快回本的那一档（单价是折算到每次调用的）
+    if let bp = c?.bestPlan {
+        var v: [NSView] = [tx(bp.name, size: 11, color: T.tx, lines: 1)]
+        if let cny = bp.cny {
+            v.append(lcSep())
+            v.append(tx(String(format: "%.3f 元/百万", cny), size: 11, color: T.tx, mono: true))
+        }
+        body.addArrangedSubview(lcKV("回本点", hstack(v, spacing: 5)))
     }
+
+    // ③ 核验：多源一致几条 / 冲突几条 / 一共多少条观测
+    let counts = c?.counts
+    var ver: [NSView] = [tx("\(counts?.confirmed ?? 0)/\(c?.nApi ?? 0) 多源一致",
+                            size: 11, color: T.tx, mono: true)]
+    if let bad = counts?.conflict, bad > 0 {
+        ver.append(lcSep())
+        ver.append(tx("\(bad) 条冲突", size: 11, color: T.warn))
+    }
+    if let obs = c?.obs, obs > 0 {
+        ver.append(lcSep())
+        ver.append(tx("\(obs) 条观测", size: 11, color: T.tx, mono: true))
+    }
+    body.addArrangedSubview(lcKV("核验", hstack(ver, spacing: 5)))
+
+    // ④ 价格史：区间 + 几期几模型 + 调价次数，第二行是动得最多的那几个模型。
+    //    这一行的涨跌按国内习惯上色（涨红跌绿）—— 网页版是纯文字，
+    //    但这行本来就是回答「谁在变便宜」，上一色省得再读一遍数字。
+    if let h = c?.history, let from = h.from, let to = h.to {
+        var line1: [NSView] = [
+            tx("\(from.suffix(5)) → \(to.suffix(5))", size: 11, color: T.tx, mono: true),
+            lcSep(),
+            tx("\(h.nDates ?? 0) 期 \(h.nModels ?? 0) 模型", size: 11, color: T.tx, mono: true),
+            lcSep()
+        ]
+        if let changed = h.nChanged, changed > 0 {
+            line1.append(tx("\(changed) 次调价", size: 11, weight: .semibold, color: T.tx))
+        } else {
+            line1.append(tx("一个都没动", size: 11, color: T.tx))
+        }
+        var lines: [NSView] = [hstack(line1, spacing: 4)]
+        if let top = h.top, !top.isEmpty {
+            var parts: [NSView] = []
+            for (i, m) in top.enumerated() {
+                if i > 0 { parts.append(tx("、", size: 10.5, color: T.tx3)) }
+                let pct = m.pct ?? 0
+                parts.append(tx("\(m.name) \(pct > 0 ? "↑" : "↓") \(String(format: "%.0f", abs(pct)))%",
+                                size: 10.5, weight: .medium,
+                                color: pct > 0 ? T.bad : T.ok, lines: 1))
+            }
+            lines.append(hstack(parts, spacing: 2))
+        }
+        body.addArrangedSubview(lcKV("价格史", height: lines.count > 1 ? 36 : 19,
+                                     vstack(lines, spacing: 2)))
+    }
+
+    // ⑤ 平台：同模型在不同平台最多差几倍（这一个数最能说明「别只看一家」）
+    if let h = c?.history, let n = h.nPlatforms, n > 0 {
+        var v: [NSView] = [tx("\(n) 个平台", size: 11, color: T.tx, mono: true)]
+        if let sp = h.spreadMax, sp > 0 {
+            v.append(lcSep())
+            v.append(tx("同模型最大差 \(String(format: "%.2f", sp))×", size: 11, color: T.tx, mono: true))
+        }
+        body.addArrangedSubview(lcKV("平台", hstack(v, spacing: 5)))
+    }
+
+    // ⑥ 冲突清单：名字加粗在左，右边一句「谁 · 哪个口径 与上游差多少」
     body.addArrangedSubview(hairline())
-    body.addArrangedSubview(footBar("\(c?.nSources ?? 0) 个来源在盯价", right: "价目表"))
+    let conf = c?.conflicts ?? []
+    if conf.isEmpty {
+        body.addArrangedSubview(tx("本轮没有数值冲突", size: 10.5, color: T.tx3))
+    } else {
+        for x in conf.prefix(2) {
+            var bits: [String] = []
+            if let p = x.provider, !p.isEmpty { bits.append(p) }
+            if let m = x.metric, !m.isEmpty { bits.append(m) }
+            let head = bits.isEmpty ? "" : bits.joined(separator: " · ") + " "
+            let name = tx(x.name, size: 11.5, weight: .semibold, color: T.tx, lines: 1)
+            let sub = tx(head + "与上游差 \(Int(x.rel ?? 0))%", size: 10, color: T.tx3, lines: 1)
+            sub.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let row = RowView(height: 26)
+            row.fill([name, spacer(), sub], spacing: 8)
+            body.addArrangedSubview(row)
+        }
+    }
+
+    body.addArrangedSubview(lcFoot(hub))
     return panel
 }
 

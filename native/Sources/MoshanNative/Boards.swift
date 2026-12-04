@@ -59,7 +59,7 @@ enum CardRows {
         "transfer": 6, "todo": 4, "event": 4, "diary": 4,
         "ledger": 5, "memo": 5, "collect": 6, "read": 5,
         "ops": 8, "svcgrid": 5, "trends": 5, "media": 4,
-        "llmcost": 4, "apps": 4,
+        "llmcost": 5, "apps": 4,
         // —— 巡检 ——（插件页会按内容自动量，这里只是下限）
         // 插件页是**整行宽**（865）布局，内容比工作台的 418 宽矮一半 ——
         // 高度按这个宽度定，否则底下空一大片（2026-12-04 对着截图一格一格调过）。
@@ -137,6 +137,11 @@ final class BoardStore {
             if (saved.v ?? 1) < 9 {
                 for i in boards.indices { boards[i].sizes?["ops"] = nil }
             }
+            // v9 → v10：Token 价格追踪从「两行价格 + 底栏」补成网页版那五行键值
+            // （最低价/回本点/核验/价格史/平台）+ 冲突行 + 入口，4 格（266）装不下。只清这一张。
+            if (saved.v ?? 1) < 10 {
+                for i in boards.indices { boards[i].sizes?["llmcost"] = nil }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -193,7 +198,7 @@ final class BoardStore {
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 9)
+        let payload = Saved(boards: boards, active: active, v: 10)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }

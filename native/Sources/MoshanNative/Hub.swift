@@ -624,6 +624,22 @@ final class Hub {
         }
     }
 
+    /// 按 id 开服务：卡片底栏那类「打开 XX →」用它。
+    /// 服务在 dash 里没登记（比如刚装还没刷）就直接找应用入口，两处都找不到才提示。
+    func openService(id: String, name: String = "") {
+        if let s = (dash?.services ?? []).first(where: { $0.id == id }) {
+            openService(s)
+            return
+        }
+        if let app = (builtin + custom).first(where: { $0.id == id }) {
+            AppLauncher.open(app, in: NSApp.keyWindow) { [weak self] in
+                Task { await self?.refresh() }
+            }
+            return
+        }
+        Toast.show("\(name.isEmpty ? id : name)：找不到入口", in: NSApp.keyWindow)
+    }
+
     /// 使用报告那条「打开」：交给系统默认程序（日报是 md，里面有表格和日历图，
     /// 中台里复刻一份没意义）。返回 nil 表示成功。
     func openUsageReport() async -> String? {
