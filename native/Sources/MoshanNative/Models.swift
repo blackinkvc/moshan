@@ -187,6 +187,59 @@ struct FileItem: Decodable, Identifiable {
     var id: String { rel ?? name }
 }
 
+// MARK: - /api/transfer（文件传输助手那张卡）
+
+/// `<数据根>/14-传输/消息.jsonl` 的一页。形状以
+/// `rust/moshan-server/src/routes/w4b/transfer.rs` 为准。
+///
+/// **`items` 是新的在前**（服务端倒序吐），画时间线要自己 reverse ——
+/// 网页版也是这么干的（`TFR.items.slice().reverse()`）。
+/// 以前这张卡读的是 `/api/dash` 的 `files` 段（存图的待整理清单），
+/// 那是另一回事：那边只有文件名、没有「谁发的 / 什么时候 / 什么话」，
+/// 所以才画不出微信那样的对话窗。
+struct TransferPayload: Decodable {
+    var items: [Item]?
+    var total: Int?
+    var at: String?
+    var stats: Stats?
+    var push: Push?
+
+    struct Item: Decodable, Identifiable {
+        var id: String
+        var at: String?
+        /// 谁发的：`wechat` / `xhs` / `web`（本机）……
+        var src: String?
+        /// text / link / image / file / video / voice
+        var kind: String?
+        var text: String?
+        var name: String?
+        /// 人类可读体积（`14.3 MB`），服务端算好的
+        var sizeH: String?
+        /// kind == link 时服务端抠出来的 URL（可能一条消息里好几个）
+        var links: [String]?
+    }
+
+    struct Stats: Decodable {
+        var total: Int?
+        var today: Int?
+        var files: Int?
+        var images: Int?
+        var wechat: Int?
+        var bytesH: String?
+    }
+
+    /// 推送账本：`failed > 0` 就是「记账成功但本体没到手机」，卡片上要亮出来。
+    struct Push: Decodable {
+        var hours: Int?
+        var total: Int?
+        var failed: Int?
+        var ok: Int?
+        var error: String?
+        var names: [String]?
+        var ids: [String]?
+    }
+}
+
 struct DashHealth: Decodable {
     var status: String?
     var anomalyCount: Int?

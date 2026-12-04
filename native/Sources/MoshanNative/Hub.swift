@@ -38,6 +38,9 @@ final class Hub {
     private(set) var ledger: LedgerPayload?
     private(set) var brief: BriefPayload?
     private(set) var plan: PlanPayload?
+    /// 传输助手：`/api/transfer` 的一页（新的在前）。这张卡以前读 `dash.files`，
+    /// 那是存图的待整理清单 —— 只有文件名，画不出「谁、什么时候、说了什么」。
+    private(set) var transfer: TransferPayload?
 
     /// 巡检 / Agent 监控那些卡片要的原始字典。
     ///
@@ -141,11 +144,17 @@ final class Hub {
         async let b: BriefPayload? = load("/api/brief", BriefPayload.self,
                                           query: Self.briefDay.isEmpty ? [:] : ["day": Self.briefDay])
         async let pl: PlanPayload? = load("/api/plan", PlanPayload.self)
+        // 传输助手：只取最近 60 条（网页版 `loadTransfer` 同一个 limit）。
+        // 这一路是读 jsonl 尾巴，几十毫秒，跟上面几路并着拉。
+        async let tf: TransferPayload? = load("/api/transfer", TransferPayload.self,
+                                              query: ["limit": "60"])
 
-        let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV) = await (d, a, f, n, l, b, pl)
+        let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV, tfV) =
+            await (d, a, f, n, l, b, pl, tf)
 
         if let dashV { dash = dashV }
         if let ledgerV { ledger = ledgerV }
+        if let tfV { transfer = tfV }
         if let briefV { adoptBrief(briefV) }
         if let planV { plan = planV }
         if let appsV {
@@ -550,6 +559,36 @@ final class Hub {
     func toggleExpanded(_ key: String) {
         if Self.expanded.contains(key) { Self.expanded.remove(key) } else { Self.expanded.insert(key) }
         onChange?()
+    }
+
+    // MARK: - 文件传输助手（发给自己）
+
+    /// 在卡里发一条：`POST /api/transfer/add`，`src: "web"` 就是「本机发的」——
+    /// 服务端按 src 判左右，网页版输入框写的是同一个值。
+    ///
+    /// 以前这颗「发送」是假的：原生没有写接口，点了只是把浏览器打开。现在接口一直在，
+    /// 直接发。成功后重拉一页 —— 新条目的 id / 时间戳由服务端定，本地不要自己造。
+    /// 返回 nil 表示成功，否则是给人看的一句话。
+    func sendTransfer(_ text: String) async -> String? {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return "空的不发" }
+        do {
+            let data = try await api.post("/api/transfer/add",
+                                          json: ["text": body, "src": "web"], timeout: 15)
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            if obj["ok"] as? Bool == false {
+                return (obj["error"] as? String) ?? "没发出去"
+            }
+        } catch {
+            Self.log("/api/transfer/add 失败：\(error)")
+            return error.localizedDescription
+        }
+        if let t = await load("/api/transfer", TransferPayload.self, query: ["limit": "60"]) {
+            transfer = t
+        }
+        errorText = nil
+        onChange?()
+        return nil
     }
 
     private func pushNotes() async {

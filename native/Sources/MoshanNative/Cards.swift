@@ -1197,75 +1197,328 @@ private func pockScriptBody(_ hub: Hub, _ panel: NSView, _ body: NSStackView) ->
 
 // MARK: - 文件传输助手
 
+/// 哪些 src 算「本机」—— 跟网页版 `TF_SELF` 同一张白名单。
+/// 不在这里的一律算「外面来的」：落左边、带设备头像。以后接新设备不用改这段。
+private let tfSelfSrc: Set<String> = ["web", "host", "mac", "macmini", "local", "desk", "mine"]
+
+/// 设备的名字 / 头像字 / 颜色。网页版 `TF_DEV` 那张表。
+/// 微信那口绿是品牌色，**不能走 `Who.color`** —— 那是身份色的哈希环，微信会被配成
+/// 随机的靛蓝，图上一眼认不出是谁发的。
+private func tfDevMeta(_ raw: String?) -> (name: String, short: String, color: NSColor) {
+    let k = (raw ?? "").lowercased()
+    switch k {
+    case "wechat":
+        return ("微信", "微", NSColor(srgbRed: 0.03, green: 0.76, blue: 0.38, alpha: 1))
+    case "xhs":
+        return ("小红书", "书", NSColor(srgbRed: 1, green: 0.14, blue: 0.26, alpha: 1))
+    case "tg", "telegram":
+        return ("Telegram", "T", NSColor(srgbRed: 0.16, green: 0.67, blue: 0.93, alpha: 1))
+    case "file":
+        return ("文件", "文", T.text2)
+    case "":
+        return ("未知", "?", T.text3)
+    default:
+        let s = raw ?? ""
+        return (s, String(s.prefix(1)).uppercased(), Who.color(s))
+    }
+}
+
+/// `2026-12-03T21:04:29+08:00` → `21:04`。
+/// **不用 DateFormatter**：这条记录里带的是「发的时候几点」的本地时间，
+/// 转成 Date 再按时区取时分等于把它换个时区重算一遍 —— 这里就是要原样的时分。
+private func tfClock(_ at: String?) -> String {
+    guard let s = at, s.count >= 16 else { return "" }
+    return String(s[s.index(s.startIndex, offsetBy: 11)..<s.index(s.startIndex, offsetBy: 16)])
+}
+
+private func tfDayKey(_ at: String?) -> String { String((at ?? "").prefix(10)) }
+
+/// 日期分隔上的字：今天 / 昨天 / 12月3日（跨年才带年份）—— 跟网页版 `tfDayLabel` 一致。
+private func tfDayLabel(_ key: String) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "yyyy-MM-dd"
+    guard let d = f.date(from: key) else { return key }
+    let cal = Calendar.current
+    if cal.isDateInToday(d) { return "今天" }
+    if cal.isDateInYesterday(d) { return "昨天" }
+    let y = cal.component(.year, from: d)
+    let m = cal.component(.month, from: d)
+    let day = cal.component(.day, from: d)
+    return y == cal.component(.year, from: Date()) ? "\(m)月\(day)日" : "\(y)年\(m)月\(day)日"
+}
+
+/// 加内边距的盒子（气泡壳）。四条等号钉住内层，盒子的宽高跟着内容走 ——
+/// 这样文字气泡按字长短、链接卡按卡宽，而不是一律拉满整行。
 @MainActor
-private func makeTransferCard(_ hub: Hub) -> NSView {
-    let f = hub.dash?.files
-    let (panel, body) = cardShell("文件传输助手", icon: CardCatalog.icon("transfer"),
-                                  trailing: tx("收件箱 \(f?.inbox ?? 0)", size: 10, color: T.tx3, mono: true))
-    // ① 栏目：今日 / 体积 / 待整理（这三个数网页版也留着，底下才是对话窗）
-    body.addArrangedSubview(statChips([
-        ("today", "今日", f?.today ?? 0),
-        ("size", "体积", 0),
-        ("inbox", "待整理", f?.inbox ?? 0)
-    ], dots: ["today": T.accent, "inbox": T.warn]))
+private func tfPad(_ inner: NSView, h: CGFloat, v: CGFloat,
+                   bg: NSColor, border: NSColor? = nil, radius: CGFloat) -> NSView {
+    let box = NSView()
+    box.wantsLayer = true
+    box.layer?.backgroundColor = bg.cgColor
+    box.layer?.cornerRadius = radius
+    if let border {
+        box.layer?.borderWidth = 0.5
+        box.layer?.borderColor = border.cgColor
+    }
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(inner)
+    NSLayoutConstraint.activate([
+        inner.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: h),
+        inner.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -h),
+        inner.topAnchor.constraint(equalTo: box.topAnchor, constant: v),
+        inner.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -v),
+    ])
+    return box
+}
 
-    // ② 对话窗：手机发来的在左（头像 + 气泡），文件/链接一行一个气泡。
-    //    网页版这张卡就是「微信文件传输助手」的样子 —— 列表排不出那个味道。
-    let recent = Array((f?.recent ?? []).prefix(3))
-    if recent.isEmpty {
-        let empty = hstack([tx("今天还没有新文件", size: 11, color: T.tx3), spacer()], spacing: 6)
-        body.addArrangedSubview(empty)
-    } else {
-        for r in recent {
-            // 头像：绿底「微」，跟网页版那颗 26×26 的方头像一致
-            let avatar = NSView()
-            avatar.wantsLayer = true
-            avatar.layer?.backgroundColor = T.ok.withAlphaComponent(0.14).cgColor
-            avatar.layer?.cornerRadius = 6
-            avatar.translatesAutoresizingMaskIntoConstraints = false
-            let glyph = tx("微", size: 10, weight: .medium, color: T.ok)
-            avatar.addSubview(glyph)
-            glyph.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                avatar.widthAnchor.constraint(equalToConstant: 24),
-                avatar.heightAnchor.constraint(equalToConstant: 24),
-                glyph.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
-                glyph.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
-            ])
+/// 一条消息的气泡本体：文字 / 链接卡 / 文件卡 / 图音视频卡 —— 网页版 `tfRow` 那几支。
+/// `mine` 决定用哪套底色；最大宽度那条约束**由 tfRow 在挂上树之后**再加 ——
+/// 跨视图约束在两边还没有共同祖先时激活，AppKit 会抛异常，而异常被事件循环吞掉，
+/// 表现是「窗口出来了、卡片只画到一半，所有探针都不触发」（这一坑踩过两次了）。
+@MainActor
+private func tfBubble(_ it: TransferPayload.Item, mine: Bool) -> NSView {
+    let kind = it.kind ?? "text"
+    // 本机发的绿气泡（网页版 --tf-bub），外面来的白底描边（--tf-in-bub）
+    let bubBg = mine ? T.hex(0xd8f6c6, 0x2b4433) : T.hex(0xffffff, 0x232833)
+    let bubTx = mine ? T.hex(0x16260f, 0xe0f2e4) : T.text
+    // 链接卡 / 文件卡是「卡片」不是「气泡」：两侧都用卡片色，靠描边跟正文分开
+    let cardBg = T.hex(0xffffff, 0x232833)
 
-            // 气泡：名字一行（链接色的深蓝），下面灰色写体积
-            let bubble = NSView()
-            bubble.wantsLayer = true
-            bubble.layer?.backgroundColor = T.card2.cgColor
-            bubble.layer?.cornerRadius = 8
-            bubble.layer?.borderWidth = 0.5
-            bubble.layer?.borderColor = T.lineSoft.cgColor
-            bubble.translatesAutoresizingMaskIntoConstraints = false
-            let name = tx(r.name, size: 10.5, color: T.accent, lines: 1)
-            let size = tx(r.size ?? "—", size: 9, color: T.tx3, mono: true)
-            let col = vstack([name, size], spacing: 2)
-            bubble.addSubview(col)
-            col.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                col.leadingAnchor.constraint(equalTo: bubble.leadingAnchor, constant: 8),
-                col.trailingAnchor.constraint(equalTo: bubble.trailingAnchor, constant: -8),
-                col.topAnchor.constraint(equalTo: bubble.topAnchor, constant: 5),
-                col.bottomAnchor.constraint(equalTo: bubble.bottomAnchor, constant: -5),
-            ])
-            let row = hstack([avatar, bubble, spacer()], spacing: 7, align: .top)
-            body.addArrangedSubview(row)
-        }
-        body.addArrangedSubview(groupHead("今天", "\(recent.count) 个 · \(f?.todayH ?? "0 B")"))
+    // ① 纯文本：一个可折行的标签。整句就是 URL 时给链接色 ——
+    //    网页版会把句子里的 http 抠成下划线链接，原生不做富文本，
+    //    但「一眼看出这是条链接」这件事得留住。
+    let hasLinks = !((it.links ?? []).isEmpty)
+    if kind == "text" || (kind == "link" && !hasLinks) {
+        let raw = it.text ?? it.name ?? ""
+        let isURL = raw.hasPrefix("http")
+        let label = tx(raw, size: 12.5, color: (isURL && !mine) ? T.pri : bubTx, lines: 0)
+        let box = tfPad(label, h: 10, v: 7, bg: bubBg,
+                        border: mine ? nil : T.line, radius: 11)
+        box.widthAnchor.constraint(lessThanOrEqualToConstant: 300).isActive = true
+        return box
     }
 
-    // ③ 底栏 + 输入框：原生没有「发给自己」的写接口，所以这里的按钮
-    //    老实打开真正的传输页（点开会话窗口那一下），不假装能发。
+    // ② 链接卡：host 一行（主色）+ 地址两行 —— 微信里那张卡的样子
+    if kind == "link", let u = (it.links ?? []).first {
+        let host = URL(string: u)?.host?.replacingOccurrences(of: "www.", with: "") ?? u
+        let head = tx(host, size: 10.5, weight: .medium, color: T.pri)
+        let url = tx(u, size: 11, color: T.tx2, lines: 2)
+        let col = vstack([head, url], spacing: 3)
+        let box = tfPad(col, h: 10, v: 8, bg: cardBg, border: T.line, radius: 11)
+        // 网页版是 `width: min(320px, 100%)`；卡窄时这条 750 让位，气泡跟着缩
+        let w = box.widthAnchor.constraint(equalToConstant: 288)
+        w.priority = .init(750)
+        w.isActive = true
+        return box
+    }
+
+    // ③ 文件 / 图片 / 音视频：左边一枚「扩展名」方块，右边名字 + 体积
+    let ext: String = {
+        let n = it.name ?? ""
+        if let dot = n.lastIndex(of: "."), n.distance(from: dot, to: n.endIndex) <= 6, dot != n.startIndex {
+            return String(n[n.index(after: dot)...]).uppercased()
+        }
+        switch kind {
+        case "image": return "图"
+        case "video": return "视频"
+        case "voice": return "音频"
+        default: return "文件"
+        }
+    }()
+    let tile = NSView()
+    tile.wantsLayer = true
+    tile.layer?.backgroundColor = T.chip.cgColor
+    tile.layer?.cornerRadius = 6
+    tile.translatesAutoresizingMaskIntoConstraints = false
+    let glyph = tx(ext, size: 8.5, weight: .bold, color: T.tx2, mono: true)
+    tile.addSubview(glyph)
+    NSLayoutConstraint.activate([
+        tile.widthAnchor.constraint(equalToConstant: 32),
+        tile.heightAnchor.constraint(equalToConstant: 38),
+        glyph.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+        glyph.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+    ])
+    let name = tx(it.name ?? it.text ?? "—", size: 11.5, weight: .medium, color: T.text, lines: 1)
+    var bits: [String] = []
+    if let s = it.sizeH, !s.isEmpty { bits.append(s) }
+    if kind == "image" { bits.append("图片") }
+    if kind == "video" { bits.append("视频") }
+    if kind == "voice" { bits.append("语音") }
+    let meta = tx(bits.isEmpty ? "—" : bits.joined(separator: " · "), size: 9.5, color: T.tx3)
+    let col = vstack([name, meta], spacing: 2)
+    let line = hstack([tile, col], spacing: 8)
+    let box = tfPad(line, h: 8, v: 6, bg: cardBg, border: T.line, radius: 11)
+    let w = box.widthAnchor.constraint(equalToConstant: 260)
+    w.priority = .init(750)
+    w.isActive = true
+    return box
+}
+
+/// 设备头像：24×24 圆角方，底色是设备色 18% —— 网页版 `.tf-av` 那一颗。
+@MainActor
+private func tfAvatar(_ dev: (name: String, short: String, color: NSColor)) -> NSView {
+    let v = NSView()
+    v.wantsLayer = true
+    v.layer?.backgroundColor = dev.color.withAlphaComponent(0.18).cgColor
+    v.layer?.cornerRadius = 7
+    v.translatesAutoresizingMaskIntoConstraints = false
+    let glyph = tx(dev.short, size: 10.5, weight: .bold, color: dev.color)
+    v.addSubview(glyph)
+    NSLayoutConstraint.activate([
+        glyph.centerXAnchor.constraint(equalTo: v.centerXAnchor),
+        glyph.centerYAnchor.constraint(equalTo: v.centerYAnchor),
+    ])
+    return v
+}
+
+/// 日期分隔（「今天」「昨天」「12月3日」）：中间一颗 chip 底的小药丸。
+@MainActor
+private func tfDayPill(_ text: String) -> NSView {
+    let pill = tfPad(tx(text, size: 10, color: T.tx3), h: 9, v: 2,
+                     bg: T.chip, radius: 9)
+    let row = NSView()
+    row.translatesAutoresizingMaskIntoConstraints = false
+    row.addSubview(pill)
+    NSLayoutConstraint.activate([
+        pill.centerXAnchor.constraint(equalTo: row.centerXAnchor),
+        pill.topAnchor.constraint(equalTo: row.topAnchor),
+        pill.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+    ])
+    return row
+}
+
+/// 一条消息：本机发的靠右（只有时间，不带头像），外面来的靠左（头像 + 「微信 · 21:04」）。
+@MainActor
+private func tfRow(_ it: TransferPayload.Item) -> NSView {
+    let row = NSView()
+    row.translatesAutoresizingMaskIntoConstraints = false
+    let mine = tfSelfSrc.contains((it.src ?? "").lowercased())
+    let dev = tfDevMeta(it.src)
+    let bubble = tfBubble(it, mine: mine)
+    let stamp = mine ? tfClock(it.at) : "\(dev.name) · \(tfClock(it.at))"
+    let time = tx(stamp, size: 10, color: T.tx3)
+    let col = vstack([time, bubble], spacing: 3)
+    col.translatesAutoresizingMaskIntoConstraints = false
+    row.addSubview(col)
+    // 气泡最宽到「自己那一侧减去头像和边距」。**必须等 col 挂上 row 之后再加** ——
+    // 跨视图约束在两边没有共同祖先时激活会抛异常（被事件循环吞掉→整卡画不全）。
+    bubble.widthAnchor.constraint(lessThanOrEqualTo: row.widthAnchor,
+                                  constant: mine ? -24 : -44).isActive = true
+    if mine {
+        col.alignment = .trailing
+        NSLayoutConstraint.activate([
+            col.topAnchor.constraint(equalTo: row.topAnchor),
+            col.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            col.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            col.leadingAnchor.constraint(greaterThanOrEqualTo: row.leadingAnchor, constant: 24),
+        ])
+    } else {
+        let avatar = tfAvatar(dev)
+        row.addSubview(avatar)
+        NSLayoutConstraint.activate([
+            avatar.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            // 头像跟**气泡**顶对齐（时间那行在上面），跟网页版 `.tf-av{margin-top:16px}` 一致
+            avatar.topAnchor.constraint(equalTo: row.topAnchor, constant: 16),
+            avatar.widthAnchor.constraint(equalToConstant: 24),
+            avatar.heightAnchor.constraint(equalToConstant: 24),
+            col.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 8),
+            col.topAnchor.constraint(equalTo: row.topAnchor),
+            col.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            col.trailingAnchor.constraint(lessThanOrEqualTo: row.trailingAnchor, constant: -12),
+        ])
+    }
+    return row
+}
+
+/// 一条消息大约占多高（只用来决定「这张卡里塞得下几条」）。
+/// 卡是固定档位的（网页版那边是滚动区，原生不滚）—— 所以宁可按大一点估，
+/// 少放一条也不要让最后一条气泡画到卡片外面去。
+private func tfEstHeight(_ it: TransferPayload.Item) -> CGFloat {
+    switch it.kind ?? "text" {
+    case "link": return 74
+    case "text":
+        let n = (it.text ?? "").count
+        return 30 + CGFloat(min(3, max(1, n / 24 + 1))) * 17
+    default: return 60
+    }
+}
+
+@MainActor
+private func makeTransferCard(_ hub: Hub) -> NSView {
+    let t = hub.transfer
+    let st = t?.stats
+    // 卡头右端照网页版：`351 条 · 今天 1`（今天 0 就不写后半句）。
+    // 以前这里是「收件箱 N」—— 那是存图的待整理数，跟这张卡没关系。
+    var right = "—"
+    if let n = st?.total ?? t?.total {
+        let today = st?.today ?? 0
+        right = "\(n) 条" + (today > 0 ? " · 今天 \(today)" : "")
+    }
+    let (panel, body) = cardShell("文件传输助手", icon: CardCatalog.icon("transfer"),
+                                  trailing: tx(right, size: 10, color: T.tx3, mono: true))
+
+    // 推送失败条（网页版 `.tf-push`）：卡片说「发送成功」只代表记账成功，
+    // 本体到没到手机是另一条链。只在真有失败时出现 —— 这一行比什么都重要，
+    // 2026-11-21 图片全被微信拒的那次，页面一片正常，人翻了手机才发现。
+    if let p = t?.push, (p.failed ?? 0) > 0 {
+        body.addArrangedSubview(hstack([
+            tx("⚠︎ \(p.failed ?? 0) 条没推到手机", size: 10.5, weight: .medium, color: T.warn),
+            tx("· 东西还在传输助手，打开传输能补发", size: 10, color: T.tx3, lines: 1),
+            spacer()
+        ], spacing: 5))
+    }
+
+    // ① 对话窗：日期分隔 + 微信式气泡。原生这张卡不滚（跟别的卡一样吃档位，
+    //    拖右下角能长高），所以按「这几条塞得下」挑 —— 从最新往回累计。
+    //    网页版那是个滚动区，一屏也是两三条，视觉上等价。
+    let all = Array((t?.items ?? []).prefix(24))      // 接口新的在前
+    var picked: [TransferPayload.Item] = []
+    var budget: CGFloat = 300                         // 6 格卡（406）留给时间线的高度
+    for it in all {
+        if picked.count >= 4 { break }
+        let h = tfEstHeight(it)
+        if picked.count >= 2 && budget - h < 18 { break }
+        picked.append(it)
+        budget -= h
+    }
+    if picked.isEmpty {
+        body.addArrangedSubview(tx("手机发来的在左，自己发的在右", size: 11, weight: .medium, color: T.tx2))
+        body.addArrangedSubview(tx("手机微信发一句话、链接、图片或文件过来就落在这；在下面输入框发的落在右边。",
+                                   size: 10.5, color: T.tx3, lines: 0))
+    } else {
+        var lastDay = ""
+        for it in picked.reversed() {                 // 旧的在上，最新的贴底
+            let day = tfDayKey(it.at)
+            if day != lastDay {
+                body.addArrangedSubview(tfDayPill(tfDayLabel(day)))
+                lastDay = day
+            }
+            body.addArrangedSubview(tfRow(it))
+        }
+    }
+
+    // ② 输入行：这回是真发（`POST /api/transfer/add`，src=web 算本机），
+    //    以前点「发送」只是把浏览器打开 —— 那不算能发。
     body.addArrangedSubview(hairline())
-    body.addArrangedSubview(footBar("手机发来的在左，发出去的在右", right: "打开传输"))
     body.addArrangedSubview(inputRow(placeholder: "发给自己：一句话、一个链接、一个文件",
-                                     action: "发送") { _ in
-        if let url = URL(string: "http://127.0.0.1:8321/") { NSWorkspace.shared.open(url) }
+                                     action: "发送") { text in
+        Task {
+            let err = await hub.sendTransfer(text)
+            let win = NSApp.windows.first { $0.isVisible }
+            if let err { Toast.show("没发出去：\(err)", in: win) }
+            else { Toast.show("发了", in: win) }
+        }
     })
+    body.addArrangedSubview(hstack([
+        tx("手机发来的在左，这儿发出去的在右", size: 10, color: T.tx3),
+        spacer(),
+        BlockButton("打开传输 ›", size: 10) {
+            if let u = URL(string: "http://127.0.0.1:\(hub.api.cfg.localPort)/") {
+                NSWorkspace.shared.open(u)
+            }
+        }
+    ], spacing: 6))
     return panel
 }
 

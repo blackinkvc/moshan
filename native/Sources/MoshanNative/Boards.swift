@@ -56,7 +56,7 @@ enum CardRows {
         // 少一格 NSStackView 不会滚动，而是把最后一组头压扁成 0 高（2026-12-04 实测）。
         "pocketwork": 7, "hostwork": 7, "flowlog": 7,
         "moon": 6, "brief": 6, "aiplan": 5,
-        "transfer": 5, "todo": 4, "event": 4, "diary": 4,
+        "transfer": 6, "todo": 4, "event": 4, "diary": 4,
         "ledger": 5, "memo": 5, "collect": 6, "read": 5,
         "ops": 5, "svcgrid": 5, "trends": 5, "media": 4,
         "llmcost": 4, "apps": 4,
@@ -122,6 +122,11 @@ final class BoardStore {
             if (saved.v ?? 1) < 6 {
                 for i in boards.indices { boards[i].sizes?["brief"] = nil }
             }
+            // v6 → v7：文件传输助手从「存图的待整理清单」改成真正的对话窗
+            // （卡头条数 + 日期分隔 + 微信式气泡 + 能发），5 格装不下一屏对话。只清这一张。
+            if (saved.v ?? 1) < 7 {
+                for i in boards.indices { boards[i].sizes?["transfer"] = nil }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -178,7 +183,7 @@ final class BoardStore {
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 6)
+        let payload = Saved(boards: boards, active: active, v: 7)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
