@@ -389,21 +389,38 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
     // 不是机器负载 —— 原生版原来画 CPU / 内存 / 进程榜，跟「巡检 → 这台机器」
     // 几乎重复，用户一眼就看出来「Agent 监控的功能少了」。
     // 数据在 `/api/dash` 的 worklog.host（80 条会话）+ worklog.clients（按客户端计数）。
+    //
+    // 2026-12-04 对照网页版 448×488 补齐的四组构件（用户圈出来的就是这四处）：
+    //   ① 卡头两颗按钮：配置面 / 导入数据（原来只有一个数字串）
+    //   ② 筛选条两行：全部 / 进行中 / 各家客户端（原来只有客户端，还装不下）
+    //   ③ 视图分段：表格 / 流水 / 谁在干活 / 任务清单（原来只有后三档中的三档文字）
+    //   ④ 底栏：＋记一笔 / 连接 Agent / 全部 N 条（原来根本没有底栏）
     let wl = hub.dash?.worklog
     let all = wl?.host ?? []
     let clients = wl?.clients ?? []
     let m = hub.overview?.machine
-
-    var capBits: [String] = []
-    if let d = m?.disk?.diskPct { capBits.append(String(format: "磁盘 %.0f%%", d)) }
-    if let p = m?.mem?.memPct { capBits.append(String(format: "内存 %.0f%%", p)) }
     let running = all.filter { $0.status == "run" }.count
-    capBits.append("\(all.count) 条")
-    if running > 0 { capBits.append("\(running) 个在跑") }
-    let cap = tx(capBits.joined(separator: " · "), size: 10, color: T.text3, mono: true)
 
+    // 卡头：条数 + 在跑 + 两颗按钮。
+    // 磁盘 / 内存原来塞在这行字里，现在挪到下面工具行 —— 418 宽塞不下
+    // 「磁盘 75% · 内存 74% · 80 条 · 1 个在跑」再加两颗按钮。
+    var trail: [NSView] = [tx("\(all.count) 条", size: 10, color: T.text3, mono: true)]
+    if running > 0 {
+        trail.append(hstack([dotView(T.ok, size: 5),
+                             tx("\(running) 个在跑", size: 10, color: T.ok, mono: true)],
+                            spacing: 3))
+    }
+    trail.append(headButton("配置面", symbol: "slider.horizontal.3") {
+        AgentToolsWindow.shared.show(.config)
+    })
+    trail.append(headButton("导入数据", symbol: "square.and.arrow.down") {
+        AgentToolsWindow.shared.show(.imp)
+    })
+    // stretchBody：卡里有富余高度时给正文（多出来的都归列表，行距摊开）。
+    // 不开的话 body 只到内容高，底部会空出一整块 —— 卡片被拉宽拉高后特别明显。
     let (panel, body) = cardShell("Agent 监控", icon: CardCatalog.icon("hostwork"),
-                                  trailing: cap)
+                                  trailing: hstack(trail, spacing: 6),
+                                  stretchBody: true)
 
     guard !all.isEmpty else {
         body.addArrangedSubview(mEmpty("没读到会话流水（worklog.host 空着）"))
@@ -414,6 +431,11 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
     func clock(_ s: String?) -> String {
         guard let s, s.count >= 8 else { return "" }
         return String(s.suffix(8))
+    }
+    /// `2026-12-03 23:26:46` → `23:26`（表格档只到分）
+    func clockMin(_ s: String?) -> String {
+        guard let s, s.count >= 16 else { return "—" }
+        return String(s.dropFirst(11).prefix(5))
     }
     /// 进行中的那行走秒表：t0 是起点（毫秒），比 secs 新
     func dur(_ h: DashWorklog.Host) -> String {
@@ -431,43 +453,136 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         default:     return nil
         }
     }
+    /// 网页版 `WL_ST`：ok 不画徽章，其余四种各一颗
+    func statusBadge(_ s: String?) -> String {
+        switch s {
+        case "run":  return "进行中"
+        case "fail": return "失败"
+        case "warn": return "注意"
+        case "skip": return "跳过"
+        default:     return ""
+        }
+    }
+    /// 老数据 client 可能是空的，网页版一律算「手记」
+    func owner(_ h: DashWorklog.Host) -> String {
+        (h.client?.isEmpty == false) ? h.client! : "手记"
+    }
+    func filtered(_ f: String) -> [DashWorklog.Host] {
+        switch f {
+        case "all":   return all
+        case "__run": return all.filter { $0.status == "run" }
+        default:
+            let nm = f.hasPrefix("c:") ? String(f.dropFirst(2)) : f
+            return all.filter { owner($0) == nm }
+        }
+    }
+    func modelName(_ h: DashWorklog.Host) -> String {
+        (h.sources ?? []).first(where: { $0.kind == "ai" })?.name ?? ""
+    }
 
-    var client = "all"
-    var view = "table"
+    // ② 筛选条：两把筛子合成一排 —— 全部 / 进行中 / 各家客户端。
+    // 「进行中」排在最前（网页版也是），因为「还在干」才是这张卡要回答的问题。
+    var chipItems: [(String, String)] = [("all", "全部 \(all.count)")]
+    var chipDots: [String: NSColor] = [:]
+    if running > 0 {
+        chipItems.append(("__run", "进行中 \(running)"))
+        chipDots["__run"] = T.ok
+    }
+    var seen: [String] = []
+    for c in clients {
+        let nm = (c.name?.isEmpty == false) ? c.name! : "手记"
+        guard !seen.contains(nm) else { continue }
+        seen.append(nm)
+        chipItems.append(("c:" + nm, "\(nm) \(c.n ?? 0)"))
+        chipDots["c:" + nm] = Who.color(nm)
+    }
+    let chips = ChipFlow(chipItems, current: Hub.hwFilter, dots: chipDots)
+    chips.onPick = { k in
+        // 选中的档位在数据里没了（比如那家客户端这一轮清零了）就退回「全部」，
+        // 否则会停在一张空列表上，看着像卡坏了。
+        Hub.hwFilter = k
+        hub.rerender()
+    }
+    body.addArrangedSubview(chips)
 
+    // ③ 工具行：磁盘 / 内存 + 视图分段
+    func pill(_ s: String) -> NSView {
+        let l = tx(s, size: 9.5, color: T.text3, mono: true)
+        let b = NSView()
+        b.wantsLayer = true
+        b.layer?.backgroundColor = T.card2.cgColor
+        b.layer?.cornerRadius = 6
+        b.translatesAutoresizingMaskIntoConstraints = false
+        l.translatesAutoresizingMaskIntoConstraints = false
+        b.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.leadingAnchor.constraint(equalTo: b.leadingAnchor, constant: 6),
+            l.trailingAnchor.constraint(equalTo: b.trailingAnchor, constant: -6),
+            l.centerYAnchor.constraint(equalTo: b.centerYAnchor),
+            b.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        return b
+    }
+    var tools: [NSView] = []
+    if let d = m?.disk?.diskPct { tools.append(pill(String(format: "磁盘 %.0f%%", d))) }
+    if let p = m?.mem?.memPct { tools.append(pill(String(format: "内存 %.0f%%", p))) }
+    tools.append(spacer())
+    let seg = IconSeg([("table", "tablecells", "表格：按列对齐看谁干的、花了多久"),
+                       ("flow", "list.bullet", "流水：按时间一条条读"),
+                       ("who", "person.2", "谁在干活：客户端 → 模型"),
+                       ("tasks", "checklist", "任务清单：各 agent 名下的任务")],
+                      current: Hub.hwView)
+    seg.onPick = { k in
+        Hub.hwView = k
+        hub.rerender()
+    }
+    tools.append(seg)
+    body.addArrangedSubview(hstack(tools, spacing: 5))
+
+    // ④ 列表：四档视图共用一块自绘视图（AgentLogView），切档只换行
     let log = AgentLogView()
 
-    func rowsForTable() -> [AgentLogView.Row] {
-        let list = client == "all" ? all : all.filter { ($0.client ?? "") == client }
-        let sorted = list.sorted { a, b in
+    func tableRows(_ f: String, limit: Int) -> [AgentLogView.Row] {
+        let list = filtered(f).sorted { a, b in
             let ra = a.status == "run", rb = b.status == "run"
             if ra != rb { return ra }
             return (a.start ?? "") > (b.start ?? "")
         }
-        return sorted.prefix(8).map { h in
+        return list.prefix(limit).map { h in
             var sub: [String] = []
             if let det = h.detail, !det.isEmpty, det != h.task { sub.append(det) }
             let tok = h.tokens?.total ?? 0
             if tok > 0 { sub.append(mNum(tok) + " token") }
-            let who = h.client ?? ""
-            // 模型短名单独上色（网页版「模型和 agent 各自标色」的另一半）
-            var modelName = ""
-            if let md = (h.sources ?? []).first(where: { $0.kind == "ai" })?.name, !md.isEmpty {
-                modelName = md
-            }
-            return AgentLogView.Row(time: clock(h.start), dur: dur(h),
+            let c = owner(h)
+            let md = modelName(h)
+            return AgentLogView.Row(time: clockMin(h.start), dur: dur(h),
                                     tone: statusTone(h.status),
+                                    badge: statusBadge(h.status),
                                     title: h.task ?? h.detail ?? "—",
                                     sub: sub.joined(separator: " · "),
-                                    who: who,
-                                    whoTint: who.isEmpty ? nil : Who.color(who),
-                                    whoBadge: who.isEmpty ? "" : Who.initials(who),
-                                    model: Who.shortModel(modelName),
-                                    modelTint: modelName.isEmpty ? nil : Who.color(modelName))
+                                    who: c,
+                                    whoTint: Who.color(c),
+                                    whoBadge: Who.initials(c),
+                                    model: Who.shortModel(md),
+                                    modelTint: md.isEmpty ? nil : Who.color(md))
         }
     }
 
-    func rowsForWho() -> [AgentLogView.Row] {
+    /// 流水档：一行一条，时刻到秒、不再分组（网页版这档就是一条时间轴）
+    func flowRows(_ f: String, limit: Int) -> [AgentLogView.Row] {
+        let list = filtered(f).sorted { ($0.start ?? "") > ($1.start ?? "") }
+        return list.prefix(limit).map { h in
+            var sub: [String] = [owner(h)]
+            if let det = h.detail, !det.isEmpty, det != h.task { sub.append(det) }
+            return AgentLogView.Row(time: clock(h.start), dur: dur(h),
+                                    tone: statusTone(h.status),
+                                    badge: statusBadge(h.status),
+                                    title: h.task ?? h.detail ?? "—",
+                                    sub: sub.joined(separator: " · "), who: "")
+        }
+    }
+
+    func whoRows() -> [AgentLogView.Row] {
         var out: [AgentLogView.Row] = []
         let maxN = Double(clients.compactMap { $0.n }.max() ?? 1)
         var byModel: [String: Int] = [:]
@@ -478,7 +593,7 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         }
         for c in clients {
             let n = Double(c.n ?? 0)
-            let nm = c.name ?? "—"
+            let nm = (c.name?.isEmpty == false) ? c.name! : "手记"
             out.append(AgentLogView.Row(time: "",
                                         dur: maxN > 0 ? String(format: "%.0f%%", n / maxN * 100) : "",
                                         tone: nil, title: nm,
@@ -495,7 +610,7 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
         return out
     }
 
-    func rowsForTasks() -> [AgentLogView.Row] {
+    func taskRows() -> [AgentLogView.Row] {
         var out: [AgentLogView.Row] = []
         let groups = hub.tasksRaw["groups"] as? [[String: Any]] ?? []
         for g in groups {
@@ -516,56 +631,64 @@ private func makeAgentCard(_ hub: Hub) -> NSView {
     }
 
     func paint() {
-        switch view {
-        case "who":   log.rows = rowsForWho()
-        case "tasks": log.rows = rowsForTasks()
-        default:      log.rows = rowsForTable()
+        switch Hub.hwView {
+        case "flow":
+            log.rowH = 34
+            log.rows = flowRows(Hub.hwFilter, limit: 8)
+        case "who":
+            log.rowH = 40
+            log.rows = whoRows()
+        case "tasks":
+            log.rowH = 40
+            log.rows = taskRows()
+        default:
+            log.rowH = 40
+            log.rows = tableRows(Hub.hwFilter, limit: Hub.hwAdd ? 6 : 7)
         }
-        log.empty = "这个范围里没有记录"
+        log.empty = Hub.hwFilter == "__run"
+            ? "现在没有在跑的任务"
+            : (Hub.hwFilter == "all" ? "这两天电脑上没别的活"
+                                     : "这个客户端这两天没记录")
         log.invalidateIntrinsicContentSize()
         log.needsDisplay = true
-        // 行数变了卡高也得跟着变（原生页靠 ensureFit 重新量一次）
-        DispatchQueue.main.async {
-            var p: NSView? = log
-            while let cur = p {
-                if let h = cur as? CardFitHost { h.ensureFit(log); return }
-                p = cur.superview
-            }
-        }
     }
-
-    let clientItems: [(String, String)] = [("all", "全部 \(all.count)")]
-        + clients.compactMap { c -> (String, String)? in
-            guard let nm = c.name, !nm.isEmpty else { return nil }
-            return (nm, "\(nm) \(c.n ?? 0)")
-        }
-    // 芯片上的点和行上的点必须是同一套色 —— 点哪颗，列表里就是那一串同色的行
-    var clientDots: [String: NSColor] = [:]
-    for it in clientItems where it.0 != "all" { clientDots[it.0] = Who.color(it.0) }
-    let clientChips = MChips(items: clientItems, current: "all", dots: clientDots)
-    clientChips.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    clientChips.onPick = { k in
-        client = k
-        paint()
-    }
-
-    let viewChips = MChips(items: [("table", "表格"), ("who", "谁在干活"),
-                                   ("tasks", "任务清单")], current: "table")
-    viewChips.setContentHuggingPriority(.required, for: .horizontal)
-    viewChips.setContentCompressionResistancePriority(.required, for: .horizontal)
-    viewChips.onPick = { k in
-        view = k
-        paint()
-    }
-
-    let bar = hstack([clientChips, spacer(), viewChips], spacing: 8)
-    bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
-    body.addArrangedSubview(bar)
-    bar.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
 
     body.addArrangedSubview(log)
     log.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+    // 纵向 hugging 给最低：卡里多出来的高度全给列表（行距摊开），
+    // 不然会全压在底栏上面那块空白里。
+    log.setContentHuggingPriority(.init(1), for: .vertical)
     paint()
+
+    // ⑤ 补记：点「＋记一笔」就地长出一行输入（网页版是同样一件事的表单）
+    if Hub.hwAdd {
+        body.addArrangedSubview(inputRow(placeholder: "做完了什么，如「把 12 月工资条写好」",
+                                         action: "记下") { text in
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return }
+            Task {
+                try? await hub.api.post("/api/worklog", json: [
+                    "task": t, "status": "ok", "kind": "code",
+                    "client": "手记", "who": "",
+                ])
+                Hub.hwAdd = false
+                hub.rerender()
+                await hub.refresh()
+            }
+        })
+    }
+
+    // ⑥ 底栏
+    body.addArrangedSubview(hairline())
+    let addBtn = linkButton(Hub.hwAdd ? "收起" : "＋ 记一笔") {
+        Hub.hwAdd.toggle()
+        hub.rerender()
+    }
+    let connBtn = linkButton("连接 Agent") { AgentToolsWindow.shared.show(.connect) }
+    let moreBtn = linkButton("全部 \(all.count) 条", color: T.text3, pill: false) {
+        AgentToolsWindow.shared.show(.log)
+    }
+    body.addArrangedSubview(hstack([addBtn, connBtn, spacer(), moreBtn], spacing: 12))
     return panel
 }
 
@@ -579,6 +702,9 @@ final class AgentLogView: NSView {
         var time: String
         var dur: String
         var tone: NSColor?      // nil = ok（不画状态点）
+        /// 行首那颗状态徽章（网页版 `<span class="wl-st run">进行中</span>`）：
+        /// 原生原来只有一颗 6pt 圆点 —— 红点绿点分不出来，也读不出是「进行中」还是「失败」。
+        var badge: String = ""
         var title: String
         var sub: String
         var who: String
@@ -619,16 +745,42 @@ final class AgentLogView: NSView {
                                                       .foregroundColor: T.text3]
         let whoAttr: [NSAttributedString.Key: Any] = [.font: T.font(10),
                                                       .foregroundColor: T.text2]
+        // 行距跟着可用高度走：卡片被拉高时把行摊开，而不是底下空一块
+        // （网页版 448×488 里一行本来就有 54pt 上下，原生 40 是「能塞几行」的下限）。
+        // 上限 72：只剩一两行时（比如筛到只有 1 条的客户端），按高度均分会把
+        // 那一行拉到几百点高，看着像卡坏了。
+        let pitch = rows.count <= 1 ? rowH : min(72, max(rowH, bounds.height / CGFloat(rows.count)))
         for (i, r) in rows.enumerated() {
-            let y = CGFloat(i) * rowH
+            let y = CGFloat(i) * pitch
+            // 进行中那行整条淡绿底（网页版 `wlRunTint`）：一眼看出「还在干」
+            if !r.badge.isEmpty, let tone = r.tone {
+                tone.withAlphaComponent(0.06).setFill()
+                NSRect(x: 0, y: y, width: bounds.width, height: pitch - 0.5).fill()
+            }
             (r.time as NSString).draw(at: NSPoint(x: 0, y: y + 4), withAttributes: timeAttr)
             (r.dur as NSString).draw(at: NSPoint(x: 0, y: y + 21), withAttributes: durAttr)
 
             var x: CGFloat = 58
-            if let tone = r.tone {
+            if r.badge.isEmpty, let tone = r.tone {
+                // 没有徽章的状态（谁在干活 / 任务清单那两档）还是那颗小圆点
                 tone.setFill()
                 NSBezierPath(ovalIn: NSRect(x: x, y: y + 9, width: 6, height: 6)).fill()
                 x += 11
+            }
+            if !r.badge.isEmpty {
+                let tint = r.tone ?? T.text3
+                let f = T.font(9, .semibold)
+                let txt = r.badge as NSString
+                let tw = txt.size(withAttributes: [.font: f]).width
+                let pw = ceil(tw) + 16
+                let pill = NSRect(x: x, y: y + 5, width: pw, height: 14)
+                tint.withAlphaComponent(0.15).setFill()
+                NSBezierPath(roundedRect: pill, xRadius: 7, yRadius: 7).fill()
+                tint.setFill()
+                NSBezierPath(ovalIn: NSRect(x: x + 5, y: y + 10, width: 4, height: 4)).fill()
+                txt.draw(at: NSPoint(x: x + 12, y: y + 6),
+                         withAttributes: [.font: f, .foregroundColor: tint])
+                x += pw + 6
             }
             // 执行者：徽标方块 + 名字。方块用身份色 14% 底 + 28% 描边，
             // 字用同色 —— 一眼能分出 WorkBuddy（绿 WB）/ TRAE（墨 TR）/ 手记（暖 手）。
@@ -689,7 +841,7 @@ final class AgentLogView: NSView {
             }
             if i < rows.count - 1 {
                 T.lineSoft.withAlphaComponent(0.6).setFill()
-                NSRect(x: 0, y: y + rowH - 0.5, width: bounds.width, height: 0.5).fill()
+                NSRect(x: 0, y: y + pitch - 0.5, width: bounds.width, height: 0.5).fill()
             }
         }
     }

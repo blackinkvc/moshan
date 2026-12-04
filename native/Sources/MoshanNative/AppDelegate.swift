@@ -232,6 +232,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 7.6) { NSApp.terminate(nil) }
         }
 
+        // Agent 工具面板自测：`MOSHAN_TOOLSHOT=/tmp/x.png MOSHAN_TOOLSPANE=config`
+        // （config / imp / connect / log）—— 打开那一档，等数据回来截一张再退出。
+        if let path = ProcessInfo.processInfo.environment["MOSHAN_TOOLSHOT"], !path.isEmpty {
+            let raw = ProcessInfo.processInfo.environment["MOSHAN_TOOLSPANE"] ?? "config"
+            let pane = AgentToolsWindow.Pane(rawValue: raw) ?? .config
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                AgentToolsWindow.shared.show(pane)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { [weak self] in
+                if let w = AgentToolsWindow.shared.debugWindow {
+                    NSLog("TOOLS frame=%@ content=%@", NSStringFromRect(w.frame),
+                          NSStringFromRect(w.contentView?.bounds ?? .zero))
+                }
+                self?.snap(AgentToolsWindow.shared.debugWindow, path)
+                NSApp.terminate(nil)
+            }
+        }
+
         // 左栏收起（64px 图标条）自测：收起 → 截图 → 展开 → 截图 → 退出
         if ProcessInfo.processInfo.environment["MOSHAN_SIDEFOLD"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
@@ -360,7 +378,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // 「这次为什么变窄了」变成每轮都要解释的问题。
             if let w = self.window ?? NSApp.windows.first {
                 let vis = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
-                let wide = min(1620, vis.width - 40)
+                // `MOSHAN_CARDSHOT_W=1240` 可以钉死窗宽 —— 评审台要跟网页版 448 宽并排比，
+                // 卡宽得先稳住（1620 的窗出来是 551 宽，比网页版宽出一大截）。
+                let forcedW = Double(ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT_W"] ?? "") ?? 0
+                let wide = forcedW > 300 ? forcedW : min(1620, vis.width - 40)
                 let tall = min(900, vis.height - 40)
                 w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y,
                                   width: wide, height: tall), display: true)

@@ -382,6 +382,17 @@ final class Hub {
     /// 搜索词只存不重画 —— 调用方自己重填列表，输入框才不失焦。
     func setPKQuery(_ q: String) { Hub.pkQuery = q }
 
+    /// 「Agent 监控」那三件：筛选档（全部 / 进行中 / 某家客户端）、视图档
+    /// （表格 / 流水 / 谁在干活 / 任务清单）、补记输入行开没开。
+    /// 跟 pk* 一个道理：卡片整片重建，状态放静态才不会被一次刷新抹掉。
+    /// 初值同样可以从环境变量灌进来（原生没有脚本化点击，逐档截图靠它）。
+    nonisolated(unsafe) static var hwFilter: String =
+        ProcessInfo.processInfo.environment["MOSHAN_HWFILTER"] ?? "all"
+    nonisolated(unsafe) static var hwView: String =
+        ProcessInfo.processInfo.environment["MOSHAN_HWV"] ?? "table"
+    nonisolated(unsafe) static var hwAdd: Bool =
+        (ProcessInfo.processInfo.environment["MOSHAN_HWADD"] ?? "") == "1"
+
     /// 卡片内部改了状态（筛选、展开）后重画一次，不重新拉接口
     func rerender() { onChange?() }
 
