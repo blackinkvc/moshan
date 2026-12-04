@@ -19,6 +19,11 @@ struct DashSnapshot: Decodable {
     var llmcost: DashLLMCost?
     var files: DashFiles?
     var health: DashHealth?
+    /// 心跳自检（`/api/dash` 的 heartbeat 段）：口袋自己每 5 分钟跑一遍，
+    /// 跟 8774 在不在没关系 —— 巡检服务停了，这一份照常有数。
+    var heartbeat: DashHeartbeat?
+    var dedupe: DashDedupe?
+    var ocr: DashOcr?
     var library: DashLibrary?
     var trends: DashTrends?
     var report: DashReport?
@@ -105,6 +110,8 @@ struct DashService: Decodable, Identifiable {
     var name: String
     var port: Int?
     var up: Bool?
+    /// 按需服务：关着是常态（网页版画虚线边、空心点，不报红）
+    var lazy: Bool?
     var soon: Bool?
     var installed: Bool?
     var why: String?
@@ -244,11 +251,56 @@ struct DashHealth: Decodable {
     var status: String?
     var anomalyCount: Int?
     var newItems: Int?
+    var prevNewItems: Int?
     var ageMinutes: Double?
     var lastRunAt: String?
     var stoppedDays: Int?      // 采集服务停了多久（中台按 latest.json 的 mtime 判）
     var stoppedAt: String?
     var anomalies: [HealthIssue]?
+    var qdrantOk: Bool?
+    var qdrantPoints: Int?
+    /// 抓取源这一轮的账：`failed` 个失败 / `duplicate` 条重复。
+    var sources: Sources?
+    struct Sources: Decodable {
+        var failed: Int?
+        var kept: Int?
+        var duplicate: Int?
+    }
+}
+
+/// 心跳自检：`checks` 每条是「一个检查项 + 一句人话」。
+/// `level` 只影响没通过时画成红还是橙（critical / warn / info）。
+struct DashHeartbeat: Decodable {
+    var ok: Bool?
+    var at: String?
+    var running: Bool?
+    var heal: Bool?
+    var checks: [Check]?
+    struct Check: Decodable, Identifiable {
+        var id: String
+        var name: String?
+        var ok: Bool?
+        var level: String?
+        var detail: String?
+    }
+}
+
+/// 去重（8760 那套的账）：多少组重复、释放了多少。
+struct DashDedupe: Decodable {
+    var at: String?
+    var groups: Int?
+    var freedH: String?
+    var images: Int?
+    var running: Bool?
+}
+
+/// OCR：转了多少篇、失败几篇、多少字。
+struct DashOcr: Decodable {
+    var at: String?
+    var done: Int?
+    var failed: Int?
+    var chars: Int?
+    var running: Bool?
 }
 
 struct HealthIssue: Decodable, Identifiable {

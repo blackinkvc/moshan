@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// 一个进程里唯一的数据源。没有 Combine、没有 SwiftUI —— 界面靠 onChange 回调重画。
@@ -589,6 +590,50 @@ final class Hub {
         errorText = nil
         onChange?()
         return nil
+    }
+
+    // MARK: - 系统巡检
+
+    /// 系统巡检卡该占几格（网格行高 56 + 间距 14）。
+    ///
+    /// 网页版那张卡正文是滚动区，所以固定 632 高就够了；原生卡不滚，
+    /// 高度只能跟着内容走：
+    ///   · 折叠态 8 格 —— 七行服务胶囊 + 三个折叠头 + 巡检日志入口 + 使用报告，刚好；
+    ///   · 展开哪一段就按那一段的正文再给它格子（心跳 9 条检查最占地方）。
+    /// 没数据（离线 / 中台没起）时收成 3 格，别摆一张空卡占着版面。
+    var opsRows: Int {
+        guard dash != nil else { return 3 }
+        var r = 8
+        if Self.expanded.contains("ops|hb") { r += 3 }
+        if Self.expanded.contains("ops|hl") { r += 2 }
+        if Self.expanded.contains("ops|dd") { r += 1 }
+        return min(r, CardGridSpec.maxRows)
+    }
+
+    /// 点服务胶囊：在线的开页面（跟插件胶囊同一条路），没起的先让它起。
+    /// 网页版点格子调的就是 `/api/apps/launch`，这里不另写一套 ——
+    /// `AppLauncher.open` 已经分好了「在线就打开 / 按需就先启动再打开」。
+    func openService(_ s: DashService) {
+        let apps = builtin + custom
+        guard let app = apps.first(where: { $0.id == s.id }) else {
+            Toast.show("\(s.name)：没有对应的入口（端口 \(s.port ?? 0)）", in: NSApp.keyWindow)
+            return
+        }
+        AppLauncher.open(app, in: NSApp.keyWindow) { [weak self] in
+            Task { await self?.refresh() }
+        }
+    }
+
+    /// 使用报告那条「打开」：交给系统默认程序（日报是 md，里面有表格和日历图，
+    /// 中台里复刻一份没意义）。返回 nil 表示成功。
+    func openUsageReport() async -> String? {
+        do {
+            _ = try await api.post("/api/report/open", json: ["kind": "day"], timeout: 15)
+            return nil
+        } catch {
+            Self.log("/api/report/open 失败：\(error)")
+            return error.localizedDescription
+        }
     }
 
     // MARK: - AI 工作计划（树 / 收件箱 / 导入）

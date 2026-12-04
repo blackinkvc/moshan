@@ -248,6 +248,7 @@ final class BoardArea: NSView {
         // 手正拖着的时候别整片重建：卡片会被拆掉重搭，拖拽当场断掉。
         // 下一次刷新（60 秒轮询）会补上，比打断手强。
         if dragging { return }
+        hubRef = hub
         greet.stringValue = Self.greeting()
         subLine.stringValue = "AI 项目 · 本机"
         dateLabel.stringValue = Self.dateFormatter.string(from: Date())
@@ -328,9 +329,23 @@ final class BoardArea: NSView {
         grid.setEditing(adjusting)
     }
 
+    /// 渲染时传进来的数据源：行数自适应（系统巡检卡跟着展开段长高）要用它。
+    /// 不在 init 里传 —— BoardArea 比 Hub 早建好，那时候还没有数据。
+    private weak var hubRef: Hub?
+
     private func rowsMap(_ store: BoardStore) -> [String: Int] {
         var out: [String: Int] = [:]
-        for id in store.cards(of: store.active) { out[id] = store.rows(id, in: store.active) }
+        for id in store.cards(of: store.active) {
+            var r = store.rows(id, in: store.active)
+            // 系统巡检的高度跟着**内容和展开的那几段**走：网页版那张卡正文是滚动区，
+            // 原生不滚 —— 固定高度只有两种下场：折叠时底下空一大块，展开时把
+            // 「去重 / 磁盘」和「使用报告」切在卡外。用户自己拖过的高度（存档里有值）
+            // 一律不动，那是他定的。
+            if id == "ops", !store.hasSize(id, in: store.active), let hub = hubRef {
+                r = hub.opsRows
+            }
+            out[id] = r
+        }
         return out
     }
 

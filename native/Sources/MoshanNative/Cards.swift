@@ -1570,50 +1570,444 @@ private func makeReadCard(_ hub: Hub) -> NSView {
 
 // MARK: - 系统巡检
 
+/// 服务胶囊（网页版 `.svc-i`）：圆点 + 名字 + 端口。
+///
+/// 四种状态必须**长得不一样** —— 一张卡上十八颗胶囊，只靠红点的话，
+/// 「按需没开」和「掉线」看起来一样，人就不敢点任何一颗：
+///   · 在线：实线边 + 绿实心点；
+///   · 按需没开：虚线边 + 空心圈（关着是常态，不是故障）；
+///   · 掉线：红底红字 + 红实心点；
+///   · 没装：点线边 + 名字划掉（这台机器压根没有它）。
+///
+/// 整颗自己画（不摆 NSTextField）：18 颗 × 两层标签的子视图太碎，
+/// 而且胶囊是按字宽排的，量一次 `NSString.size` 就够，交给 `OpsSvcFlow` 直接摆 frame。
 @MainActor
-private func makeOpsCard(_ hub: Hub) -> NSView {
-    let h = hub.dash?.health
-    let state = h?.status ?? "—"
-    // 采集服务停了之后，那份 latest.json 全是历史快照。中台会把它标成
-    // paused 并把异常清零，这里就别再显示「0 条异常」—— 那不是「没事」，
-    // 是「没人看了」。
-    let paused = state == "paused"
-    let tint: NSColor = paused ? T.tx3 : (state == "ok" ? T.ok : (state == "fail" ? T.bad : T.warn))
-    let (panel, body) = cardShell("系统巡检", icon: CardCatalog.icon("ops"),
-                                  trailing: tx(paused
-                                               ? "已停 \(h?.stoppedDays ?? 0) 天"
-                                               : (state == "ok" ? "全部正常" : "\(h?.anomalyCount ?? 0) 条异常"),
-                                               size: 10, color: tint, mono: true))
-    if paused {
-        body.addArrangedSubview(hstack([
-            iconView("pause.circle", size: 10.5, color: T.tx3),
-            tx("采集服务已停，最后一份体检是 \(h?.stoppedAt ?? "——") 的", size: 11, color: T.tx3, lines: 2)
-        ], spacing: 6))
-        return panel
-    }
-    let anomalies = h?.anomalies ?? []
-    body.addArrangedSubview(statChips([
-        ("ok", "正常", 1),
-        ("bad", "异常", anomalies.count),
-        ("warn", "待看", 0)
-    ], dots: ["ok": T.ok, "bad": T.bad, "warn": T.warn]))
+final class OpsPill: NSView {
+    enum State { case up, lazy, down, gone }
 
-    if anomalies.isEmpty {
-        body.addArrangedSubview(groupHead("本轮", "没发现异常"))
-        body.addArrangedSubview(hstack([iconView("checkmark.seal", size: 10.5, color: T.ok),
-                                        tx("磁盘、内存、服务、进程都过了一遍", size: 11, color: T.tx2, lines: 1)], spacing: 6))
-    } else {
-        body.addArrangedSubview(groupHead("本轮异常", "\(anomalies.count) 条"))
-        for a in anomalies.prefix(4) {
-            body.addArrangedSubview(hstack([
-                iconView("exclamationmark.triangle", size: 10, color: T.warn),
-                tx(a.summary, size: 11, color: T.tx2, lines: 1)
-            ], spacing: 6))
+    var onTap: (() -> Void)?
+    private let state: State
+    private let nameStr: String
+    private let portStr: String
+    private let nameFont: NSFont
+    private let portFont: NSFont
+    private let nameW: CGFloat
+    private let portW: CGFloat
+
+    static let height: CGFloat = 24
+
+    init(_ s: DashService) {
+        // 判定顺序照网页版：先看「装没装」，再看「是不是按需」，最后才是掉线。
+        if s.installed == false {
+            state = .gone
+        } else if s.up == true {
+            state = .up
+        } else if s.lazy == true {
+            state = .lazy
+        } else {
+            state = .down
+        }
+        nameStr = s.name
+        portStr = s.port.map { ":\($0)" } ?? ""
+        nameFont = T.font(11.5, .medium)
+        portFont = T.mono(9.5)
+        nameW = ceil((nameStr as NSString).size(withAttributes: [.font: nameFont]).width)
+        portW = ceil((portStr as NSString).size(withAttributes: [.font: portFont]).width)
+        super.init(frame: NSRect(x: 0, y: 0, width: 100, height: Self.height))
+        translatesAutoresizingMaskIntoConstraints = true
+        toolTip = Self.tip(s, state)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    /// 悬停那句话：网页版把「为什么点不动 / 点了会发生什么」写在这里。
+    private static func tip(_ s: DashService, _ st: State) -> String {
+        let head = "\(s.name) · 端口 \(s.port ?? 0) · "
+        switch st {
+        case .up:   return head + "在跑，点开页面"
+        case .lazy: return head + "没开（正常）：点一下启动，页面关掉自己退"
+        case .down: return head + "端口不通，点一下重试"
+        case .gone: return head + "这台机器上没装" + ((s.why ?? "").isEmpty ? "" : "：" + (s.why ?? ""))
         }
     }
-    body.addArrangedSubview(hairline())
-    body.addArrangedSubview(footBar("每 30 分钟自己跑一遍",
-                                    right: h?.ageMinutes.map { "上次 \(Int($0)) 分钟前" } ?? ""))
+
+    /// 宽度：左内边距 9 + 点 6 + 5 + 名字 + 4 + 端口 + 右内边距 10
+    var boxW: CGFloat {
+        ceil(9 + 6 + 5 + nameW + (portStr.isEmpty ? 0 : portW + 4) + 10)
+    }
+
+    private var tone: NSColor {
+        switch state {
+        case .up:   return T.ok
+        case .lazy: return T.tx3.withAlphaComponent(0.75)
+        case .down: return T.bad
+        case .gone: return T.tx3
+        }
+    }
+
+    private var nameColor: NSColor {
+        switch state {
+        case .up:   return T.tx
+        case .lazy: return T.tx2
+        case .down: return T.bad
+        case .gone: return T.tx3
+        }
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: r, xRadius: r.height / 2, yRadius: r.height / 2)
+
+        // 底：只有「在线」和「掉线」有底色；按需 / 没装是透明 —— 它们不是状态灯，是说明
+        switch state {
+        case .up:   T.card2.setFill(); path.fill()
+        case .down: T.bad.withAlphaComponent(0.07).setFill(); path.fill()
+        default:    break
+        }
+
+        path.lineWidth = 1
+        if state == .lazy { path.setLineDash([3, 2], count: 2, phase: 0) }
+        if state == .gone { path.setLineDash([1.5, 2], count: 2, phase: 0) }
+        (state == .down ? T.bad.withAlphaComponent(0.28)
+                        : (state == .up ? T.line : T.lineSoft)).setStroke()
+        path.stroke()
+
+        // 圆点：实心 / 空心圈（按需关着画空心，第一眼就能跟「红点」分开）
+        let dot = NSRect(x: 9, y: (bounds.height - 6) / 2, width: 6, height: 6)
+        if state == .lazy || state == .gone {
+            let ring = NSBezierPath(ovalIn: dot.insetBy(dx: 0.5, dy: 0.5))
+            ring.lineWidth = 1
+            tone.setStroke()
+            ring.stroke()
+        } else {
+            tone.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+        }
+
+        // 名字
+        var attrs: [NSAttributedString.Key: Any] = [.font: nameFont, .foregroundColor: nameColor]
+        if state == .gone { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        let ns = nameStr as NSString
+        let nh = ns.size(withAttributes: attrs).height
+        ns.draw(at: NSPoint(x: 20, y: (bounds.height - nh) / 2), withAttributes: attrs)
+
+        // 端口（等宽、灰色、贴着名字）
+        guard !portStr.isEmpty else { return }
+        let patch: [NSAttributedString.Key: Any] = [
+            .font: portFont,
+            .foregroundColor: state == .down ? T.bad.withAlphaComponent(0.8) : T.tx3,
+        ]
+        let ps = portStr as NSString
+        let ph = ps.size(withAttributes: patch).height
+        ps.draw(at: NSPoint(x: 20 + nameW + 4, y: (bounds.height - ph) / 2), withAttributes: patch)
+    }
+
+    override func mouseDown(with event: NSEvent) { onTap?() }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+}
+
+/// 服务胶囊的流式排布：宽度只包住内容，一行塞几个算几个。
+/// 跟 `ChipFlow` 是同一个算法，只是这颗高 24、间距 6 ——
+/// 网页版 `.svc` 就是 `display:flex;flex-wrap:wrap;gap:6px`，不按列对齐。
+@MainActor
+final class OpsSvcFlow: NSView {
+    private var pills: [OpsPill] = []
+    private var rows: [[Int]] = []
+    private let gap: CGFloat = 6
+
+    init(_ svcs: [DashService], onTap: @escaping (DashService) -> Void) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        for s in svcs {
+            let p = OpsPill(s)
+            p.onTap = { onTap(s) }
+            addSubview(p)
+            pills.append(p)
+        }
+        // 高度按行数长：这中间不能被人压扁，不然胶囊会叠在一起
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
+        setContentHuggingPriority(.required, for: .horizontal)
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        let n = max(1, rows.count)
+        return NSSize(width: NSView.noIntrinsicMetric,
+                      height: CGFloat(n) * OpsPill.height + CGFloat(n - 1) * gap)
+    }
+
+    override func layout() {
+        super.layout()
+        guard !pills.isEmpty else { return }
+        let avail = bounds.width
+        var next: [[Int]] = []
+        var cur: [Int] = []
+        var x: CGFloat = 0
+        for (i, p) in pills.enumerated() {
+            let w = p.boxW
+            let need = (cur.isEmpty ? 0 : gap) + w
+            if !cur.isEmpty && x + need > avail + 0.5 {
+                next.append(cur)
+                cur = []
+                x = 0
+            }
+            x += (cur.isEmpty ? 0 : gap) + w
+            cur.append(i)
+        }
+        if !cur.isEmpty { next.append(cur) }
+
+        var y: CGFloat = 0
+        for r in next {
+            var cx: CGFloat = 0
+            for i in r {
+                pills[i].frame = NSRect(x: cx, y: y, width: pills[i].boxW, height: OpsPill.height)
+                cx += pills[i].boxW + gap
+            }
+            y += OpsPill.height + gap
+        }
+        if next != rows {
+            rows = next
+            invalidateIntrinsicContentSize()
+        }
+    }
+}
+
+/// 心跳时间：`2026-12-05 00:28:04` → `00:28`（卡头只放得下这五个字）
+private func opsClock(_ at: String?) -> String {
+    let s = at ?? ""
+    guard s.count >= 16 else { return s }
+    return String(s.dropFirst(11).prefix(5))
+}
+
+/// 使用报告那一行的一句话：去掉 markdown 的 `**`、把换行压成空格。
+private func opsReportLine(_ l: DashReport.Latest) -> String {
+    let key = (l.key ?? "").count >= 5 ? String((l.key ?? "").dropFirst(5)) : (l.key ?? "")
+    var head = l.head ?? ""
+    head = head.replacingOccurrences(of: "**", with: "")
+    head = head.replacingOccurrences(of: "\n", with: " ")
+    head = head.replacingOccurrences(of: "  ", with: " ")
+    return key.isEmpty ? head : key + " · " + head
+}
+
+/// 折叠段的一行（网页版的 `<summary>`）：箭头 + 说法 + 尾巴，点整行开合。
+@MainActor
+private func opsFold(_ key: String, _ head: [NSView], hub: Hub,
+                     content: () -> [NSView]) -> NSView {
+    let open = Hub.expanded.contains(key)
+    let row = RowView(height: 30)
+    let chev = iconView(open ? "chevron.down" : "chevron.right", size: 8, color: T.tx3)
+    row.fill([chev] + head + [spacer()], spacing: 6)
+    row.onClick = { hub.toggleExpanded(key) }
+    row.toolTip = open ? "点一下收起来" : "点一下看这段的正文"
+    let box = VStackFill([row], spacing: 3)
+    if open {
+        for v in content() { box.addArrangedSubview(v) }
+    }
+    return box
+}
+
+/// 折叠段里的一行「键 值」（网页版 `.kv .row`，键宽 68px 对齐）。
+@MainActor
+private func opsKV(_ k: String, _ v: String, tone: NSColor = T.tx2, mono: Bool = false) -> NSView {
+    let key = tx(k, size: 10, color: T.tx3)
+    key.setContentHuggingPriority(.required, for: .horizontal)
+    key.widthAnchor.constraint(equalToConstant: 52).isActive = true
+    let val = tx(v, size: 10.5, color: tone, lines: 2, mono: mono)
+    let row = hstack([key, val, spacer()], spacing: 6, align: .top)
+    row.heightAnchor.constraint(greaterThanOrEqualToConstant: 15).isActive = true
+    return row
+}
+
+/// 一条虚线分隔（网页版「使用报告」上面那条 `1px dashed`）。
+/// 现成的 `hairline()` 是实线 —— 这一条在网页版里刻意用虚线，
+/// 意思是「下面是另一件事（长期报告），不是这张卡的正文」。
+@MainActor
+final class OpsDashRule: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 1).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: 0, y: 0.5))
+        p.line(to: NSPoint(x: bounds.width, y: 0.5))
+        p.lineWidth = 1
+        p.setLineDash([3, 3], count: 2, phase: 0)
+        T.line.setStroke()
+        p.stroke()
+    }
+}
+
+@MainActor
+private func makeOpsCard(_ hub: Hub) -> NSView {
+    let d = hub.dash
+    let h = d?.health
+    let hb = d?.heartbeat
+    let insp = (d?.services ?? []).first { $0.id == "inspect" }
+    // 采集服务停了之后 latest.json 全是历史快照，中台把它标成 paused 并把异常清零。
+    // 这一条只影响「采集体检」那一段的说法 —— 别的段（服务胶囊、心跳、磁盘、报告）
+    // 照常是有数的，不能像以前那样整张卡提前 return 成一句「采集服务已停」。
+    let paused = h?.status == "paused"
+    let hhmm = opsClock(hb?.at)
+
+    let (panel, body) = cardShell("系统巡检", icon: CardCatalog.icon("ops"),
+                                  trailing: hhmm.isEmpty ? nil
+                                    : tx("心跳 \(hhmm)", size: 10, color: T.tx3, mono: true))
+    guard d != nil else {
+        body.addArrangedSubview(tx("还没连上中台，读不到巡检数据", size: 11, color: T.tx3))
+        return panel
+    }
+
+    // ① 服务胶囊：跟网页版吃同一份 services（本机没装的不画成红点）
+    let svcs = (d?.services ?? []).filter { ($0.installed ?? true) && !($0.soon ?? false) }
+    if !svcs.isEmpty {
+        let flow = OpsSvcFlow(svcs) { s in hub.openService(s) }
+        flow.setContentCompressionResistancePriority(.required, for: .vertical)
+        body.addArrangedSubview(flow)
+        body.setCustomSpacing(9, after: flow)
+    }
+    if let insp, insp.up != true, insp.installed != false {
+        body.addArrangedSubview(tx("巡检服务 8774 没在跑 —— 心跳、磁盘这些是口袋自己采的，"
+                                   + "照常有数；但「跑一轮 / 自愈」得由它接。",
+                                   size: 10, color: T.tx3, lines: 2))
+    }
+
+    // ② 心跳自检：9 项 5 分钟一轮，跟 8774 在不在无关
+    let checks = hb?.checks ?? []
+    let okN = checks.filter { $0.ok == true }.count
+    body.addArrangedSubview(hairline(T.lineSoft))
+    let passLine = checks.isEmpty ? "还没跑过" : "（\(okN)/\(checks.count) 通过）"
+    let hbFold = opsFold("ops|hb", [
+        tx("心跳自检" + passLine, size: 11.5,
+           color: checks.isEmpty || okN == checks.count ? T.tx2 : T.warn)
+    ], hub: hub) {
+        checks.map { c in
+            let bad = c.ok != true
+            let tone: NSColor = bad ? (c.level == "critical" ? T.bad : T.warn) : T.ok
+            let dot = dotView(tone, size: 6)
+            let name = tx(c.name ?? c.id, size: 10, weight: .medium, color: bad ? tone : T.tx2)
+            name.setContentHuggingPriority(.required, for: .horizontal)
+            let detail = tx(c.detail ?? "", size: 10, color: T.tx3, lines: 2)
+            let row = hstack([dot, name, detail, spacer()], spacing: 5, align: .top)
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 14).isActive = true
+            return row
+        }
+    }
+    body.addArrangedSubview(hbFold)
+
+    // ③ 采集体检：停了就老实说「已停用 · N 天前停的」，别把历史快照当现状
+    let anoms = (h?.anomalies ?? [])
+    let anN = h?.anomalyCount ?? anoms.count
+    let statusText: String = paused ? "已停用"
+        : ((h?.status ?? "") == "ok" ? "正常" : ((h?.status ?? "") == "warn" ? "有异常" : (h?.status ?? "未知")))
+    let statusTone: NSColor = paused ? T.tx3 : (anN > 0 ? T.warn : T.ok)
+    var collectHead: [NSView] = [
+        tx("采集体检", size: 11.5, color: T.tx2),
+        tx("·", size: 11, color: T.tx3),
+        tx(statusText, size: 10.5, weight: .medium, color: statusTone),
+    ]
+
+    if paused, let days = h?.stoppedDays, days > 0 {
+        collectHead.append(tx("· \(days) 天前停的", size: 10, color: T.tx3))
+    } else if !paused, anN > 0 {
+        collectHead.append(tx("· \(anN) 条异常", size: 10, color: T.warn))
+    }
+    body.addArrangedSubview(hairline(T.lineSoft))
+    let hlFold = opsFold("ops|hl", collectHead, hub: hub) {
+        var rows: [NSView] = []
+        if paused {
+            rows.append(opsKV("说明", "采集服务已停，最后一份体检是 \(h?.stoppedAt ?? "——") 的；"
+                              + "下面的数字都是那一次的", tone: T.tx3))
+        }
+        let last = (h?.lastRunAt ?? "").replacingOccurrences(of: "T", with: " ")
+        var lastLine = last.isEmpty ? "—" : String(last.prefix(16))
+        if !paused, let age = h?.ageMinutes { lastLine += "（\(Int(age)) 分钟前）" }
+        rows.append(opsKV("上次运行", lastLine))
+        rows.append(opsKV("本轮新增", "\(h?.newItems ?? 0) 条（上轮 \(h?.prevNewItems ?? 0)）"))
+        rows.append(opsKV("知识库", (h?.qdrantOk == true ? "在线" : "离线")
+                          + " · \(h?.qdrantPoints ?? 0) 个向量点"))
+        let failed = h?.sources?.failed ?? 0
+        var srcLine = paused ? "—" : (failed > 0 ? "\(failed) 个失败" : "全部正常")
+        if let dup = h?.sources?.duplicate, dup > 0, !paused { srcLine += " · 去重 \(dup)" }
+        rows.append(opsKV("抓取源", srcLine, tone: (!paused && failed > 0) ? T.warn : T.tx2))
+        for a in anoms.prefix(4) where !paused {
+            let cat = tx(a.category ?? "异常", size: 10, weight: .medium, color: T.warn)
+            cat.setContentHuggingPriority(.required, for: .horizontal)
+            let sum = tx(a.summary, size: 10, color: T.tx2, lines: 2)
+            let row = hstack([dotView(T.warn, size: 6), cat, sum, spacer()], spacing: 5, align: .top)
+            rows.append(row)
+        }
+        return rows
+    }
+    body.addArrangedSubview(hlFold)
+
+    // ④ 去重 / OCR / 磁盘
+    let dd = d?.dedupe
+    let oc = d?.ocr
+    let disk = d?.disk
+    body.addArrangedSubview(hairline(T.lineSoft))
+    let ddFold = opsFold("ops|dd", [tx("去重 / OCR / 磁盘", size: 11.5, color: T.tx2)], hub: hub) {
+        var rows: [NSView] = []
+        var ddLine = (dd?.at ?? "").isEmpty ? "未跑" : (dd?.at ?? "")
+        ddLine += " · \(dd?.groups ?? 0) 组重复 · 释放 \(dd?.freedH ?? "0 B")"
+        if let n = dd?.images, n > 0 { ddLine += " · 扫 \(n) 张" }
+        rows.append(opsKV("去重", ddLine))
+        let ocAt = String((oc?.at ?? "").dropFirst(5).prefix(11))
+        var ocLine = (ocAt.isEmpty ? "未跑" : ocAt) + " · 转 \(oc?.done ?? 0) 篇"
+        if let f = oc?.failed, f > 0 { ocLine += " · 失败 \(f)" }
+        if let c = oc?.chars, c > 0 { ocLine += " · \(c) 字" }
+        rows.append(opsKV("OCR", ocLine, tone: (oc?.failed ?? 0) > 0 ? T.warn : T.tx2))
+        let used = disk?.usedPct ?? 0
+        rows.append(opsKV("磁盘", "已用 \(String(format: "%.0f", used))% · 剩 \(disk?.freeH ?? "—") / \(disk?.totalH ?? "—")",
+                          tone: used > 88 ? T.bad : T.tx2, mono: false))
+        return rows
+    }
+    body.addArrangedSubview(ddFold)
+
+    // ⑤ 巡检日志入口（网页版 `.media-go`）：跑一轮 / 自愈在那一页
+    // 这一行必须给死高度：`linkButton` 是自绘小盒子，没有固有高度，
+    // 放进 `VStackFill` 会被「卡比内容高」的那点余量拉长 —— 表现就是
+    // 「去重」和这行之间凭空多出六七十点空白（2026-12-05 实测）。
+    let goRow = hstack([linkButton("巡检日志 · 跑一轮 / 自愈 →", size: 11, pill: false) {
+        if let app = (hub.builtin + hub.custom).first(where: { $0.id == "inspect" }) {
+            AppLauncher.open(app, in: NSApp.keyWindow)
+        } else {
+            Toast.show("找不到巡检页入口", in: NSApp.keyWindow)
+        }
+    }, spacer()], spacing: 0)
+    goRow.heightAnchor.constraint(equalToConstant: 22).isActive = true
+    body.addArrangedSubview(goRow)
+
+    // ⑥ 使用报告（网页版 `.rep`）：一行「日期 · 一句话」+ 打开，交给系统程序看
+    if let latest = d?.report?.latest, (latest.key ?? "").isEmpty == false {
+        body.addArrangedSubview(OpsDashRule())
+        let k = tx("使用报告", size: 10.5, color: T.tx3)
+        k.setContentHuggingPriority(.required, for: .horizontal)
+        let line = tx(opsReportLine(latest), size: 10.5, color: T.tx2, lines: 1)
+        line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let btn = linkButton("打开", size: 10, pill: true) {
+            Task {
+                if let err = await hub.openUsageReport() {
+                    Toast.show("打不开：\(err)", in: NSApp.keyWindow)
+                } else {
+                    Toast.show("已打开今日报告", in: NSApp.keyWindow)
+                }
+            }
+        }
+        let row = hstack([k, line, spacer(), btn], spacing: 8)
+        row.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        body.addArrangedSubview(row)
+    }
     return panel
 }
 
