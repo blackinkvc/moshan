@@ -11,6 +11,9 @@ struct Board: Codable, Identifiable, Equatable {
     var name: String
     var cards: [String]
     var sizes: [String: String]?
+    /// 钉住的卡：id → `"列,行"`（0 起，6 列网格）。**位置锁定**——
+    /// 别的卡增删 / 改大小重排时绕开这块，它自己不动；滚动照旧跟着走。
+    var pins: [String: String]?
 
     static func make(name: String, cards: [String]) -> Board {
         Board(id: "b" + String(UUID().uuidString.prefix(8)).lowercased(), name: name, cards: cards)
@@ -19,7 +22,7 @@ struct Board: Codable, Identifiable, Equatable {
 
 /// 一张卡在板上的几何：跨几列 × 跨几行（按 6 列网格算，单位都是「格」）
 struct CardGeom: Equatable {
-    var w: Int = 2
+    var w: Int = 3
     /// 0 = 用这张卡自己的默认行数（`CardRows.default`）
     var h: Int = 0
 }
@@ -51,22 +54,28 @@ enum CardH {
 /// 旧版跟着内容走，工作流水约 336、别的约 190~270，换算成 56+14 一格就是下面这些。
 enum CardRows {
     static let table: [String: Int] = [
-        "flowlog": 9,     // 工作流水：一屏十几行流水，给足九格免得内容被裁
-        "hostwork": 5,
-        "todo": 5,
-        "event": 4,
-        "svcgrid": 4,
-        "collect": 4,
-        "agentwatch": 6,
-        "llmcost": 4,
-        "media": 5,
-        "meter": 4,
-        "diary": 4,
-        "memo": 4,
-        "trends": 4,
-        "ops": 4,
+        // —— 工作台 ——（对着网页版 448×488 这种比例定的，不再一律 4 格）
+        // pocketwork 7 格：四排筛选 + 按天分组（两三组头）+ 六行，6 格塞不下 ——
+        // 少一格 NSStackView 不会滚动，而是把最后一组头压扁成 0 高（2026-12-04 实测）。
+        "pocketwork": 7, "hostwork": 7, "flowlog": 7,
+        "moon": 6, "brief": 6, "aiplan": 8,
+        "transfer": 6, "todo": 4, "event": 4, "diary": 4,
+        "ledger": 5, "memo": 5, "collect": 6, "read": 5,
+        "ops": 8, "svcgrid": 5, "trends": 5, "media": 4,
+        "llmcost": 5, "apps": 4,
+        // —— 巡检 ——（插件页会按内容自动量，这里只是下限）
+        // 插件页是**整行宽**（865）布局，内容比工作台的 418 宽矮一半 ——
+        // 高度按这个宽度定，否则底下空一大片（2026-12-04 对着截图一格一格调过）。
+        "hwkpi": 6, "mspec": 5, "diskbrowse": 4, "inspLog": 6,
+        "sysmap": 5, "fdocs": 4, "storm": 5, "hwproc": 8,
+        "hwmemday": 5, "lifecyc": 6,
+        // —— Agent 监控 ——
+        "hwtask": 9, "hwtok": 4, "hwbill": 4, "hwptok": 4,
+        "hwpsec": 5, "hwagent": 5, "hwprm": 5, "hwphr": 5,
+        "hwlink": 5, "hwcal": 6, "hwhod": 5, "hwscreen": 5,
+        "hwtime": 5, "hwhour": 5, "hwstrat": 5, "hwindex": 5,
     ]
-    static let fallback = 4
+    static let fallback = 5
 
     static func `default`(_ card: String) -> Int {
         max(CardH.floor, table[card] ?? fallback)
@@ -101,6 +110,61 @@ final class BoardStore {
             active = saved.active
             // v1 → v2：老存档里 w 是「1=半宽 / 2=整行」、h 是像素，这里一次性换成格数
             if (saved.v ?? 1) < 2 { migrate() }
+            if (saved.v ?? 1) < 3 { relayout() }
+            // v3 → v4：只清「中台在做的事」这一张的存档高度。
+            // 它从 6 格涨到 7 格（多了四排筛选），老存档把 6 顶着，新表不生效；
+            // 整板 sizes 全清太粗暴 —— 只挑这一张。
+            if (saved.v ?? 1) < 5 {
+                for i in boards.indices { boards[i].sizes?["pocketwork"] = nil }
+            }
+            // v3 → v4：只清「中台在做的事」这一张的存档高度。
+            // 它从 6 格涨到 7 格（多了四排筛选），老存档把 6 顶着，新表不生效；
+            // 整板 sizes 全清太粗暴 —— 只挑这一张。
+            // v5 → v6：每日简报补了工具行（日期 / 重建 / 发微信），五段又改成一卡一段，
+            // 6 格才装得下 —— 老存档把 5 格顶着，最后一整段会被切在框外。只清这一张。
+            if (saved.v ?? 1) < 6 {
+                for i in boards.indices { boards[i].sizes?["brief"] = nil }
+            }
+            // v6 → v7：文件传输助手从「存图的待整理清单」改成真正的对话窗
+            // （卡头条数 + 日期分隔 + 微信式气泡 + 能发），5 格装不下一屏对话。只清这一张。
+            if (saved.v ?? 1) < 7 {
+                for i in boards.indices { boards[i].sizes?["transfer"] = nil }
+            }
+            // v7 → v8：AI 工作计划补了网页版那三件（工具行 / 左下折叠箭头 / 贴底收件箱），
+            // 5 格只够画四行项目 + 一条紫进度条。整版重做，给 8 格（546）。只清这一张。
+            if (saved.v ?? 1) < 8 {
+                for i in boards.indices { boards[i].sizes?["aiplan"] = nil }
+            }
+            // v8 → v9：系统巡检从「一句话空卡」改成网页版那一整套（服务胶囊 + 三个
+            // 折叠段 + 巡检日志入口 + 使用报告），5 格只够画胶囊。只清这一张的高度。
+            if (saved.v ?? 1) < 9 {
+                for i in boards.indices { boards[i].sizes?["ops"] = nil }
+            }
+            // v9 → v10：Token 价格追踪从「两行价格 + 底栏」补成网页版那五行键值
+            // （最低价/回本点/核验/价格史/平台）+ 冲突行 + 入口，4 格（266）装不下。只清这一张。
+            if (saved.v ?? 1) < 10 {
+                for i in boards.indices { boards[i].sizes?["llmcost"] = nil }
+            }
+            // v10 → v11：机器规格的「硬件」档从 7 行竖排文字改成网页版那张表
+            // （芯片方块 + 两列键值 + 显示器 + 三颗入口），4 格（266）装不下。只清这一张。
+            if (saved.v ?? 1) < 11 {
+                for i in boards.indices { boards[i].sizes?["mspec"] = nil }
+            }
+            // v11 → v12：巡检日志从「四格数字 + 一句全绿」改成网页版那套
+            // （常驻状态 + 中断条 + 每轮一条的流水），4 格（266）只够画三条流水。只清这一张。
+            if (saved.v ?? 1) < 12 {
+                for i in boards.indices { boards[i].sizes?["inspLog"] = nil }
+            }
+            // v12 → v13：风暴看门狗从「三行小字」改成网页版那张（狗 + 大数字 + 空状态/风暴流水），
+            // 4 格（266）只够摆一行，留不出一条像样的空白区。只清这一张。
+            if (saved.v ?? 1) < 13 {
+                for i in boards.indices { boards[i].sizes?["storm"] = nil }
+            }
+            // v13 → v14：进程消耗从「四行条形」改成网页版那四段（维度排 + 五线时序图
+            // + 十行带图标的排行 + 口径脚注），4 格（266）连图都摆不下。只清这一张。
+            if (saved.v ?? 1) < 14 {
+                for i in boards.indices { boards[i].sizes?["hwproc"] = nil }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -137,10 +201,27 @@ final class BoardStore {
         }
     }
 
+    /// v2 → v3（2026-12-04）：卡片从 2 列（274 宽）改成 3 列（418 宽），高度整档重排，
+    /// 顺手把原生一直没摆的月相 / 每日简报 / AI 工作计划补到「Agent 监控」后面。
+    /// 尺寸一律清空 —— 用户手拖过的版面这次会被新版式覆盖，这是刻意的一次性重排。
+    private func relayout() {
+        let extra = ["moon", "brief", "aiplan"]
+        for i in boards.indices {
+            boards[i].sizes = nil
+            var cards = boards[i].cards
+            var at = cards.firstIndex(of: "hostwork").map { $0 + 1 } ?? min(3, cards.count)
+            for id in extra where !cards.contains(id) {
+                cards.insert(id, at: min(at, cards.count))
+                at += 1
+            }
+            boards[i].cards = cards
+        }
+    }
+
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 2)
+        let payload = Saved(boards: boards, active: active, v: 14)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }
@@ -216,7 +297,42 @@ final class BoardStore {
     func remove(_ card: String, from boardID: String) {
         guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
         boards[i].cards.removeAll { $0 == card }
+        boards[i].pins?[card] = nil      // 卡没了，钉子不能留着 —— 加回来时不该还是钉着的
         save()
+    }
+
+    // MARK: - 钉住
+
+    /// 钉住的卡 → 格坐标（`"列,行"`）。网格先给它们占位，其余卡绕开排。
+    func pins(of boardID: String) -> [String: String] {
+        boards.first { $0.id == boardID }?.pins ?? [:]
+    }
+
+    func isPinned(_ card: String, in boardID: String) -> Bool {
+        boards.first { $0.id == boardID }?.pins?[card] != nil
+    }
+
+    /// 钉在「它现在待的那一格」——点钉住时由网格按 frame 反算好坐标传进来
+    func pin(_ card: String, at cell: (c: Int, r: Int), in boardID: String) {
+        guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var p = boards[i].pins ?? [:]
+        p[card] = "\(max(0, cell.c)),\(max(0, cell.r))"
+        boards[i].pins = p
+        // notify: false —— 钉住只重排一次（调用方 local apply），不走整板重建
+        save(notify: false)
+    }
+
+    /// 拔钉：位置交回自动紧凑
+    func unpin(_ card: String, in boardID: String) {
+        guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
+        boards[i].pins?[card] = nil
+        save(notify: false)
+    }
+
+    /// 拖动钉住的卡：位置跟着它走（松手时落新的格）
+    func movePin(_ card: String, to cell: (c: Int, r: Int), in boardID: String) {
+        guard isPinned(card, in: boardID) else { return }
+        pin(card, at: cell, in: boardID)
     }
 
     func move(_ card: String, by delta: Int, in boardID: String) {
@@ -253,7 +369,12 @@ final class BoardStore {
 
     func geom(_ card: String, in boardID: String) -> CardGeom {
         if let g = Self.parse(boards.first { $0.id == boardID }?.sizes?[card]) { return g }
-        return CardGeom(w: Self.wideByDefault.contains(card) ? CardGridSpec.cols : 2, h: 0)
+        return CardGeom(w: Self.wideByDefault.contains(card) ? CardGridSpec.cols : 3, h: 0)
+    }
+
+    /// 这张卡有没有定过尺寸（工作台首次排版的「按内容定高」只动没定过的）
+    func hasSize(_ card: String, in boardID: String) -> Bool {
+        boards.first { $0.id == boardID }?.sizes?[card] != nil
     }
 
     /// 实际行数：存档里 0 就取这张卡的默认行数
@@ -321,7 +442,20 @@ final class BoardStore {
 enum PluginLayout {
     static func key(_ page: String) -> String { "moshan.pluginGeom.\(page)" }
 
+    /// 版面版本。改动默认行数表（`CardRows.table`）时 +1 ——
+    /// 老存档里那批「2 行 / 3 行」的小高度会把新表顶掉，卡里的正文就又被切了。
+    /// 每次升版把三个插件页的存档清一次，下次进来按新表重排。
+    private static let version = 10
+    private static let vkey = "moshan.pluginGeomV"
+
     static func load(_ page: String) -> [String: CardGeom] {
+        let seen = UserDefaults.standard.integer(forKey: vkey)
+        if seen < version {
+            for p in ["InspectPage", "HostworkPage", "DevicesPage"] {
+                UserDefaults.standard.removeObject(forKey: key(p))
+            }
+            UserDefaults.standard.set(version, forKey: vkey)
+        }
         let raw = UserDefaults.standard.dictionary(forKey: key(page)) as? [String: String] ?? [:]
         var out: [String: CardGeom] = [:]
         for (id, s) in raw {

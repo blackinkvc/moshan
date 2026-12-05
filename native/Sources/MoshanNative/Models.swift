@@ -19,11 +19,62 @@ struct DashSnapshot: Decodable {
     var llmcost: DashLLMCost?
     var files: DashFiles?
     var health: DashHealth?
+    /// 心跳自检（`/api/dash` 的 heartbeat 段）：口袋自己每 5 分钟跑一遍，
+    /// 跟 8774 在不在没关系 —— 巡检服务停了，这一份照常有数。
+    var heartbeat: DashHeartbeat?
+    var dedupe: DashDedupe?
+    var ocr: DashOcr?
     var library: DashLibrary?
     var trends: DashTrends?
     var report: DashReport?
     var worklog: DashWorklog?
     var storm: DashStorm?
+    var lifecycle: DashLifecycle?
+}
+
+/// 本体启停（`/api/dash` 的 lifecycle 段）：中台自己什么时候开、什么时候关、
+/// 换过几次版本。形状以 `rust/moshan-server/src/lifecycle.rs::payload` 为准。
+struct DashLifecycle: Decodable {
+    var days: Int?
+    var ver: String?
+    var boots: Int?
+    var appOpens: Int?
+    var crashes: Int?
+    var updates: Int?
+    var uptimeAvg: Double?
+    var uptimeMax: Double?
+    var onlineSecs: Double?
+    var running: Running?
+    var versions: [String]?
+    var daysArr: [Day]?
+    var events: [Event]?
+    var total: Int?
+
+    // 不需要 CodingKeys：Hub 的解码器开了 `.convertFromSnakeCase`，
+    // uptime_avg / days_arr 自动对到 uptimeAvg / daysArr。
+    // **别写显式 rawValue** —— 那样反而是拿「已经转过的键」去匹配 "uptime_avg"，
+    // 一个都接不上，四个字段全静默变 0（这一版踩过）。
+
+    struct Running: Decodable {
+        var since: String?
+        var secs: Double?
+        var ver: String?
+    }
+    struct Day: Decodable {
+        var d: String?
+        var n: Int?
+        var mins: Int?
+    }
+    /// 一段（一次启动到下一次启动之间）。`ok == false` 且 `secs` 有值 = 上一段没善终。
+    struct Event: Decodable {
+        var t: String?
+        var ev: String?
+        var ver: String?
+        var secs: Double?
+        var ok: Bool?
+        var end: String?
+        var role: String?
+    }
 }
 
 /// 风暴看门狗（`/api/dash` 的 storm 段）：机器有没有被一堆进程拖住。
@@ -35,12 +86,31 @@ struct DashStorm: Decodable {
     var thresholdMb: Double?
     var at: String?
     var sampled: Bool?
+    var host: String?
+    /// 一场已结束的风暴。字段照 `stormwatch.py` 写进 `异常.json` 的原样：
+    /// 起点 / 收尾 / 峰值（及峰值那一刻）/ 那一刻最占内存的几个进程。
+    /// 老模型读的是 `name/mb/at` —— 那是另一个口子的形状，看门狗账本里根本没有，
+    /// 所以「过去几场风暴」以前一条都画不出来（错在模型，不是数据）。
     struct Item: Decodable, Identifiable {
-        var name: String?
-        var n: String?
-        var mb: Double?
-        var at: String?
-        var id: String { (name ?? n ?? "") + (at ?? "") }
+        var start: String?
+        var end: String?
+        var peakMb: Double?
+        var peakAt: String?
+        var procs: [Proc]?
+        var samples: Int?
+        var kind: String?
+        var id: String { (start ?? "") + (end ?? "") }
+
+        /// `procs` 每项是 `["WezTerm", 812.4]` 这种二元组，不是对象。
+        struct Proc: Decodable {
+            var name: String
+            var mb: Double
+            init(from d: Decoder) throws {
+                var c = try d.unkeyedContainer()
+                name = (try? c.decode(String.self)) ?? "—"
+                mb = (try? c.decode(Double.self)) ?? 0
+            }
+        }
     }
 }
 
@@ -59,6 +129,8 @@ struct DashService: Decodable, Identifiable {
     var name: String
     var port: Int?
     var up: Bool?
+    /// 按需服务：关着是常态（网页版画虚线边、空心点，不报红）
+    var lazy: Bool?
     var soon: Bool?
     var installed: Bool?
     var why: String?
@@ -107,9 +179,15 @@ struct DashMedia: Decodable {
     var pending: Int?
 }
 
+/// `/api/dash` 的 `llmcost` 段（13-算价/out/accuracy.json 的快照，只读不重算）。
+///
+/// 网页版那张卡是「五行键值 + 冲突清单 + 入口」：最低价 / 回本点 / 核验 / 价格史 / 平台。
+/// 原来原生只解了 cheapest / bestPlan 两个字段，所以只能画两行、也说不出「核验过几条」
+/// 和「这三个月谁涨谁跌」—— `counts` 与 `history` 这两段就是那次补的。
 struct DashLLMCost: Decodable {
     var ready: Bool?
     var up: Bool?
+    var at: String?
     var age: Int?
     var nApi: Int?
     var nPlans: Int?
@@ -119,6 +197,42 @@ struct DashLLMCost: Decodable {
     var cheapest: LLMOffer?
     var cheapestAny: LLMOffer?
     var bestPlan: LLMOffer?
+    var counts: Counts?
+    var history: History?
+    var conflicts: [Conflict]?
+
+    struct Counts: Decodable {
+        var conflict: Int?
+        var confirmed: Int?
+        var unverified: Int?
+        var singleSource: Int?
+        var incomparable: Int?
+    }
+
+    /// 价格史：`from`/`to` 是区间两端，`top` 是这段时间里动得最多的几个模型。
+    struct History: Decodable {
+        var nDates: Int?
+        var nChanged: Int?
+        var nModels: Int?
+        var nPlatforms: Int?
+        var spreadMax: Double?
+        var from: String?
+        var to: String?
+        var top: [Move]?
+    }
+
+    struct Move: Decodable {
+        var name: String
+        var pct: Double?
+    }
+
+    /// 同模型在不同平台对不上的一条（`rel` 是跟上游差多少百分比）。
+    struct Conflict: Decodable {
+        var name: String
+        var provider: String?
+        var metric: String?
+        var rel: Double?
+    }
 }
 
 struct LLMOffer: Decodable {
@@ -141,15 +255,113 @@ struct FileItem: Decodable, Identifiable {
     var id: String { rel ?? name }
 }
 
+// MARK: - /api/transfer（文件传输助手那张卡）
+
+/// `<数据根>/14-传输/消息.jsonl` 的一页。形状以
+/// `rust/moshan-server/src/routes/w4b/transfer.rs` 为准。
+///
+/// **`items` 是新的在前**（服务端倒序吐），画时间线要自己 reverse ——
+/// 网页版也是这么干的（`TFR.items.slice().reverse()`）。
+/// 以前这张卡读的是 `/api/dash` 的 `files` 段（存图的待整理清单），
+/// 那是另一回事：那边只有文件名、没有「谁发的 / 什么时候 / 什么话」，
+/// 所以才画不出微信那样的对话窗。
+struct TransferPayload: Decodable {
+    var items: [Item]?
+    var total: Int?
+    var at: String?
+    var stats: Stats?
+    var push: Push?
+
+    struct Item: Decodable, Identifiable {
+        var id: String
+        var at: String?
+        /// 谁发的：`wechat` / `xhs` / `web`（本机）……
+        var src: String?
+        /// text / link / image / file / video / voice
+        var kind: String?
+        var text: String?
+        var name: String?
+        /// 人类可读体积（`14.3 MB`），服务端算好的
+        var sizeH: String?
+        /// kind == link 时服务端抠出来的 URL（可能一条消息里好几个）
+        var links: [String]?
+    }
+
+    struct Stats: Decodable {
+        var total: Int?
+        var today: Int?
+        var files: Int?
+        var images: Int?
+        var wechat: Int?
+        var bytesH: String?
+    }
+
+    /// 推送账本：`failed > 0` 就是「记账成功但本体没到手机」，卡片上要亮出来。
+    struct Push: Decodable {
+        var hours: Int?
+        var total: Int?
+        var failed: Int?
+        var ok: Int?
+        var error: String?
+        var names: [String]?
+        var ids: [String]?
+    }
+}
+
 struct DashHealth: Decodable {
     var status: String?
     var anomalyCount: Int?
     var newItems: Int?
+    var prevNewItems: Int?
     var ageMinutes: Double?
     var lastRunAt: String?
     var stoppedDays: Int?      // 采集服务停了多久（中台按 latest.json 的 mtime 判）
     var stoppedAt: String?
     var anomalies: [HealthIssue]?
+    var qdrantOk: Bool?
+    var qdrantPoints: Int?
+    /// 抓取源这一轮的账：`failed` 个失败 / `duplicate` 条重复。
+    var sources: Sources?
+    struct Sources: Decodable {
+        var failed: Int?
+        var kept: Int?
+        var duplicate: Int?
+    }
+}
+
+/// 心跳自检：`checks` 每条是「一个检查项 + 一句人话」。
+/// `level` 只影响没通过时画成红还是橙（critical / warn / info）。
+struct DashHeartbeat: Decodable {
+    var ok: Bool?
+    var at: String?
+    var running: Bool?
+    var heal: Bool?
+    var checks: [Check]?
+    struct Check: Decodable, Identifiable {
+        var id: String
+        var name: String?
+        var ok: Bool?
+        var level: String?
+        var detail: String?
+    }
+}
+
+/// 去重（8760 那套的账）：多少组重复、释放了多少。
+struct DashDedupe: Decodable {
+    var at: String?
+    var groups: Int?
+    var freedH: String?
+    var images: Int?
+    var running: Bool?
+}
+
+/// OCR：转了多少篇、失败几篇、多少字。
+struct DashOcr: Decodable {
+    var at: String?
+    var done: Int?
+    var failed: Int?
+    var chars: Int?
+    var running: Bool?
 }
 
 struct HealthIssue: Decodable, Identifiable {
@@ -197,14 +409,91 @@ struct DashTrends: Decodable {
 
 struct DashWorklog: Decodable {
     var items: [Item]?
+    /// 插件筛选条的名单：后端按 `_工作台/plugins.json` 现读，加插件这里自动多一颗。
+    /// `n` = 出过多少条活，`fail` = 其中几条挂的。`n == 0` 的也留着 ——
+    /// 网页版就是这个口径（装了却找不到入口比「还没有记录」更让人困惑）。
+    var plugins: [Plugin]?
+    /// 进行中的条数（`items` 里 status == "run" 的）
+    var runs: Int?
+    /// 这份账的生成时刻（`2026-12-04 21:59:04`），卡头「21:59 更新」用它
+    var at: String?
+    /// agent 会话流水（网页版「Agent 监控」卡的主视图就是这个）。
+    /// 跟 items 不是一回事：items 是中台插件自己记的活，host 是各 AI 客户端
+    /// 这一轮在干什么 —— 标题、走了几步、用了哪个模型、烧了多少 token。
+    var host: [Host]?
+    var clients: [Client]?
+    var total: Int?
+    var ok: Int?
+    var fail: Int?
+    var ai: Int?
+
+    struct Plugin: Decodable, Identifiable {
+        var id: String
+        var name: String?
+        var glyph: String?
+        var n: Int?
+        var fail: Int?
+    }
+
     struct Item: Decodable, Identifiable {
         var id: String
         var plugin: String?
         var task: String?
         var detail: String?
-        var status: String?
+        var status: String?      // run / ok / fail / warn / skip
         var start: String?
+        var end: String?
         var secs: Double?
+        /// 谁干的：`kind == "ai"` 的那条就是状态栏「AI N」数的东西
+        var sources: [Source]?
+        /// 同一天同一条任务重复了几次（网页版「收到 · 链接 ×13」）
+        var count: Int?
+
+        struct Source: Decodable {
+            var kind: String?
+            var name: String?
+        }
+    }
+
+    struct Client: Decodable, Identifiable {
+        var name: String?
+        var n: Int?
+        var id: String { name ?? "?" }
+    }
+
+    struct Host: Decodable, Identifiable {
+        var id: String
+        var sid: String?
+        var task: String?
+        var detail: String?
+        var rest: String?
+        var status: String?      // run / ok / fail / warn / skip
+        var start: String?
+        var end: String?
+        var secs: Double?
+        /// 进行中那一行的起点（毫秒），前端据此走秒表
+        var t0: Double?
+        var client: String?
+        var sources: [Source]?
+        var children: [Child]?
+        /// 「项目」那一列：这条会话属于哪个目录/仓库
+        var project: String?
+        var tokens: Tokens?
+
+        struct Source: Decodable {
+            var kind: String?
+            var name: String?
+        }
+        struct Child: Decodable, Identifiable {
+            var start: String?
+            var detail: String?
+            var id: String { (start ?? "") + (detail ?? "") }
+        }
+        struct Tokens: Decodable {
+            var total: Double?
+            var `in`: Double?
+            var out: Double?
+        }
     }
 }
 
@@ -342,6 +631,7 @@ struct OverviewPayload: Decodable {
 
 struct FlowPayload: Decodable {
     var month: String?
+    var months: [String]?
     var counts: Counts?
     var days: [FlowDay]?
 
@@ -350,6 +640,8 @@ struct FlowPayload: Decodable {
         var items: Int?
         var done: Int?
         var trips: Int?
+        /// 「未完成」只数明确标了 `done: false` 的（网页版 `f.open`）
+        var open: Int?
     }
 
     struct FlowDay: Decodable, Identifiable {
@@ -391,14 +683,20 @@ struct EventItem: Identifiable {
 
 struct BriefPayload: Decodable {
     var day: String?
+    var yest: String?
     var weekday: String?
     var generatedAt: String?
     var sections: [Section]?
+    /// 落过盘的日子（新的在前）。服务端把 `10-系统记录/简报/` 下的文件名直接吐出来了 ——
+    /// 里面混着 `_推送` 和 `<日期>.sent`，用之前得自己筛一遍（见 `briefDays`）。
+    var days: [String]?
     struct Section: Decodable, Identifiable {
         var id: String
         var title: String
         var head: String?
         var badge: String?
+        /// 这一段的正文（网页版展开后那几行）。缺字段 = 只有标题那一行。
+        var lines: [String]?
         /// 用户勾的「这段发不发微信」（`/api/brief` 的 push 字段）。缺字段 = 发，
         /// 判空必须按 true 走 —— 老服务端/旧缓存里没有这个键。
         var push: Bool?
@@ -409,18 +707,56 @@ struct PlanPayload: Decodable {
     var ok: Bool?
     var updatedAt: String?
     var projects: [Project]?
+    var inbox: [Inbox]?
     var inboxN: Int?
+    /// 整份计划的账（卡头那枚 `147/171` 和下面那根 4px 总进度条）
+    var stat: Stat?
+    struct Stat: Decodable {
+        var done: Int?
+        var total: Int?
+        var doneToday: Int?
+        var pct: Int?
+    }
     struct Project: Decodable, Identifiable {
         var id: String
         var name: String
         var status: String?
         var tasks: [Task]?
+        /// 这个项目自己的完成度（网页版项目行尾的 `11/13`）。不是所有接口都带。
+        var stat: Stat?
+        /// 这个项目吃掉多少 token（`usage.tok`，网页版行尾那枚 7.19B 的徽章）
+        var usage: Usage?
+        struct Usage: Decodable {
+            var tok: Int?
+            var n: Int?
+        }
     }
     struct Task: Decodable, Identifiable {
         var id: String
         var t: String
         var done: Bool?
         var due: String?
+        /// 已经在 Agent 总线里（网页版那个 ↑ 变主色）
+        var a: Bool?
+        /// 多级子任务。网页版能折能展开，原生也要，不然「Agent 总线 7/8」点开只有一层。
+        var children: [Task]?
+    }
+    /// 收件箱里那条「想到什么先写」的原文 + 服务端算出来的归位建议。
+    struct Inbox: Decodable, Identifiable {
+        var id: String
+        var t: String
+        var agentAt: String?
+        var hint: Hint?
+        struct Hint: Decodable {
+            var proj: String?
+            var projName: String?
+            var task: String?
+            var taskId: String?
+            var newTask: Bool?
+            var score: Double?
+            var why: String?
+            var ai: Bool?
+        }
     }
 }
 
@@ -430,7 +766,7 @@ struct PlanPayload: Decodable {
 enum CardCatalog {
     /// 网页版默认首页的卡片顺序（DEFAULT_COLS 摊平），Swift 版第一块板照它建。
     static let defaultBoardCards = [
-        "pocketwork", "hostwork", "flowlog",
+        "pocketwork", "hostwork", "moon", "brief", "aiplan", "flowlog",
         "transfer", "todo", "event", "diary", "ledger",
         "memo", "collect", "read",
         "ops", "svcgrid", "trends", "media", "llmcost", "apps"
@@ -445,7 +781,7 @@ enum CardCatalog {
         "brief", "aiplan",
         // 2026-12-02 第三批：巡检页 / Agent 监控页的那批卡（用户报「很多卡片丢了」）
         "hwkpi", "mspec", "diskbrowse", "inspLog", "sysmap", "fdocs", "storm",
-        "hwproc", "hwmemday",
+        "hwproc", "hwmemday", "lifecyc",
         "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent", "hwprm",
         "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime", "hwhour",
         "hwstrat", "hwindex"
@@ -465,10 +801,10 @@ enum CardCatalog {
         "read": "阅读进度",
         "ops": "系统巡检",
         "svcgrid": "服务与磁盘",
-        "trends": "趋势",
+        "trends": "新闻与磁盘",
         "media": "媒体库",
         "llmcost": "Token 价格追踪",
-        "apps": "我的应用",
+        "apps": "外部插件",
         "moon": "月相",
         "brief": "每日简报",
         "aiplan": "AI 工作计划",
@@ -482,6 +818,7 @@ enum CardCatalog {
         "storm": "风暴看门狗",
         "hwproc": "进程消耗",
         "hwmemday": "今天内存曲线",
+        "lifecyc": "本体启停",
         // Agent 监控页
         "hwtask": "母任务",
         "hwtok": "花费与用量",
@@ -512,7 +849,7 @@ enum CardCatalog {
         "hwkpi": "desktopcomputer", "mspec": "cpu", "diskbrowse": "internaldrive",
         "inspLog": "doc.text.magnifyingglass", "sysmap": "map", "fdocs": "book",
         "storm": "shield.lefthalf.filled", "hwproc": "chart.bar",
-        "hwmemday": "waveform.path.ecg",
+        "hwmemday": "waveform.path.ecg", "lifecyc": "power",
         "hwtask": "point.3.connected.trianglepath.dotted", "hwtok": "yensign.circle",
         "hwbill": "doc.text", "hwptok": "number", "hwpsec": "timer",
         "hwagent": "person.2", "hwprm": "text.bubble", "hwphr": "clock",

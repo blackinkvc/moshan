@@ -38,6 +38,46 @@ enum AppClass {
         if s.hasSuffix(".app") { s = String(s.dropLast(4)) }
         return s.trimmingCharacters(in: .whitespaces)
     }
+
+    /// 系统库里的键是 bundle id（`com.demonotes.desktop`），本机采样器写的是显示名
+    /// （`Demonotes`）。同一段时间被记成两个键，加起来就比前台合计还多 —— 所以
+    /// 读进来先统一成显示名，再按天去重。
+    static let bundleFix: [String: String] = [
+        "com.tencent.workbuddy.mac": "WorkBuddy",
+        "cn.trae.app": "TRAE",
+        "md.obsidian": "Obsidian",
+        "com.apple.Safari": "Safari",
+        "com.apple.Terminal": "Terminal",
+        "com.apple.finder": "访达",
+        "com.apple.dt.Xcode": "Xcode",
+        "com.tencent.xinWeChat": "微信",
+        "com.tencent.qq": "QQ",
+        "com.netease.uuremote": "UU 远程",
+        "com.kingsoft.wpsoffice.mac": "WPS Office",
+        "com.demonotes.desktop": "Demonotes",
+    ]
+
+    private static let vendorPrefix: Set<String> = ["com", "cn", "org", "net", "io",
+                                                    "md", "me", "dev", "cc", "co"]
+    private static let bundleTail: Set<String> = ["app", "mac", "desktop", "ios",
+                                                  "helper", "agent", "client"]
+
+    /// bundle id → 显示名。查不到就按「去掉厂商前缀和尾巴、首字母大写」猜一个：
+    /// `com.demonotes.desktop` → `Demonotes`。猜错了也只是名字难看，不影响时长。
+    static func display(_ raw: String) -> String {
+        let s = tidy(raw)
+        if let hit = bundleFix[s] { return hit }
+        // 不是 bundle id（有空格 / 没有点 / 全大写缩写）就别动它
+        guard s.contains("."), !s.contains(" ") else { return s }
+        var parts = s.split(separator: ".").map(String.init)
+        guard parts.count >= 2 else { return s }
+        while let last = parts.last, bundleTail.contains(last.lowercased()), parts.count > 1 {
+            parts.removeLast()
+        }
+        guard let last = parts.last, !last.isEmpty else { return s }
+        if vendorPrefix.contains(last.lowercased()) { return s }
+        return last.prefix(1).uppercased() + last.dropFirst()
+    }
 }
 
 /// 把「2026-12-03」折到那一周的周一，用来对齐 `/api/pulse` 的 `weeks[].w`
@@ -72,17 +112,22 @@ extension Hub {
     /// 把 `/api/workstat?apps=1` 的 rows 摊平成（天 × 应用）。
     /// 缺 `apps` 字段的行直接跳过 —— 那是 11-25 以前没有前台样本的日子。
     var appDays: [AppDay] {
-        var out: [AppDay] = []
+        // 同一个应用可能以两个键出现（bundle id + 显示名），秒数是同一段墙钟时间。
+        // 相加会凭空多出几小时（12-02 那天 Demonotes 被记了两遍），所以取 max 不取和。
+        var acc: [String: [String: Double]] = [:]
         for r in cjA(workstatRaw["rows"]) {
             let d = cjS(r, "d")
             guard !d.isEmpty else { continue }
             for (name, v) in cjD(r["apps"]) {
                 let secs = (v as? NSNumber)?.doubleValue ?? 0
-                let nm = AppClass.tidy(name)
-                if secs > 0, !AppClass.isNoise(nm) {
-                    out.append(AppDay(day: d, name: nm, secs: secs))
-                }
+                let nm = AppClass.display(name)
+                guard secs > 0, !AppClass.isNoise(nm) else { continue }
+                acc[d, default: [:]][nm] = max(acc[d]?[nm] ?? 0, secs)
             }
+        }
+        var out: [AppDay] = []
+        for (d, m) in acc {
+            for (nm, secs) in m { out.append(AppDay(day: d, name: nm, secs: secs)) }
         }
         return out
     }

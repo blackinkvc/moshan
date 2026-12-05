@@ -37,7 +37,7 @@ import re
 from pathlib import Path
 
 SKINS = ("classic", "g1", "g2", "g3")
-DEFAULT = {"skin": "classic", "accent": "#0a84ff", "bg": "auto", "v": 2}
+DEFAULT = {"skin": "classic", "accent": "#3b4252", "bg": "auto", "v": 2}
 
 # 预设强调色：都按「浅色底上做正文色」调过明度，直接能过 WCAG AA（4.5:1）。
 PRESETS = [
@@ -783,14 +783,19 @@ def _wall_block(cfg: dict) -> str:
 
 
 def _accent_block(accent_light: str, accent_dark: str) -> str:
-    """强调色只作用于三代新皮肤（classic 保留原靛紫，用户明确这么要求的）。
+    """强调色**九套皮肤共用**（含经典与五套材质皮肤）。
+
+    以前这里的两个选择器都排除了 classic，材质皮肤那边又各自钉死 `--pri`，
+    于是「改强调色」只有 g1/g2/g3 看得见。现在只按深浅分两条：
+    特异性 (0,2,0) 与 `:root[data-skin="mecha"]` 同档，而这段生成在皮肤规则之后，
+    同档后者胜 —— 材质皮肤的主色被盖掉，`--pri2` 仍归皮肤自己（琥珀 / 铜 / 符文青）。
 
     --pri-soft / --pri-line 用 color-mix 从 --pri 和 --card 现算，
-    这样同一份强调色在四套皮肤、明暗两态下都能自动贴合底色，
+    这样同一个强调色在九套皮肤、明暗两态下都能自动贴合底色，
     不用为每种组合手写一遍。"""
     return f"""
-/* ===================== 强调色（只作用于 g1/g2/g3） ===================== */
-:root:not([data-skin="classic"]):not([data-theme="dark"]){{
+/* ===================== 强调色（九套皮肤共用） ===================== */
+:root:not([data-theme="dark"]){{
   --pri:{accent_light};
   --pri-hi:color-mix(in srgb, var(--pri) 62%, #fff);
   --pri-solid:var(--pri);
@@ -798,7 +803,7 @@ def _accent_block(accent_light: str, accent_dark: str) -> str:
   --pri-line:color-mix(in srgb, var(--pri) 30%, var(--card));
   --sh-pri:0 6px 18px -8px color-mix(in srgb, var(--pri) 55%, transparent);
 }}
-:root:not([data-skin="classic"])[data-theme="dark"]{{
+:root[data-theme="dark"]{{
   --pri:{accent_dark};
   --pri-hi:color-mix(in srgb, var(--pri) 58%, #fff);
   --pri-solid:color-mix(in srgb, var(--pri) 82%, #000);

@@ -17,6 +17,8 @@ final class BoardArea: NSView {
     /// 顶栏那颗月亮/太阳：在深浅之间来回切
     var onToggleDark: (() -> Void)?
     var needsRender: (() -> Void)?
+    /// 右栏「本页卡片」单独重画一次（钉住状态变了，别为这个把整块板重建）
+    var onRailRefresh: (() -> Void)?
 
     // 第一行
     private let greet = tx("", size: 20, weight: .semibold)
@@ -248,6 +250,8 @@ final class BoardArea: NSView {
         // 手正拖着的时候别整片重建：卡片会被拆掉重搭，拖拽当场断掉。
         // 下一次刷新（60 秒轮询）会补上，比打断手强。
         if dragging { return }
+        hubRef = hub
+        storeRef = store
         greet.stringValue = Self.greeting()
         subLine.stringValue = "AI 项目 · 本机"
         dateLabel.stringValue = Self.dateFormatter.string(from: Date())
@@ -323,19 +327,68 @@ final class BoardArea: NSView {
             content.addArrangedSubview(grid)
             grid.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -36).isActive = true
         }
-        grid.apply(ids: cards, geoms: store.geoms(for: store.active), rows: rowsMap(store))
+        grid.apply(ids: cards, geoms: store.geoms(for: store.active),
+                   rows: rowsMap(store), pins: store.pins(of: store.active))
         // 重建之后调整模式可能还开着：纸和把手都要跟着回来
         grid.setEditing(adjusting)
     }
 
+    /// 增删 / 钉住之后只重排这一块网格（不整片重建工作台）：
+    /// 没了的 box 摘掉、新来的补上、几何与钉子一起带过去。
+    private func reflow(store: BoardStore) {
+        let cards = store.cards(of: store.active)
+        let live = Set(cards)
+        for (id, _) in grid.boxes where !live.contains(id) { grid.drop(id) }
+        for id in cards {
+            guard grid.boxes[id] == nil, let hub = hubRef else { continue }
+            grid.adopt(makeBox(id: id, hub: hub, store: store), id: id)
+        }
+        for id in cards { grid.boxes[id]?.pinned = store.isPinned(id, in: store.active) }
+        grid.apply(ids: cards, geoms: store.geoms(for: store.active),
+                   rows: rowsMap(store), pins: store.pins(of: store.active),
+                   animated: true)
+    }
+
+    /// 渲染时传进来的数据源：行数自适应（系统巡检卡跟着展开段长高）要用它。
+    /// 不在 init 里传 —— BoardArea 比 Hub 早建好，那时候还没有数据。
+    private weak var hubRef: Hub?
+    /// 板的数据源（render 时记下）——右栏那颗「钉住」要用它
+    private weak var storeRef: BoardStore?
+
+    /// 右栏也能钉：跟卡片右上角那颗走同一份逻辑，坐标由网格按当前 frame 反算
+    func togglePin(_ id: String) {
+        guard let store = storeRef else { return }
+        let board = store.active
+        if store.isPinned(id, in: board) {
+            store.unpin(id, in: board)
+            toast("已取消钉住，「\(CardCatalog.title(id))」恢复自动排位")
+        } else {
+            store.pin(id, at: grid.cell(of: id), in: board)
+            toast("已钉住，「\(CardCatalog.title(id))」的位置锁住了")
+        }
+        reflow(store: store)
+        onRailRefresh?()
+    }
+
     private func rowsMap(_ store: BoardStore) -> [String: Int] {
         var out: [String: Int] = [:]
-        for id in store.cards(of: store.active) { out[id] = store.rows(id, in: store.active) }
+        for id in store.cards(of: store.active) {
+            var r = store.rows(id, in: store.active)
+            // 系统巡检的高度跟着**内容和展开的那几段**走：网页版那张卡正文是滚动区，
+            // 原生不滚 —— 固定高度只有两种下场：折叠时底下空一大块，展开时把
+            // 「去重 / 磁盘」和「使用报告」切在卡外。用户自己拖过的高度（存档里有值）
+            // 一律不动，那是他定的。
+            if id == "ops", !store.hasSize(id, in: store.active), let hub = hubRef {
+                r = hub.opsRows
+            }
+            out[id] = r
+        }
         return out
     }
 
     private func makeBox(id: String, hub: Hub, store: BoardStore) -> CardBox {
-        let box = CardBox(card: makeCard(id: id, hub: hub))
+        let card = makeCard(id: id, hub: hub)
+        let box = CardBox(card: card)
 
         box.onResizeBegan = { [weak self] _ in
             // 一上手就把导轨线淡进来（网页版 body.rszing）
@@ -367,12 +420,42 @@ final class BoardArea: NSView {
             // 不走 onChange 重建 —— 那样整片卡片会被拆掉重搭，看着闪
             let s2 = self.grid.snap(pxW: w, pxH: h)
             store.setGeom(id, w: s2.w, rows: s2.rows, in: store.active)
+            // 钉住的卡改了大小：位置跟着它现在待的那一格走，否则会被弹回旧坐标
+            if store.isPinned(id, in: store.active) {
+                store.movePin(id, to: self.grid.cell(of: id), in: store.active)
+            }
             self.grid.apply(ids: store.cards(of: store.active),
                             geoms: store.geoms(for: store.active),
                             rows: self.rowsMap(store),
+                            pins: store.pins(of: store.active),
                             animated: true)
         }
         box.setAdjusting(adjusting)
+        box.pinned = store.isPinned(id, in: store.active)
+        // 钉住 / 删除：编辑态里直接长在卡片右上角（网页版那排 card-tools 的位置）。
+        // 都只本地重排一次，不走 onChange 整片重建 —— 删一张卡让整板闪一下太扎眼。
+        box.onPin = { [weak self, weak store] in
+            guard let self, let store else { return }
+            let board = store.active
+            if store.isPinned(id, in: board) {
+                store.unpin(id, in: board)
+                self.toast("已取消钉住，「\(CardCatalog.title(id))」恢复自动排位")
+            } else {
+                store.pin(id, at: self.grid.cell(of: id), in: board)
+                self.toast("已钉住，「\(CardCatalog.title(id))」的位置锁住了")
+            }
+            self.reflow(store: store)
+            self.onRailRefresh?()
+        }
+        box.onDelete = { [weak self, weak store] in
+            guard let self, let store else { return }
+            let board = store.active
+            let name = CardCatalog.title(id)
+            store.remove(id, from: board)
+            self.toast("已从本页拿掉「\(name)」，右栏能加回来")
+            self.reflow(store: store)
+            self.onRailRefresh?()
+        }
         attachCardMenu(box, id: id, store: store)
         return box
     }
@@ -407,6 +490,10 @@ final class BoardArea: NSView {
         pluginMode = on
         row2View.isHidden = on
         addTile?.isHidden = on
+        // 卡片区收起来：插件页那一层现在是**透明**的（要露出主窗最底下的壁纸），
+        // 底下这排工作台卡片不藏起来就会从缝里透出来 —— 两层卡片叠在一起。
+        // 顶栏（问候 / 日期 / 那排图标）照旧留着，它是常驻的。
+        scroll.isHidden = on
         if on && adjusting { toggleAdjust() }
         sizeTile?.toolTip = on ? "调整这一页的卡片大小（拖四边四角）"
                                : "调整卡片大小（拖动卡片右下角）"
@@ -444,6 +531,47 @@ final class BoardArea: NSView {
         } else {
             darkTile?.setSymbol(d ? "sun.max" : "moon", tip: d ? "切到浅色" : "切到深色")
         }
+    }
+
+    /// 自测用：钉住本页第二张卡，再把第一张拿掉 ——
+    /// 验「别的卡怎么动，钉住的那张都待在原格」。
+    func selfTestPinDemo() {
+        guard let store = storeRef else { return }
+        let cards = store.cards(of: store.active)
+        guard cards.count > 1 else { return }
+        // 钉**第二张**、删第一张：钉子要是没生效，第二张会挤到第一列来 ——
+        // 一眼就能看出来。
+        store.pin(cards[1], at: grid.cell(of: cards[1]), in: store.active)
+        store.remove(cards[0], from: store.active)
+        reflow(store: store)
+        onRailRefresh?()
+    }
+
+    /// 自测用：把钉住演示改坏的板还原 —— 清钉子、把被删的两张加回来、
+    /// 按原来的二十张顺序排好。（自测会往存档里写东西，跑完必须还原。）
+    func selfTestRestoreBoard() {
+        guard let store = storeRef else { return }
+        let board = store.active
+        for c in store.cards(of: board) { store.unpin(c, in: board) }
+        let want = ["pocketwork", "moon", "hostwork", "brief", "aiplan", "flowlog",
+                    "transfer", "todo", "event", "diary", "ledger", "memo",
+                    "collect", "read", "ops", "svcgrid", "trends", "media",
+                    "llmcost", "apps"]
+        for id in want where !store.cards(of: board).contains(id) {
+            store.add(id, to: board)
+        }
+        for (i, id) in want.enumerated() {
+            let cur = store.cards(of: board)
+            guard let at = cur.firstIndex(of: id), at != i else { continue }
+            store.move(id, by: i - at, in: board)
+        }
+        reflow(store: store)
+        onRailRefresh?()
+    }
+
+    /// 自测用：进调整模式（已是就不动）
+    func selfTestAdjustOn() {
+        if !adjusting { toggleAdjust() }
     }
 
     /// 自测用：滚到指定位置。截图只能拿到可见部分，要看下面的卡就得先滚过去。
@@ -576,6 +704,7 @@ final class BoardArea: NSView {
                 self?.grid.apply(ids: store.cards(of: board),
                                  geoms: store.geoms(for: board),
                                  rows: (self?.rowsMap(store) ?? [:]),
+                                 pins: store.pins(of: board),
                                  animated: true)
             }
         }

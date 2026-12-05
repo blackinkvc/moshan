@@ -508,7 +508,8 @@ fn self_exe() -> String {
 // ------------------------------------------------------------------ screen
 
 /// `screen(days)`：系统屏幕使用时间。
-pub fn screen(root: &Path, days_in: i64) -> Value {
+/// 系统库那一路（不含归档）。归档定时器复用它，避免自己读自己写。
+fn from_system(root: &Path, days_in: i64) -> Value {
     let db = kc_db();
     if !db.exists() {
         return from_samples(root, days_in);
@@ -725,6 +726,213 @@ pub fn screen(root: &Path, days_in: i64) -> Value {
     Value::Object(out)
 }
 
+// ------------------------------------------------------------------ 长期归档
+//
+// 系统 `knowledgeC.db` 的 `/app/usage` 只留最近四周（Apple 自己滚动清理）。
+// 所以「非AI / 全部」两档只要窗口开到九周以上，前面就是空的 —— 除非每天
+// 把当天的账抄一份出来。
+//
+// 抄什么：**天 × 应用秒数**（区间已在 from_system 里 union 过），不是整库副本。
+//   整库一份 5–8MB、天天一份，一年几个 G；折成「天 × 应用秒数」一天十来条，
+//   一年 200KB 上下。
+// 怎么存：一个月一个文件 `10-系统记录/前台账/2026-12.json`，
+//   `{"v":1,"month":"2026-12","days":{"2026-12-03":{"total":64260,"apps":{...}}}}`
+//   单文件整写（先写 .tmp 再 rename），因为一天里当天那条会被刷新好几次；
+//   按天一个文件也能做，但 365 个小文件翻起来更烦，且并发写不好收。
+// 幂等：同一天重复归档只是覆盖同一条，不会翻倍。
+
+const ARCHIVE_KEEP_MONTHS: i64 = 14;
+
+pub fn archive_dir(root: &Path) -> PathBuf {
+    root.join("10-系统记录").join("前台账")
+}
+
+fn month_of(day: &str) -> String {
+    day.chars().take(7).collect()
+}
+
+fn read_json(p: &Path) -> Option<Value> {
+    let b = std::fs::read(p).ok()?;
+    loads(&String::from_utf8_lossy(&b))
+}
+
+/// 原子写：同目录 .tmp + rename。中途挂掉只会留下一个 .tmp，原文件仍是上一版。
+fn write_json(p: &Path, v: &Value) -> bool {
+    let tmp = p.with_extension("json.tmp");
+    let body = match dumps_spaced(v) {
+        s if !s.is_empty() => s,
+        _ => return false,
+    };
+    if std::fs::write(&tmp, body.as_bytes()).is_err() {
+        return false;
+    }
+    std::fs::rename(&tmp, p).is_ok()
+}
+
+/// 把系统库里现在能看到的每一天抄进当月归档。由采样线程每小时调一次。
+/// 返回写入/更新的天数，方便日志里看一眼。
+pub fn archive_now(root: &Path) -> usize {
+    let v = from_system(root, 40);
+    if v.get("ok").and_then(|x| x.as_bool()) != Some(true) {
+        return 0;
+    }
+    let Some(days) = v.get("days").and_then(|x| x.as_object()) else {
+        return 0;
+    };
+    let dir = archive_dir(root);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return 0;
+    }
+    // 先按月分组，一个月的文件只读一次、写一次
+    let mut by_month: std::collections::BTreeMap<String, Vec<(String, Value)>> =
+        std::collections::BTreeMap::new();
+    for (d, rec) in days {
+        let total = crate::hostwork::util::py_double(rec.get("total").unwrap_or(&Value::Null));
+        if total < 1.0 {
+            continue;   // 那天没有任何前台记录，别存空壳
+        }
+        by_month.entry(month_of(d)).or_default().push((d.clone(), rec.clone()));
+    }
+    let mut touched = 0usize;
+    for (m, fresh) in by_month {
+        let p = dir.join(format!("{m}.json"));
+        let mut doc = read_json(&p).unwrap_or_else(|| {
+            json!({"v": 1, "month": m.clone(), "days": {}})
+        });
+        if !doc.get("days").map(|x| x.is_object()).unwrap_or(false) {
+            doc["days"] = json!({});
+        }
+        let days_obj = doc.get_mut("days").and_then(|x| x.as_object_mut());
+        let Some(days_obj) = days_obj else { continue };
+        let mut changed = false;
+        for (d, rec) in fresh {
+            if days_obj.get(&d) != Some(&rec) {
+                days_obj.insert(d, rec);
+                changed = true;
+            }
+        }
+        if changed {
+            doc["updated"] = json!(day_of(now_secs()));
+            if write_json(&p, &doc) {
+                touched += 1;
+            }
+        }
+    }
+    prune_archive(&dir);
+    touched
+}
+
+/// 只留最近 14 个月 —— 再往前的账这两张卡也不会画（窗口最大 26 周）。
+fn prune_archive(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut months: Vec<(String, PathBuf)> = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = p.file_stem().and_then(|x| x.to_str()) else { continue };
+        // 只认 YYYY-MM，别把 .json.tmp 或者别的文件当月份
+        if stem.len() == 7 && stem.as_bytes()[4] == b'-' {
+            months.push((stem.to_string(), p));
+        }
+    }
+    if months.len() as i64 <= ARCHIVE_KEEP_MONTHS {
+        return;
+    }
+    months.sort();
+    let cut = months.len() as i64 - ARCHIVE_KEEP_MONTHS;
+    for (_, p) in months.into_iter().take(cut as usize) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// 把归档里系统库已经没有的日子补进 `screen()` 的结果。
+/// 系统库覆盖的日子一律以系统库为准（归档是它的回声，但可能还没抄到最新）。
+fn merge_archive(root: &Path, out: &mut Value, days_in: i64) {
+    let dir = archive_dir(root);
+    if !dir.exists() {
+        return;
+    }
+    let today = day_of(now_secs());
+    let from = day_of(now_secs() - days_in.max(1) as f64 * 86400.0);
+    let mut added = 0usize;
+    let mut earliest = String::new();
+    let mut months: Vec<String> = Vec::new();
+    let mut cur = month_of(&from);
+    loop {
+        months.push(cur.clone());
+        if cur >= month_of(&today) {
+            break;
+        }
+        // 下一个自然月
+        let y: i32 = cur[..4].parse().unwrap_or(2026);
+        let m: i32 = cur[5..7].parse().unwrap_or(1);
+        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+        cur = format!("{ny:04}-{nm:02}");
+        if months.len() > 24 {
+            break;
+        }
+    }
+    for m in months {
+        let p = dir.join(format!("{m}.json"));
+        let Some(doc) = read_json(&p) else { continue };
+        let Some(days) = doc.get("days").and_then(|x| x.as_object()) else { continue };
+        for (d, rec) in days {
+            if d.as_str() < from.as_str() || d.as_str() > today.as_str() {
+                continue;
+            }
+            let occupied = out
+                .get("days")
+                .and_then(|x| x.as_object())
+                .map(|o| o.contains_key(d))
+                .unwrap_or(false);
+            if occupied {
+                continue;
+            }
+            if let Some(o) = out.get_mut("days").and_then(|x| x.as_object_mut()) {
+                o.insert(d.clone(), rec.clone());
+                added += 1;
+                if earliest.is_empty() || d < &earliest {
+                    earliest = d.clone();
+                }
+            }
+        }
+    }
+    if added == 0 {
+        return;
+    }
+    if let Some(n) = out.get_mut("n_days").and_then(|x| x.as_i64().map(|v| v)) {
+        out["n_days"] = json!(n + added as i64);
+    }
+    if !earliest.is_empty() {
+        let old = out
+            .get("span")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.first())
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let new_from = if old.is_empty() || earliest < old { earliest } else { old };
+        let to = out
+            .get("span")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.get(1))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        out["span"] = json!([new_from, to]);
+    }
+    out["archived"] = json!(added);
+}
+
+/// 取数入口：系统库 + 归档。归档只补系统库没有的日子。
+pub fn screen(root: &Path, days_in: i64) -> Value {
+    let mut v = from_system(root, days_in);
+    merge_archive(root, &mut v, days_in);
+    v
+}
+
 // ------------------------------------------------------------------ 前台采样
 
 static SAMPLER: OnceLock<()> = OnceLock::new();
@@ -738,6 +946,14 @@ pub fn start_sampler(root: &Path) {
             loop {
                 let _ = sample_once(&root);
                 n += 1;
+                // 起来两分钟先抄一次今天的账（系统库只留四周，别等服务跑满一小时），
+                // 之后每小时一次：抄的是「天 × 应用秒数」，一次几十毫秒。
+                if n == 1 || n % 60 == 0 {
+                    let wrote = archive_now(&root);
+                    if wrote > 0 {
+                        eprintln!("[moshan-rs] 前台账已归档：{wrote} 个月份文件有更新");
+                    }
+                }
                 if n % 720 == 0 {
                     prune_samples(&root);
                 }

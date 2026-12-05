@@ -124,10 +124,15 @@ final class MChip: NSControl {
     var on: Bool = false { didSet { needsDisplay = true } }
     var onTap: ((String) -> Void)?
 
-    init(key: String, label: String, on: Bool) {
+    /// 身份色小点：客户端 / agent / 模型这一层「谁」的色（见 `Who`）。
+    /// nil = 这颗芯片讲的不是某个人（「全部」「表格」这种档位），不画点。
+    var dot: NSColor? { didSet { needsDisplay = true } }
+
+    init(key: String, label: String, on: Bool, dot: NSColor? = nil) {
         self.key = key
         self.label = label
         self.on = on
+        self.dot = dot
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.required, for: .horizontal)
@@ -142,7 +147,8 @@ final class MChip: NSControl {
 
     override var intrinsicContentSize: NSSize {
         let s = (label as NSString).size(withAttributes: attrs)
-        return NSSize(width: ceil(s.width) + 15, height: 19)
+        // 有点就多给 8pt（点 + 间距），否则芯片左右内边距会不对称
+        return NSSize(width: ceil(s.width) + 15 + (dot == nil ? 0 : 8), height: 19)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -159,7 +165,14 @@ final class MChip: NSControl {
             p.fill()
         }
         let s = (label as NSString).size(withAttributes: attrs)
-        (label as NSString).draw(at: NSPoint(x: (bounds.width - s.width) / 2,
+        let dx: CGFloat = dot == nil ? 0 : 8
+        let x0 = (bounds.width - s.width - dx) / 2
+        if let dot {
+            dot.setFill()
+            NSBezierPath(ovalIn: NSRect(x: x0, y: (bounds.height - 6) / 2,
+                                        width: 6, height: 6)).fill()
+        }
+        (label as NSString).draw(at: NSPoint(x: x0 + dx,
                                              y: (bounds.height - s.height) / 2),
                                  withAttributes: attrs)
     }
@@ -168,19 +181,31 @@ final class MChip: NSControl {
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
 
-/// 一排单选芯片
+/// 一排单选芯片。
+///
+/// 溢出处理：芯片按内容拿宽度，外面的卡片窄了就**裁掉右边的尾巴**，绝不越出卡片。
+/// 原来是把 NSStackView 四边钉在本视图上：一旦内容比容器宽，Auto Layout 只能
+/// 丢掉其中一条约束，整排就朝左栽出去 —— 窄卡里「全部 / WorkBuddy / TRAE」
+/// 会跑到卡片外面，看着像渲染坏了（2026-12-04 在 Agent 监控那张小卡上撞见）。
 @MainActor
 final class MChips: NSView {
     private var chips: [MChip] = []
+    private var row: NSStackView!
     var onPick: ((String) -> Void)?
+    /// false = 只做展示（卡片里的统计行）：点一下不改高亮，免得「亮了却没换内容」。
+    var interactive = true
     private(set) var current: String
 
-    init(items: [(String, String)], current: String) {
+    /// `dots` 只给「这一档讲的是谁」的芯片（客户端 / agent / 模型）：
+    /// key → 身份色。档位类芯片（全部 / 表格 / 7 天）不在里面，就不画点。
+    init(items: [(String, String)], current: String, dots: [String: NSColor] = [:]) {
         self.current = current
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let row = NSStackView(views: items.map { it -> NSView in
-            let c = MChip(key: it.0, label: it.1, on: it.0 == current)
+        wantsLayer = true
+        layer?.masksToBounds = true          // 裁掉溢出，别画到卡片外面
+        row = NSStackView(views: items.map { it -> NSView in
+            let c = MChip(key: it.0, label: it.1, on: it.0 == current, dot: dots[it.0])
             c.onTap = { [weak self] k in self?.pick(k) }
             chips.append(c)
             return c
@@ -191,16 +216,53 @@ final class MChips: NSView {
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor),
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
     required init?(coder: NSCoder) { fatalError("no nib") }
 
+    override var intrinsicContentSize: NSSize {
+        let h = chips.map { $0.intrinsicContentSize.height }.max() ?? 19
+        let w = chips.reduce(CGFloat(0)) { $0 + $1.intrinsicContentSize.width }
+            + row.spacing * CGFloat(max(0, chips.count - 1))
+        return NSSize(width: ceil(w), height: h)
+    }
+
+    /// 放不下就**整颗不画**，别切半颗。
+    ///
+    /// 裁切（`masksToBounds`）能挡住溢出，但挡不住「半颗芯片」：窄卡里会露出
+    /// 一个只有圆点、字被切掉的残片，比直接不显示更像坏了。
+    /// 所以按可用宽度一颗一颗摆，摆不下的隐藏；**选中的那颗永远优先**——
+    /// 万一它本来放不下，就从它开始重新摆一串（跳过前面那几颗）。
+    override func layout() {
+        super.layout()
+        guard !chips.isEmpty else { return }
+        let gap = row.spacing
+        func widths() -> [CGFloat] { chips.map { $0.intrinsicContentSize.width } }
+        let w = widths()
+        func visible(from start: Int) -> [Bool] {
+            var vis = [Bool](repeating: false, count: chips.count)
+            var x: CGFloat = 0
+            for i in start..<chips.count {
+                let need = (x > 0 ? gap : 0) + w[i]
+                guard x + need <= bounds.width + 0.5 else { break }
+                vis[i] = true
+                x += need
+            }
+            return vis
+        }
+        var vis = visible(from: 0)
+        if let si = chips.firstIndex(where: { $0.key == current }), !vis[si] {
+            vis = visible(from: si)
+        }
+        for (i, c) in chips.enumerated() where c.isHidden == vis[i] {
+            c.isHidden = !vis[i]          // 只在真的要对调时才写，免得 isHidden 反复触发布局
+        }
+    }
+
     func pick(_ k: String) {
-        guard k != current else { return }
+        guard interactive, k != current else { return }
         current = k
         for c in chips { c.on = (c.key == k) }
         onPick?(k)
@@ -297,8 +359,10 @@ protocol CardFitHost: AnyObject {
     func ensureFit(_ card: NSView)
 }
 
+/// 内部可见：`mSwitchCard` 之外的卡（机器规格那种卡底要切档、自己管 paint 的）
+/// 也得在换档后把卡撑高，不能只让 CardKit 自己用。
 @MainActor
-private func requestFit(_ v: NSView) {
+func requestFit(_ v: NSView) {
     var p: NSView? = v
     while let cur = p {
         if let h = cur as? CardFitHost {

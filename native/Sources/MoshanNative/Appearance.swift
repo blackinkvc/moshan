@@ -48,7 +48,7 @@ final class Appearance {
 
     /// 服务端没连上时也要能显示清单 —— 这四项在 `appearance.py` 里是常量，抄一份兜底
     static let fallbackSkins = [
-        SkinInfo(id: "classic", name: "经典", note: "工作台原本的靛紫 + 中性 slate"),
+        SkinInfo(id: "classic", name: "经典", note: "中性 slate 底 + 细描边卡；主色跟强调色"),
         SkinInfo(id: "g1", name: "拟物", note: "Aqua / iOS 6：亚麻底、斜面高光、小圆角"),
         SkinInfo(id: "g2", name: "扁平毛玻璃", note: "iOS 7–18：色块 + vibrancy，密度最高"),
         SkinInfo(id: "g3", name: "液态玻璃", note: "iOS 26：镜面白边、大圆角、字重更粗"),
@@ -67,7 +67,7 @@ final class Appearance {
         AccentPreset(name: "琥珀", hex: "#a86a04"),
         AccentPreset(name: "朱红", hex: "#cf3a3a"),
         AccentPreset(name: "玫红", hex: "#cc2e76"),
-        AccentPreset(name: "石墨", hex: "#3b4252")
+        AccentPreset(name: "石墨（默认）", hex: "#3b4252")
     ]
 
     static let fallbackBgs = [
@@ -95,7 +95,8 @@ final class Appearance {
     var onChange: (() -> Void)?
 
     var skin: String { data.skin ?? "classic" }
-    var accent: String { data.accent ?? "#4f46e5" }
+    /// 没存过就用石墨灰（跟服务端 `DEFAULT_ACCENT` 同一个值）
+    var accent: String { data.accent ?? "#3b4252" }
     var bg: String { data.bg ?? "auto" }
     var glass: GlassParams { data.glass ?? GlassParams() }
     var skins: [SkinInfo] { (data.skins?.isEmpty == false) ? data.skins! : Self.fallbackSkins }

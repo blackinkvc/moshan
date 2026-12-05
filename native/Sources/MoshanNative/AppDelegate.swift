@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var tray: Tray!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Lifecycle.note("app_open")        // 启停账：桌面壳打开（跟服务的 boot 分开记）
         Self.applyStoredAppearance()      // 先把外观定下来，第一帧就是对的
         // 预设壁纸随包发：换台机器装完，运行目录里没有那 17 张图，设置里就是一排空格子。
         // 这儿把缺的补齐（已有的不动），服务端起没起都不影响 —— 它按需读文件。
@@ -131,7 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 好让外面的合成鼠标去真实地拖一把（自测那套会自己退，拖不动）
         if ProcessInfo.processInfo.environment["MOSHAN_ADJUST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.main.selfTestAdjust()
+                // 连右栏的编辑态一起进：光进板的调整模式，右栏那两行
+                // 「钉住 / 删除」还是看不见，截不到。
+                self?.main.selfTestAdjustMode()
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
                 try? self?.main.selfTestReport().write(toFile: "/tmp/handles-rects.txt", atomically: true, encoding: .utf8)
@@ -231,6 +234,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 7.6) { NSApp.terminate(nil) }
         }
 
+        // Agent 工具面板自测：`MOSHAN_TOOLSHOT=/tmp/x.png MOSHAN_TOOLSPANE=config`
+        // （config / imp / connect / log）—— 打开那一档，等数据回来截一张再退出。
+        if let path = ProcessInfo.processInfo.environment["MOSHAN_TOOLSHOT"], !path.isEmpty {
+            let raw = ProcessInfo.processInfo.environment["MOSHAN_TOOLSPANE"] ?? "config"
+            let pane = AgentToolsWindow.Pane(rawValue: raw) ?? .config
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                AgentToolsWindow.shared.show(pane)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { [weak self] in
+                if let w = AgentToolsWindow.shared.debugWindow {
+                    NSLog("TOOLS frame=%@ content=%@", NSStringFromRect(w.frame),
+                          NSStringFromRect(w.contentView?.bounds ?? .zero))
+                }
+                self?.snap(AgentToolsWindow.shared.debugWindow, path)
+                NSApp.terminate(nil)
+            }
+        }
+
         // 左栏收起（64px 图标条）自测：收起 → 截图 → 展开 → 截图 → 退出
         if ProcessInfo.processInfo.environment["MOSHAN_SIDEFOLD"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
@@ -279,6 +300,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let delay: Double = ProcessInfo.processInfo.environment["MOSHAN_INHUB"] != nil ? 9.0 : 3.4
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.main.selfTestScroll(to: CGFloat(y))
+            }
+        }
+
+        // 自测：卡内跳转（`MOSHAN_JUMP=hwproc`）—— 模拟点「进程榜 ↗」，
+        // 验「通知 → 页面滚到那张卡」。合成鼠标在这台机器上发不出事件。
+        if let j = ProcessInfo.processInfo.environment["MOSHAN_JUMP"], !j.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 11.0) {
+                NotificationCenter.default.post(name: .moshanJumpCard, object: j)
             }
         }
 
@@ -340,6 +369,83 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        // 逐卡导出：`MOSHAN_CARDSHOT=<dir>` 把当前这页的每张卡片各自画成 PNG，
+        // 附一份 index.json（顺序 / 标题 / 尺寸）。
+        // 比「滚动 + 抓整窗」可靠：滚动区外的卡也在视图树里，一次就能全导出来，
+        // 不用为了看下半页反复重启（一次启动 25 秒，页面上十张卡能耗掉十分钟）。
+        if let dir = ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT"], !dir.isEmpty {
+            // 导出前把窗口固定到一个宽度：卡片宽度是**跟着窗口走**的，两次导出窗口
+            // 不一样，评审台上「宽 93%」和「宽 68%」就全是噪声（2026-12-04 实测
+            // 同一条命令一次出 418、一次出 305）。宁可固定成偏宽的尺寸，别让
+            // 「这次为什么变窄了」变成每轮都要解释的问题。
+            if let w = self.window ?? NSApp.windows.first {
+                let vis = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
+                // `MOSHAN_CARDSHOT_W=1240` 可以钉死窗宽 —— 评审台要跟网页版 448 宽并排比，
+                // 卡宽得先稳住（1620 的窗出来是 551 宽，比网页版宽出一大截）。
+                let forcedW = Double(ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT_W"] ?? "") ?? 0
+                let wide = forcedW > 300 ? forcedW : min(1620, vis.width - 40)
+                let tall = min(900, vis.height - 40)
+                w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y,
+                                  width: wide, height: tall), display: true)
+            }
+            let d = Double(ProcessInfo.processInfo.environment["MOSHAN_CARDSHOT_DELAY"] ?? "") ?? 22.0
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in
+                self?.dumpCards(to: dir)
+                NSApp.terminate(nil)
+            }
+        }
+
+        // 触发文件版的逐卡导出（2026-12-04）：沙箱里用 `open -g` 起 App 时
+        // **环境变量传不进去** —— `open --env` 和 Info.plist 的 LSEnvironment 都被系统挡了，
+        // 直接跑二进制又会被沙箱按进程组收掉。所以留一个文件口子：启动前写
+        // `/tmp/moshan-cardshot`（第一行 = 输出目录，第二行 = 等几秒，缺省 18），
+        // 这里用「跑主循环等一会儿」代替 asyncAfter（那种时钟在被挂起的进程里不走），
+        // 导出完直接退出。没有这个文件时一条都不执行，正常启动不受影响。
+        if let raw = Self.probeText("moshan-cardshot") {
+            let parts = raw.split(separator: "\n").map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }.filter { !$0.isEmpty }
+            let dir = parts.first ?? ""
+            if !dir.isEmpty {
+                Hub.log("触发文件导出：\(dir)")
+                if let w = self.window ?? NSApp.windows.first {
+                    let vis = (w.screen ?? NSScreen.main)?.visibleFrame ?? w.frame
+                    let wide = min(1240, vis.width - 40)
+                    w.setFrame(NSRect(x: w.frame.origin.x, y: w.frame.origin.y,
+                                      width: wide, height: min(900, vis.height - 40)),
+                               display: true)
+                }
+                // 第三行（可选）= 先切到哪个插件页（inspect / hostwork / devices）：
+                // 插件页的卡不在板上，不切过去 `dumpCards` 一张也扫不到。
+                if parts.count > 2 { self.main.selfTestPage(parts[2]) }
+                // 第四行（可选）= 直接进某档视图（table / flow / who / tasks / smart）：
+                // 逐档截图用，跟 MOSHAN_HWV 一个意思，只是探针这条路才拿得到。
+                if parts.count > 3 { Hub.hwView = parts[3] }
+                // 第五行（可选）= "adjust" / "pindemo"：
+                //   adjust  —— 进工作台调整模式（卡片右上角那两颗「钉住 / 删除」
+                //              只有这时候才在），最后多截一张整窗图；
+                //   pindemo —— 再钉住第二张、删掉第一张，验钉子吃不吃得住位置。
+                let mode5 = parts.count > 4 ? parts[4] : ""
+                let wantAdjust = mode5 == "adjust" || mode5 == "pindemo"
+                let pinDemo = mode5 == "pindemo"
+                let wait = Double(parts.count > 1 ? parts[1] : "") ?? 18
+                let end = Date().addingTimeInterval(wait)
+                while Date() < end {
+                    _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.2))
+                }
+                if wantAdjust { self.main.selfTestAdjustMode() }
+                if pinDemo { self.main.selfTestPinDemo() }
+                if mode5 == "restore" { self.main.selfTestRestoreBoard() }
+                dumpCards(to: dir)
+                // 第五行给了东西就顺带截一张整窗（"shot" 只截窗，不进编辑态）
+                if parts.count > 4 {
+                    self.snap(self.window, dir + "/window.png")
+                }
+                try? FileManager.default.removeItem(atPath: "/tmp/moshan-cardshot")
+                exit(0)
+            }
+        }
+
         if ProcessInfo.processInfo.environment["MOSHAN_SHOT"] != nil {
             // 截晚了不行（卡片还没来），截早了也不行（加载中）。给个可调的延迟。
             let d = Double(ProcessInfo.processInfo.environment["MOSHAN_SHOT_DELAY"] ?? "") ?? 5.0
@@ -391,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
-                self.main.selfTestAdjust()
+                self.main.selfTestAdjustMode()
                 // 把手平时是隐身的（照网页版，悬停才浮出来），自测时手动点亮，
                 // 否则截出来一片干净，看不出四边四角长什么样。
                 // 时序上必须等 toggleAdjust 里那一下「闪一下」收完（0.6 + 0.35），
@@ -448,6 +554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        Lifecycle.note("app_close")
         sender.orderOut(nil)
         return false
     }
@@ -459,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// ⌘Q：服务留着（手机那端还要用），退出前只记一行。
     func applicationWillTerminate(_ notification: Notification) {
+        Lifecycle.note("app_close")       // 启停账：桌面壳关闭（服务不跟着关，那是另一笔）
         Hub.log("退出本体：服务保持 \(host.state.short)")
     }
 
@@ -521,6 +629,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showWindow() {
+        // 关掉窗口只是藏起来（App 还在托盘），再点开是同一件事的两半 ——
+        // 用户看到的「打开 / 关闭」就是这两下，所以也记进启停账。
+        Lifecycle.note("app_open")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
@@ -551,6 +662,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// 自测用：把某个窗口的内容渲染成 PNG。
     /// 用 `cacheDisplay(in:to:)` 让视图**自己画自己**，完全不碰 CGWindowList / ScreenCaptureKit ——
     /// 那些是「抓屏」API，要屏幕录制权限；墨山不申请这个权限，一行都不调。
+    /// 逐卡导出（自测口子）。只认「够大的最外层 PanelView」，嵌套的小盒子
+    /// （图标底托、药丸）不算卡 —— 判据是宽 ≥ 220 且高 ≥ 110，并且它上面
+    /// 没有另一个同样够大的 PanelView。
+    private func dumpCards(to dir: String) {
+        guard let root = window?.contentView else { return }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+
+        /// 插件页是**叠**在工作台上的一层，工作台那 17 张卡还在视图树里没被拆掉。
+        /// 不先缩到当前页，导出会得到「这一页的卡 + 工作台的卡」两份混在一起。
+        func topPage(_ v: NSView) -> PluginPage? {
+            if let p = v as? PluginPage, !p.isHidden, p.frame.width > 200 { return p }
+            for s in v.subviews.reversed() {
+                if let f = topPage(s) { return f }
+            }
+            return nil
+        }
+        let scope: NSView = topPage(root) ?? root
+
+        func firstText(_ v: NSView) -> String? {
+            if let f = v as? NSTextField {
+                let s = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !s.isEmpty { return s }
+            }
+            for s in v.subviews { if let t = firstText(s) { return t } }
+            return nil
+        }
+        func big(_ v: NSView) -> Bool {
+            v.bounds.width >= 220 && v.bounds.height >= 110
+        }
+
+        var found: [(v: PanelView, title: String, f: NSRect)] = []
+        func walk(_ v: NSView) {
+            if let p = v as? PanelView, big(p) {
+                var par = p.superview
+                while let q = par {
+                    if let pp = q as? PanelView, big(pp) { return }   // 嵌套在另一张卡里
+                    par = q.superview
+                }
+                // frame 换算到窗口坐标，用来还原「先上后下、先左后右」的阅读顺序
+                let inWin = p.convert(p.bounds, to: nil)
+                found.append((p, firstText(p) ?? "?", inWin))
+                return
+            }
+            for s in v.subviews { walk(s) }
+        }
+        walk(scope)
+        found.sort { a, b in
+            if abs(a.f.minY - b.f.minY) > 8 { return a.f.minY < b.f.minY }
+            return a.f.minX < b.f.minX
+        }
+
+        let page = ProcessInfo.processInfo.environment["MOSHAN_INHUB"] ?? "board"
+        // 直启的窗口没上过屏，backingScaleFactor 是 1 —— 导出的图放进对比页里
+        // 会比网页版截图糊一半。自己按 2 倍光栅化一遍。
+        let scale: CGFloat = 2
+        var idx: [[String: Any]] = []
+        for (i, it) in found.enumerated() {
+            let r = it.v.bounds
+            guard r.width > 1, r.height > 1 else { continue }
+            let pxW = Int(r.width * scale), pxH = Int(r.height * scale)
+            guard let hi = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                            pixelsWide: pxW, pixelsHigh: pxH,
+                                            bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false,
+                                            colorSpaceName: .deviceRGB,
+                                            bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+            hi.size = r.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: hi)
+            NSGraphicsContext.current?.cgContext.scaleBy(x: scale, y: scale)
+            // 卡片底下垫一层页面色：毛玻璃卡本身是半透明的，直接导会得到
+            // 一张「透明的图」，放进对比页里字会跟背景糊在一起。
+            T.page.setFill()
+            NSRect(origin: .zero, size: r.size).fill()
+            it.v.cacheDisplay(in: r, to: hi)
+            NSGraphicsContext.restoreGraphicsState()
+            guard let png = hi.representation(using: .png, properties: [:]) else { continue }
+            let name = String(format: "%02d_%@.png", i, Self.slug(it.title))
+            try? png.write(to: URL(fileURLWithPath: dir + "/" + name))
+            idx.append([
+                "i": i, "file": name, "title": it.title,
+                "id": it.v.identifier?.rawValue ?? "",
+                "w": Int(r.width.rounded()), "h": Int(r.height.rounded()),
+            ])
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: ["page": page, "cards": idx],
+                                                  options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: dir + "/index.json"))
+        }
+        Hub.log("逐卡导出：\(found.count) 张 → \(dir)")
+    }
+
+    nonisolated private static func slug(_ s: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:*?\"<>| \n\t")
+        return s.components(separatedBy: bad).joined(separator: "-").prefix(24).description
+    }
+
+    /// 读自测触发文件（沙箱里 `open -g` 起 App 传不进环境变量，只能落到文件）。
+    /// 依次找 /tmp、运行目录、配置目录 —— 有的沙箱只放行其中一处。
+    nonisolated static func probeText(_ name: String) -> String? {
+        let home = NSHomeDirectory()
+        let cands = ["/tmp/" + name,
+                     home + "/MoshanRT/" + name,
+                     home + "/Library/Application Support/Moshan/" + name]
+        for p in cands {
+            if let s = try? String(contentsOfFile: p, encoding: .utf8), !s.isEmpty {
+                return s
+            }
+        }
+        return nil
+    }
+
     private func snap(_ win: NSWindow?, _ path: String) {
         guard let win, let view = win.contentView else { return }
         let rect = view.bounds

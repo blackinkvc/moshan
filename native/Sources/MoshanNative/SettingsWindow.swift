@@ -333,7 +333,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         return section("外观",
                        "跟网页版共用同一份外观配置（服务端 appearance.json），改完两边都是这个样子。",
                        [row("配色", seg),
-                        head("皮肤", "前四套换的是底色 / 圆角 / 卡片质感；后五套还各带一层材质（金属边、砂砾、虹彩、丝绒、金线），主色由皮肤自己定，不吃强调色"),
+                        head("皮肤", "前四套换的是底色 / 圆角 / 卡片质感；后五套还各带一层材质（金属边、砂砾、虹彩、丝绒、金线）。主色九套统一跟强调色"),
                         skinRow,
                         head("强调色", nil),
                         accRow,
@@ -433,9 +433,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     private func accentNoteText() -> String {
-        Appearance.shared.skin == "classic"
-            ? "经典皮肤保留原靛紫；选「拟物 / 扁平毛玻璃 / 液态玻璃」后强调色才生效"
-            : "四套皮肤共用这一个色，换皮肤颜色跟过去"
+        "九套皮肤共用这一个色，换皮肤颜色跟过去；不选就是石墨灰"
     }
 
     private func cardSection() -> NSView {
@@ -533,7 +531,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     private func pickAccent(_ hex: String) {
-        guard Appearance.shared.skin != "classic" else { return }   // 经典皮肤不吃强调色
         Appearance.shared.save(accent: hex) { [weak self] err in
             self?.syncAppearance()
             if let err { self?.warn(err) }
@@ -548,7 +545,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func colorWellChanged(_ well: NSColorWell) {
-        guard Appearance.shared.skin != "classic" else { return }
         let c = well.color.usingColorSpace(.sRGB) ?? well.color
         let hex = String(format: "#%02x%02x%02x",
                          Int(round(c.redComponent * 255)),
@@ -567,10 +563,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         for (hex, d) in accentDots { d.selected = a.accent.lowercased() == hex }
         for (key, t) in bgTiles { t.selected = a.bg == key }
         accentNoteLabel?.stringValue = accentNoteText()
-        let classic = a.skin == "classic"
-        accRow?.alphaValue = classic ? 0.45 : 1
+        // 强调色九套皮肤都吃，任何皮肤下都不置灰
+        accRow?.alphaValue = 1
         accRow?.isHidden = false
-        colorWell?.isEnabled = !classic
+        colorWell?.isEnabled = true
         page?.needsDisplay = true
     }
 
@@ -704,7 +700,9 @@ final class SkinSwatch: NSView {
         }
         // 主色圆点
         let dot = NSRect(x: pv.maxX - 22, y: pv.minY + 8, width: 13, height: 13)
-        p.pri.setFill()
+        // 主色圆点：九套皮肤吃的是同一个强调色，所以这里画**当前**选中的那颗，
+        // 而不是调色板里写死的色 —— 否则九张预览卡各自一个颜色，正是这次要拆掉的错觉。
+        (SkinSwatch.liveAccent() ?? p.pri).setFill()
         NSBezierPath(ovalIn: dot).fill()
         NSGraphicsContext.restoreGraphicsState()
 
@@ -718,7 +716,7 @@ final class SkinSwatch: NSView {
         s.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: 6))
     }
 
-    /// 预览用的固定配色（浅色）。真身是动态色，缩略图不能跟着系统深浅跳。
+    /// 预览用的固定配色（不跟系统深浅跳）。`pri` 只当兜底，实画时用 `liveAccent()`。
     struct Preview { let bg, card, line, pri: NSColor }
     static func preview(_ id: String) -> Preview {
         func c(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
@@ -727,11 +725,26 @@ final class SkinSwatch: NSView {
                     blue: CGFloat(v & 0xff) / 255, alpha: a)
         }
         switch id {
-        case "g1": return Preview(bg: c(0xded9c9), card: c(0xf7f3e7), line: c(0x8f8773), pri: c(0x0a84ff))
-        case "g2": return Preview(bg: c(0xd9e2ef), card: .white, line: c(0xdfe6f0), pri: c(0x0a84ff))
-        case "g3": return Preview(bg: c(0xdde5f2), card: c(0xffffff, 0.62), line: c(0xffffff, 0.85), pri: c(0x0a84ff))
-        default:   return Preview(bg: c(0xf3f4f8), card: .white, line: c(0xe5e8ef), pri: c(0x4f46e5))
+        case "g1": return Preview(bg: c(0xded9c9), card: c(0xf7f3e7), line: c(0x8f8773), pri: c(0x3b4252))
+        case "g2": return Preview(bg: c(0xd9e2ef), card: .white, line: c(0xdfe6f0), pri: c(0x3b4252))
+        case "g3": return Preview(bg: c(0xdde5f2), card: c(0xffffff, 0.62), line: c(0xffffff, 0.85), pri: c(0x3b4252))
+        // 五套材质皮肤：以前全落到 default，九张卡里后五张长得一模一样（都是白卡），
+        // 谁也看不出「岩石」和「深渊」到底差在哪。这里按各家的真身色板画。
+        case "mecha":   return Preview(bg: c(0x080b10), card: c(0xb0d6ff, 0.10), line: c(0x8cc8ff, 0.26), pri: c(0x38e1ff))
+        case "stone":   return Preview(bg: c(0x191817), card: c(0x2a2724), line: c(0x3e3931), pri: c(0x8fae6a))
+        case "cthulhu": return Preview(bg: c(0x050d0c), card: c(0x0a1c18), line: c(0x6ee7a8, 0.22), pri: c(0x4fe0a0))
+        case "vampire": return Preview(bg: c(0x0b0507), card: c(0x1a0b10), line: c(0x37151f), pri: c(0xc31f43))
+        case "fantasy": return Preview(bg: c(0x120e26), card: c(0x20193e), line: c(0xd8b25a, 0.30), pri: c(0xd8b25a))
+        default:   return Preview(bg: c(0xf3f4f8), card: .white, line: c(0xe5e8ef), pri: c(0x3b4252))
         }
+    }
+
+    /// 当前强调色的 NSColor（画小圆点用）。取不到就退回 nil，由调用方用兜底色。
+    static func liveAccent() -> NSColor? {
+        guard let v = T.rgbValue(Appearance.shared.accent) else { return nil }
+        return NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255,
+                       green: CGFloat((v >> 8) & 0xff) / 255,
+                       blue: CGFloat(v & 0xff) / 255, alpha: 1)
     }
 }
 

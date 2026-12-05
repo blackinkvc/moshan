@@ -9,6 +9,8 @@ final class CardRail: NSView {
 
     var onAdd: ((String) -> Void)?
     var onRemove: ((String) -> Void)?
+    /// 钉住 / 拔钉（右栏这一行也能钉 —— 坐标由板那边按卡片当前格子算）
+    var onPin: ((String) -> Void)?
 
     private let stack = NSStackView()
     private let scroll = NSScrollView()
@@ -246,6 +248,11 @@ final class CardRail: NSView {
         return "没找到 ✕（editing=\(editing)）"
     }
 
+    /// 自测用：直接进编辑态（截图要看那两颗「钉住 / 删除」）
+    func selfTestEditing() {
+        if !editing { setEditingForTest() }
+    }
+
     private func setEditingForTest() {
         editing = true
         if let store { render(store: store) }
@@ -267,10 +274,26 @@ final class CardRail: NSView {
         var views: [NSView] = [mark, name, spacer()]
         if editing {
             if added {
-                let x = HoverGlyph("xmark", tint: T.bad, base: 0.5)
-                x.onClick = { [weak self] in self?.onRemove?(id) }
-                x.toolTip = "从本页拿掉"
-                views.append(x)
+                // 两颗文字按钮，照网页版插件面板里那颗「删除」：
+                // 有边框、hover 才上色，删除要点两下（第一次变「真的删」），
+                // 免得在这么窄的一列里一滑手就把卡拿掉。
+                let board = store?.active ?? ""
+                let isPinned = store?.isPinned(id, in: board) ?? false
+                let pin = RailBtn(isPinned ? "已钉" : "钉住",
+                                  tint: T.pri, active: isPinned,
+                                  tip: isPinned ? "取消钉住，位置交回自动排位"
+                                                : "钉住：别的卡怎么挪，它都待在这个位置")
+                pin.onTap = { [weak self] in self?.onPin?(id) }
+                let del = RailBtn("删除", tint: T.bad, tip: "从本页拿掉（上面「可加」里能加回来）")
+                del.onTap = { [weak self, weak del] in
+                    guard let self, let del else { return }
+                    if del.active { self.onRemove?(id) } else {
+                        del.active = true
+                        del.setTitle("真的删")
+                    }
+                }
+                views.append(pin)
+                views.append(del)
             } else {
                 views.append(HoverGlyph("plus", tint: T.pri, base: 0.5))
             }
@@ -327,4 +350,67 @@ final class HoverGlyph: NSView, RowInlineClickable {
     }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
+}
+
+/// 右栏编辑态行尾那颗文字按钮：「钉住 / 删除」。
+///
+/// 照网页版插件面板 `.pl-row .del` —— 有框、字小、hover 才上色。
+/// 原来这里只是一颗很淡的 ✕ 图标：一屏十几颗灰叉太吵，也读不出是「删除」还是「收起」。
+/// 打 `RowInlineClickable` 才能在整行热区里抢到点击（否则点它等于点这一行）。
+@MainActor
+final class RailBtn: NSView, RowInlineClickable {
+    var onTap: (() -> Void)?
+    /// 删除的二次确认 / 钉住的常亮，都靠这一位
+    var active = false { didSet { refresh() } }
+
+    private let label = NSTextField(labelWithString: "")
+    private let tint: NSColor
+    private var hover = false
+
+    init(_ title: String, tint: NSColor, active: Bool = false, tip: String) {
+        self.tint = tint
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        toolTip = tip
+        wantsLayer = true
+        layer?.cornerRadius = 5
+        layer?.borderWidth = 0.5
+
+        label.stringValue = title
+        label.font = T.font(9.5, .semibold)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 18)
+        ])
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+                                       owner: self))
+        self.active = active
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    func setTitle(_ s: String) {
+        label.stringValue = s
+        invalidateIntrinsicContentSize()
+        refresh()
+    }
+
+    private func refresh() {
+        label.textColor = (active || hover) ? tint : T.text3
+        let bg: NSColor = active ? tint.withAlphaComponent(0.14)
+                        : (hover ? tint.withAlphaComponent(0.08) : .clear)
+        layer?.backgroundColor = bg.cgColor
+        let edge: NSColor = active ? tint.withAlphaComponent(0.42)
+                         : (hover ? tint.withAlphaComponent(0.30) : T.lineSoft)
+        layer?.borderColor = edge.cgColor
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; refresh() }
+    override func mouseExited(with event: NSEvent) { hover = false; refresh() }
+    override func mouseDown(with event: NSEvent) { onTap?() }
 }

@@ -76,7 +76,9 @@ class PluginPage: NSView, CardFitHost {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = T.page.cgColor
+        // 不铺底色：壁纸在主窗最底下，这一页要让它透出来（跟网页版的层次一致）。
+        // 滚动区、网格也都是透明的，只有卡片是白的。
+        layer?.backgroundColor = NSColor.clear.cgColor
 
         doc.translatesAutoresizingMaskIntoConstraints = false
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -120,8 +122,33 @@ class PluginPage: NSView, CardFitHost {
             grid.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -26),
         ])
         geoms = PluginLayout.load(pageKey)
+        // 「进程榜 ↗」这类卡内跳转：只有本页真有那张卡才动（同一张卡在工作台和
+        // 插件页都长一样，通知是全局的，别的页面不该跟着滚）
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(onJumpCard(_:)),
+            name: .moshanJumpCard, object: nil)
     }
     required init?(coder: NSCoder) { fatalError("no nib") }
+
+    /// 滚到某张卡。卡片可能还在建（`reload` 是异步的），所以落到下一轮 runloop
+    /// 再量位置；量不到就再来一次，最多几次。
+    @objc private func onJumpCard(_ n: Notification) {
+        guard let id = n.object as? String, ids.contains(id) else { return }
+        jump(to: id, tries: 6)
+    }
+
+    private func jump(to id: String, tries: Int) {
+        guard let box = grid.boxes[id] else {
+            guard tries > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.jump(to: id, tries: tries - 1)
+            }
+            return
+        }
+        let r = box.convert(box.bounds, to: doc)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, r.minY - 14)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
 
     func reload() {
         guard !cardIDs.isEmpty else { return }
@@ -261,6 +288,8 @@ class PluginPage: NSView, CardFitHost {
             self.grid.setGuides(false)
             let s = self.grid.snap(pxW: w, pxH: h)
             self.geoms[id] = CardGeom(w: s.w, h: s.rows)
+            // 这是用户亲手定的尺寸：之后内容变少也不许自动缩回去
+            self.manual.insert(id)
             PluginLayout.save(self.pageKey, self.geoms)
             self.layoutGrid(animated: true)
         }
@@ -284,13 +313,15 @@ class PluginPage: NSView, CardFitHost {
     private var noteBeforeAdjust = ""
     var isAdjusting: Bool { adjusting }
 
-    // MARK: - 默认高度：按内容量一次
+    // MARK: - 默认高度
 
-    /// 「这张卡在整行宽度下需要多高」——只在**没存过尺寸**时算一次。
+    /// 默认高度一律走 `CardRows.default(id)`（跟工作台同一张表）。
     ///
-    /// 插件页的卡高度原本跟着内容走，换成网格后必须给个行数：用一个固定档，
-    /// 小卡下半截全是空白、大卡又把内容切掉（第一版就是这样）。所以量一次，
-    /// 折成整格。用户拖过之后 `geoms` 里有了值，就再也不用自动量了。
+    /// 2026-12-04 之前这里是「布局完成时 `fittingSize` 量一次」。量不准：
+    /// 插件页的卡是 `cardShell` 拼的（正文有 `bottom <= bottom-13` 的下限），
+    /// 量出来永远贴着最小高度 —— 巡检日志只剩 3 行、进程消耗只剩表头、
+    /// 计费账号只剩一个标题，全是这一处造成的。固定档位虽然不完美（个别卡
+    /// 底下会多一格空白），但**不会把正文切掉**，这是更要紧的一条。
     private var didAutoSize = false
 
     override func layout() {
@@ -299,8 +330,7 @@ class PluginPage: NSView, CardFitHost {
         didAutoSize = true
         var changed = false
         for id in ids where geoms[id] == nil {
-            guard let box = grid.boxes[id] else { continue }
-            geoms[id] = CardGeom(w: CardGridSpec.cols, h: naturalRows(box, id))
+            geoms[id] = CardGeom(w: CardGridSpec.cols, h: CardRows.default(id))
             changed = true
         }
         if changed { layoutGrid(animated: false) }
@@ -334,14 +364,36 @@ class PluginPage: NSView, CardFitHost {
 
     /// 卡里换了档、内容变高了：把这张卡的行数撑上去。
     /// 只往上长、不往下缩 —— 用户拖过的高度不该被一次换档打回去。
+    ///
+    /// 用户**没**拖过的卡（默认尺寸、自动量的）反过来：内容少了就该矮下来。
+    /// 母任务那张六个视角里，甘特 10 行、排行 9 行，`build` 出来的高度差一倍，
+    /// 一律只长不缩的话，从甘特切到排行底下就是一整块白 —— 网页版没这个白。
     func ensureFit(_ card: NSView) {
         guard let id = ids.first(where: { grid.boxes[$0]?.subviews.first === card }),
               let box = grid.boxes[id], box.frame.width > 100 else { return }
-        let need = naturalRows(box, id)
-        guard need > rowsOf(id) else { return }
-        geoms[id] = CardGeom(w: CardGridSpec.cols, h: need)
+        // 量出来的高度只当**下限之上**的参考：`fittingSize` 对 cardShell 拼的卡
+        // 永远贴着最小值（正文有 bottom <= bottom-13），照它设高就会把正文切掉。
+        // 所以先抬到行数表的档位，量出来更高才继续加。
+        let need = max(CardRows.default(id), naturalRows(box, id))
+        let cur = rowsOf(id)
+        if manual.contains(id) {
+            guard need > cur else { return }   // 手拖过的：只长不缩
+        } else {
+            guard need != cur else { return }  // 自动的：跟着内容走，长了缩了都跟
+        }
+        // 宽度保留（用户只改高度的卡别被拉成整行）
+        geoms[id] = CardGeom(w: geomOf(id).w, h: need)
         PluginLayout.save(pageKey, geoms)
         layoutGrid(animated: true)
+    }
+
+    /// 用户亲手拖过尺寸的卡。有这一条才守「只长不缩」——
+    /// 否则换个视角回来，用户调好的高度会被自动量打回去。
+    private var manual: Set<String> {
+        get {
+            Set(UserDefaults.standard.stringArray(forKey: "moshan.pluginManual.\(pageKey)") ?? [])
+        }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "moshan.pluginManual.\(pageKey)") }
     }
 
     /// 一张卡：标题 + 若干行，白底圆角描边。
@@ -451,7 +503,8 @@ final class InspectPage: PluginPage {
 
     /// 网页内嵌是现在的主路径，右栏还得靠这份清单列「这一页的卡」。
     static let pageIDs = ["ops", "svcgrid", "hwkpi", "mspec", "diskbrowse", "inspLog",
-                          "sysmap", "fdocs", "storm", "hwproc", "hwmemday", "pocketwork"]
+                          "sysmap", "fdocs", "storm", "hwproc", "hwmemday", "pocketwork",
+                          "lifecyc"]
 
     override var cardIDs: [String] { Self.pageIDs }
 
@@ -564,14 +617,6 @@ final class DevicesPage: PluginPage {
         let at = js(st, "at")
         setNote("台账 \(total) 台 · 在线 \(online) · 开着 \(on) · \(at)")
 
-        add(card("台账", [
-            kpiRow([
-                kpi("总数", "\(total)"),
-                kpi("在线", "\(online)", tone: online > 0 ? T.ok : T.text3),
-                kpi("开着", "\(on)"),
-                kpi("待接入", "\(pending)", tone: pending > 0 ? T.warn : T.text3),
-            ]),
-        ]))
 
         // 分组：一个分类一张卡。全列出来（15 类 29 台），滚动区本来就是干这个的
         let groups = ja(st["groups"])
@@ -599,11 +644,13 @@ final class DevicesPage: PluginPage {
             add(card("\(cat)（\(items.count)）", rows))
         }
 
-        // 最近动作：谁被开关过 / 换网这类
-        let recent = ja(st["recent"]).prefix(8)
-        if !recent.isEmpty {
+        // 网格是从下往上铺的（`CardGrid` 第一个加进去的落在最底下），所以
+        // 「顶部」= 最后加。先放最近动作，再放台账 —— 进来先看台账，
+        // 第二张就是刚发生了什么，跟网页版那两块面板同一顺序。
+        let recent2 = ja(st["recent"]).prefix(6)
+        if !recent2.isEmpty {
             var rows: [NSView] = []
-            for r in recent {
+            for r in recent2 {
                 // at 是 ISO 串（2026-12-01T05:00:16）：只留「12-01 05:00」，
                 // 光截 HH:mm 会看不出是哪天的动作
                 let t = js(r, "at").replacingOccurrences(of: "T", with: " ")
@@ -612,5 +659,46 @@ final class DevicesPage: PluginPage {
             }
             add(card("最近动作", rows))
         }
+
+        // 设备空间：网页版最上面那块「空间 + 拓扑」的浓缩版 —— 按房间数设备，
+        // 一眼看出「客厅 8 台、书房 6 台」。类别卡再往下摊。
+        var byRoom: [String: Int] = [:]
+        var byCat: [String: Int] = [:]
+        for g in ja(st["groups"]) {
+            let cat = js(g, "cat", "未分类")
+            for d in ja(g["items"]) {
+                let room = js(d, "room", js(d, "place", "没写房间"))
+                byRoom[room.isEmpty ? "没写房间" : room, default: 0] += 1
+                byCat[cat, default: 0] += 1
+            }
+        }
+        if !byRoom.isEmpty {
+            var rows: [NSView] = [
+                kpiRow([
+                    kpi("设备", "\(total)"),
+                    kpi("房间", "\(byRoom.count)"),
+                    kpi("类别", "\(byCat.count)"),
+                    kpi("在线", "\(online)", tone: online > 0 ? T.ok : T.text3),
+                ])
+            ]
+            let maxN = Double(byRoom.values.max() ?? 1)
+            for (room, n) in byRoom.sorted(by: { $0.value > $1.value }).prefix(6) {
+                rows.append(mBarRow(room, Double(n), maxN, right: "\(n) 台"))
+            }
+            if byRoom.count > 6 {
+                rows.append(tx("还有 \(byRoom.count - 6) 个房间没列", size: 10, color: T.text3))
+            }
+            add(card("设备空间", rows))
+        }
+
+        add(card("台账", [
+            kpiRow([
+                kpi("总数", "\(total)"),
+                kpi("在线", "\(online)", tone: online > 0 ? T.ok : T.text3),
+                kpi("开着", "\(on)"),
+                kpi("待接入", "\(pending)", tone: pending > 0 ? T.warn : T.text3),
+            ]),
+        ]))
+
     }
 }

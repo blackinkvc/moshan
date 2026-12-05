@@ -16,6 +16,7 @@ mod hostwork;
 mod imaging;
 mod jsonio;
 mod ledger;
+mod lifecycle;
 mod live;
 mod mem;
 mod migrate;
@@ -299,6 +300,9 @@ async fn main() {
         eprintln!("[moshan-rs] 监听 {proto}://{}", b.addr);
     }
     boot::announce(scheme, port, local_port, &token);
+    // 启停账：端口都绑好了才算「起来了」，记在最前面这几行之后 ——
+    // 再往前记的话，绑不上端口退出也会留一条 boot，看着像跑过。
+    lifecycle::on_boot(&ctx);
 
     // 端口都绑好了 —— 现在才起后台循环，且在线程里跑（见 start_background 的注释）。
     start_background(ctx.clone());
@@ -325,10 +329,38 @@ async fn main() {
         }
     }
 
-    let _ = tokio::signal::ctrl_c().await;
+    // SIGINT（终端 Ctrl-C）与 SIGTERM（kill / 桌面壳 stop / launchd）都要收。
+    // 只等 ctrl_c 的话，被 `kill` 掉那一刻进程是直接没的 —— 账本里就少一条 quit，
+    // 下次启动会把它判成「崩溃」，那条假崩溃比漏记更难查。
+    wait_for_stop().await;
+    // 正常退出：先落账再关监听。落账要快（同步写一行），不能卡住关服务的路。
+    lifecycle::on_quit(&ctx);
     let _ = stop_tx.send(true);
     for t in tasks {
         let _ = t.await;
+    }
+}
+
+/// 等一个「该退了」的信号：Ctrl-C 或 SIGTERM，谁先到算谁。
+async fn wait_for_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = match signal(SignalKind::terminate()) {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+                return;
+            }
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
     }
 }
 

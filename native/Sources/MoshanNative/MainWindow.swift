@@ -196,6 +196,13 @@ final class MainViewController: NSViewController {
             guard let self else { return }
             self.store.remove(id, from: self.store.active)
         }
+        rail.onPin = { [weak self] id in
+            self?.board.togglePin(id)
+        }
+        board.onRailRefresh = { [weak self] in
+            guard let self else { return }
+            self.rail.render(store: self.store)
+        }
         board.onRefreshPlugin = { [weak self] in self?.currentPlugin?.reload() }
         board.onToggleAdjustPlugin = { [weak self] in self?.currentPlugin?.toggleAdjust() }
     }
@@ -297,7 +304,9 @@ final class MainViewController: NSViewController {
     func presentWeb(url: URL, title: String) {
         sidebar.setShowsBack(true)
         currentPlugin = nil
-        board.setPluginMode(false)
+        // 这一层壳现在是透明的（壁纸要透上来），底下那排工作台卡片必须收起来，
+        // 否则顶栏那 30px 会从缝里露出别人的卡。跟原生插件页同一个处理。
+        board.setPluginMode(true)
         // 中台自己的页面（?v=ops / ?v=host）现在也是网页了：右栏照样列这一页的卡，
         // 不能退回「当前板的 17 条」（那会在巡检页里写着「待办 / 记账」）。
         webPage = Self.pageCards(url)
@@ -344,6 +353,7 @@ final class MainViewController: NSViewController {
     /// 自测用：进调整模式（验证手柄是否常显）
     func selfTestAdjust() { board.toggleAdjust() }
 
+
     /// 自测用：点顶栏那颗「＋插件」（看面板是否真的摊开）
     func selfTestPlugins() { openPluginManager() }
 
@@ -353,6 +363,42 @@ final class MainViewController: NSViewController {
         presentNative(page, title: "Agent 监控", subtitle: "本机 · agent 账本 / 流水",
                       webFallback: nil, reload: { [weak page] in page?.reload() })
         page.reload()
+    }
+
+    /// 自测用：直接进某个原生插件页（`inspect` / `hostwork` / `devices`）。
+    /// 卡片导出探针靠它切页 —— 工作台那十几张卡一直在板上，插件页的卡得先切过去
+    /// 才会进视图树（`dumpCards` 只扫当前页）。
+    func selfTestPage(_ id: String) {
+        switch id {
+        case "hostwork":
+            selfTestHostPage()
+        case "inspect", "devices":
+            let page: PluginPage = (id == "inspect") ? InspectPage() : DevicesPage()
+            let name = (id == "inspect") ? "系统巡检" : "设备"
+            let sub = (id == "inspect") ? "本机 · 巡检状态 / 服务网格" : "127.0.0.1:8778 · 设备台账"
+            presentNative(page, title: name, subtitle: sub,
+                          webFallback: nil, reload: { [weak page] in page?.reload() })
+            page.reload()
+        default:
+            return
+        }
+    }
+
+    /// 自测用：进工作台的调整模式 —— 卡片右上角那两颗「钉住 / 删除」只有
+    /// 这时候才在，右栏的编辑态（钉住 / 删除两行按钮）也一样。
+    func selfTestAdjustMode() {
+        board.selfTestAdjustOn()
+        rail.selfTestEditing()
+    }
+
+    /// 自测用：钉住第一张卡 + 拿掉第二张（看钉子是否吃住位置）
+    func selfTestPinDemo() {
+        board.selfTestPinDemo()
+    }
+
+    /// 自测用：还原被自测改坏的板（清钉子 / 补回卡 / 恢复顺序）
+    func selfTestRestoreBoard() {
+        board.selfTestRestoreBoard()
     }
 
     /// 自测用：按下某一颗芯片（合成鼠标点不到这些小组件）。
