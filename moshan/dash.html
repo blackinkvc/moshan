@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-05b">
+<meta name="moshan-page" content="2026-12-06a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -6862,6 +6862,12 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
       <div class="set-row">
         <div class="sl"><b>当前版本</b><span id="upNow">—</span></div>
         <button class="btn-line" id="btnUpCheck">检查更新</button>
+      </div>
+      <!-- 外壳与本体分开报：0.3.19 那次 sidecar 换了、.app 的 Info.plist 没换，
+           面板一边写 0.3.18 一边说「已是最新 0.3.19」，两个数都对但看着像 bug。
+           外壳落后时明说「点一次更新就对齐」，别让人以为中台版本号自己会变。 -->
+      <div class="set-row" id="upShellRow" hidden>
+        <div class="sl"><b>外壳</b><span id="upShell">—</span></div>
       </div>
       <div class="set-row" id="upFound" hidden>
         <div class="sl"><b id="upLatest">—</b><span id="upNotes">—</span></div>
@@ -23625,8 +23631,26 @@ function upPaint() {
   const cur = st.current || '';
   const now = $('upNow');
   if (now) {
-    now.textContent = cur ? ('v' + cur + (st.platform ? ' · ' + st.platform : '')) : '—';
+    now.textContent = cur ? ('本体 v' + cur + (st.platform ? ' · ' + st.platform : '')) : '—';
     now.title = st.checked_at ? ('上次检查：' + new Date(st.checked_at * 1000).toLocaleString()) : '';
+  }
+  // 外壳版本：有就单独一行。落后于本体不是「坏了」，是「还没走完一次更新」——
+  // 说清楚下一步怎么做，比红字警告有用。
+  const sh = String(st.shell || '');
+  const shRow = $('upShellRow');
+  if (shRow) {
+    shRow.hidden = !sh;
+    if (sh) {
+      const lag = cur && sh !== cur;
+      const el = $('upShell');
+      el.textContent = lag
+        ? ('v' + sh + ' · 落后于本体，检查更新后点「下载并更新」就对齐')
+        : ('v' + sh + ' · 与本版一致');
+      el.style.color = lag ? '#b45309' : '';
+      el.title = lag
+        ? '外壳（.app / 安装器）与中台本体是两个文件，更新一次两个就都是 v' + cur
+        : '';
+    }
   }
   const has = !!st.has_update;
   const sb = $('btnSettings');
@@ -23668,6 +23692,9 @@ async function upRefresh(force) {
       latest: info.latest || '', has_update: !!info.has_update,
       notes: info.notes || '', page: info.page || '',
       platform: info.platform || about.platform || '',
+      // 外壳版本只从 /api/about 拿：更新状态接口里的 current 是**本体**的，
+      // 混用就会让两个数看起来永远一样，正好把这次的问题藏起来。
+      shell: about.shell_version || '',
       error: s.error || '', checked_at: s.checked_at || 0
     };
     if (s.frozen === false) { /* 源码模式没有安装目录，安装那步会被服务端挡住 */ }

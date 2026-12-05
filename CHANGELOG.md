@@ -27,6 +27,28 @@
   卡片摘要写「已停用 · N 天前停的」，详情里点明「下面的数字都是那一次的」。
   采集服务一旦重启、文件一动，就自动回到正常口径，不需要改配置。
 
+## [0.3.20] - 2026-12-06
+
+### 新增
+- 设置 → 版本更新里，「本体」与「外壳」两个版本号分开显示。外壳落后时明说
+  「落后于本体，检查更新后点『下载并更新』就对齐」，不再出现一边写 0.3.18、
+  一边说「已是最新 0.3.19」这种看着自相矛盾的画面。
+- `/api/about` 增加 `shell_version`（macOS 读 `Info.plist` 的
+  `CFBundleShortVersionString`；Windows 外壳没有可读版本，返回空串，页面不显示）。
+
+### 修复
+- **Windows 上 token 账恒为 0**：中台有时不是以登录用户身份起来的（SYSTEM +
+  计划任务），`HOME`/`USERPROFILE` 指向 `systemprofile`，WorkBuddy 的
+  `.workbuddy\projects` 一条都读不到，而且**不报错** —— 界面上就是一张干净的 0。
+  现在 `paths::user_homes()` 在当前家目录里一家客户端都没有时，会去 `C:\Users\*`
+  找真正装着数据的用户（有 `.workbuddy`/`.claude`/`.trae-cn`/`.cherrystudio`
+  才算，按改动时间新的先排），会话扫描、Claude、Cherry 都逐个候选试。
+- 会话扫描扫不到任何 WorkBuddy 目录时，不再静默返回：`scan.err` 里写清试过
+  哪几条路径，下次一看就知道是路径错了还是真没数据。
+- `hostwork` 里六处直接 `std::env::var("HOME")` 改走 `paths::home_dir()`。
+  Windows 上没有 `HOME` 时 `PathBuf::from("")` 会拼出**相对路径**，报的是
+  「文件不存在」，排查时最容易被误读成「客户端没写日志」。
+
 ## [0.3.19] - 2026-12-05
 
 ### 新增

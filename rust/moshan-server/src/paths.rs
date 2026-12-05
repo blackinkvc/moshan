@@ -64,6 +64,74 @@ pub fn home_dir() -> PathBuf {
     home()
 }
 
+/// 这台机器上「可能装着客户端数据的家目录」，按可信度排。
+///
+/// Windows 上中台经常不是以登录用户身份起来的（我们装 EVO 那次就是 SYSTEM +
+/// 计划任务）：那时 `HOME`/`USERPROFILE` 指向 `systemprofile`，而 WorkBuddy、
+/// Claude、Cherry 的数据都在**真实用户**名下。只看当前 HOME 的结果是
+/// 「什么都没扫到」——而且不报错，界面上就是一张干净的 0。
+///
+/// 所以当前 HOME 里一家客户端都没有时，再去 `C:\Users\*` 找：有 `.workbuddy` /
+/// `.claude` / `.trae-cn` 的才算候选，按目录 mtime 新的先排。macOS 上第一项就是
+/// 真家目录，不会走到扫目录那步。
+pub fn user_homes() -> Vec<PathBuf> {
+    let base = home();
+    let mut out = vec![base.clone()];
+    let looks_clientless = [".workbuddy", ".claude", ".trae-cn", ".cherrystudio"]
+        .iter()
+        .all(|d| !base.join(d).exists());
+    if !looks_clientless {
+        return out;
+    }
+    #[cfg(windows)]
+    {
+        let mut cands: Vec<(f64, PathBuf)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(PathBuf::from(r"C:\Users")) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let name = p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if name.starts_with('.')
+                    || name.eq_ignore_ascii_case("Public")
+                    || name.eq_ignore_ascii_case("Default")
+                    || name.eq_ignore_ascii_case("Default User")
+                    || name.eq_ignore_ascii_case("All Users")
+                {
+                    continue;
+                }
+                let mut mt = 0.0f64;
+                let mut hit = false;
+                for d in [".workbuddy", ".claude", ".trae-cn", ".cherrystudio"] {
+                    let q = p.join(d);
+                    if q.is_dir() {
+                        hit = true;
+                        if let Ok(m) = std::fs::metadata(&q).and_then(|x| x.modified()) {
+                            if let Ok(t) = m.duration_since(std::time::UNIX_EPOCH) {
+                                mt = mt.max(t.as_secs_f64());
+                            }
+                        }
+                    }
+                }
+                if hit {
+                    cands.push((mt, p));
+                }
+            }
+        }
+        cands.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, p) in cands {
+            if !out.iter().any(|x| x == &p) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 /// 各平台的「应用数据」根，对应客户端把配置写在哪儿：
 /// macOS `~/Library/Application Support`、Windows `%APPDATA%`（Roaming）、
 /// Linux `$XDG_CONFIG_HOME`（缺省 `~/.config`）。

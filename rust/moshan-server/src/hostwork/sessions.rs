@@ -32,6 +32,28 @@ const LIVE_TAIL: u64 = 48 * 1024;
 const LIVE_STALE_MS: f64 = 300.0 * 1000.0;
 const LIVE_FRESH_S: f64 = 7200.0;
 
+/// 可用的用户家目录（按可信度）。第一个不一定对：Windows 上中台可能以 SYSTEM
+/// 起来，`HOME` 指的是 systemprofile，而会话在真实用户名下。调用方应当逐个试。
+fn homes() -> Vec<PathBuf> {
+    crate::paths::user_homes()
+}
+
+/// 挑一个「这个子路径真实存在」的家目录；都不存在时退回第一个，
+/// 让后续 `exists()` 判断按原样返回空 —— 与以前的行为一致，只是不再拼相对路径。
+fn home_with(sub: &[&str]) -> PathBuf {
+    let hs = homes();
+    for h in &hs {
+        let mut p = h.clone();
+        for s in sub {
+            p = p.join(s);
+        }
+        if p.exists() {
+            return h.clone();
+        }
+    }
+    hs.into_iter().next().unwrap_or_else(crate::paths::home_dir)
+}
+
 // ------------------------------------------------------------------ 正则
 
 fn re(p: &str) -> Regex {
@@ -414,10 +436,7 @@ pub fn expert_name(eid: &str) -> String {
     if eid.is_empty() {
         return String::new();
     }
-    let home = match std::env::var("HOME") {
-        Ok(h) => PathBuf::from(h),
-        Err(_) => return eid.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect(),
-    };
+    let home = home_with(&[".workbuddy", "storage"]);
     let wb = home.join(".workbuddy");
     let mut files: Vec<PathBuf> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(wb.join("storage")) {
@@ -923,11 +942,7 @@ pub fn live_rid(path: &Path) -> (String, bool, f64) {
 
 /// `_wb_items`：WorkBuddy 每轮会话一条。
 pub fn wb_items(since_ms: f64) -> Vec<Value> {
-    let home = match std::env::var("HOME") {
-        Ok(h) => PathBuf::from(h),
-        Err(_) => return Vec::new(),
-    };
-    let base = home.join(".workbuddy").join("projects");
+    let base = home_with(&[".workbuddy", "projects"]).join(".workbuddy").join("projects");
     let files = glob_two(&base, ".jsonl");
     let mut out = Vec::new();
     let now = now_secs();
@@ -1010,23 +1025,22 @@ fn cherry_model(mid: &str) -> String {
 
 /// `_cherry_items`：Cherry Studio 的话题，一个话题一条。
 pub fn cherry_items(since_ms: f64) -> Vec<Value> {
-    let home = match std::env::var("HOME") {
-        Ok(h) => PathBuf::from(h),
-        Err(_) => return Vec::new(),
-    };
     let rels: [Vec<&str>; 3] = [
         vec!["Library", "Application Support", "CherryStudio", "Data", "cherrystudio.sqlite"],
         vec!["AppData", "Roaming", "CherryStudio", "Data", "cherrystudio.sqlite"],
         vec![".config", "CherryStudio", "Data", "cherrystudio.sqlite"],
     ];
     let mut dbs: Vec<PathBuf> = Vec::new();
-    for rel in rels.iter() {
-        let mut p = home.clone();
-        for seg in rel {
-            p = p.join(seg);
-        }
-        if p.exists() && !dbs.contains(&p) {
-            dbs.push(p);
+    // 逐家目录 × 逐平台形状都试：Windows 上中台不一定是那个登录用户在跑。
+    for home in homes() {
+        for rel in rels.iter() {
+            let mut p = home.clone();
+            for seg in rel {
+                p = p.join(seg);
+            }
+            if p.exists() && !dbs.contains(&p) {
+                dbs.push(p);
+            }
         }
     }
     if dbs.is_empty() {
@@ -1281,11 +1295,7 @@ pub fn cli_reqs(path: &Path) -> HashMap<String, Req> {
 
 /// `_claude_items`：Claude Code 每轮一条。
 pub fn claude_items(since_ms: f64) -> Vec<Value> {
-    let home = match std::env::var("HOME") {
-        Ok(h) => PathBuf::from(h),
-        Err(_) => return Vec::new(),
-    };
-    let base = home.join(".claude").join("projects");
+    let base = home_with(&[".claude", "projects"]).join(".claude").join("projects");
     if !base.exists() {
         return Vec::new();
     }
@@ -1662,10 +1672,7 @@ pub fn trae_items(root: &Path, since_ms: f64) -> Vec<Value> {
 }
 
 fn home_dirs() -> Vec<PathBuf> {
-    match std::env::var("HOME") {
-        Ok(h) => vec![PathBuf::from(h)],
-        Err(_) => Vec::new(),
-    }
+    homes()
 }
 
 // ------------------------------------------------------------------ 任务短标题
@@ -1787,10 +1794,7 @@ pub fn session_index(ttl: f64) -> Map<String, Value> {
             }
         }
     }
-    let home = match std::env::var("HOME") {
-        Ok(h) => PathBuf::from(h),
-        Err(_) => return Map::new(),
-    };
+    let home = home_with(&[".workbuddy", "workbuddy.db"]);
     let db = home.join(".workbuddy").join("workbuddy.db");
     let mut rows: Map<String, Value> = Map::new();
     let sql = "SELECT id, title, custom_title, deleted_at, space_id FROM sessions";

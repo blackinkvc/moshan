@@ -95,11 +95,24 @@ pub fn now_secs() -> f64 {
 }
 
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
+    // 不用裸 `std::env::var("HOME")`：Windows 上它常常是空的，`PathBuf::from("")`
+    // 拼出来是**相对路径**，于是「文件不存在」而不是「家目录没拿到」，
+    // 排查时最容易被误读成「客户端没写日志」。
+    crate::paths::home_dir()
 }
 
-fn wb_root() -> PathBuf {
-    home().join(".workbuddy").join("projects")
+fn wb_roots() -> Vec<PathBuf> {
+    // 不要只拼 `home()/.workbuddy`：Windows 上中台可能以 SYSTEM 起来，
+    // 那时 home 是 systemprofile，真实用户的会话一条都读不到（而且不报错，
+    // 界面上就是「token 恒 0」）。user_homes() 会补上真实用户那几项。
+    let mut out: Vec<PathBuf> = Vec::new();
+    for h in crate::paths::user_homes() {
+        let p = h.join(".workbuddy").join("projects");
+        if p.is_dir() && !out.iter().any(|x| x == &p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 fn own_dir(ctx: &Ctx) -> PathBuf {
@@ -948,8 +961,24 @@ fn scan_file(path: &Path, prev: Option<&Value>) -> Value {
 
 /// `_scan_sessions`
 fn scan_sessions_inner(cache: &Path, force: bool) {
-    let root = wb_root();
-    if !root.exists() {
+    let roots = wb_roots();
+    if roots.is_empty() {
+        // 以前这里是静默 return：缓存不写、scan 那格也没个说法，外面只能看到
+        // 「0 个会话」。写清楚试过哪些家目录，下一次一眼就知道是路径错了。
+        let tried: Vec<String> = crate::paths::user_homes()
+            .iter()
+            .map(|h| h.join(".workbuddy").join("projects").to_string_lossy().to_string())
+            .collect();
+        let mut s = SCAN.lock().unwrap_or_else(|e| e.into_inner());
+        *s = Scan {
+            total: 0,
+            done: 0,
+            running: false,
+            started: String::new(),
+            err: format!("没有 WorkBuddy 会话目录，试过：{}", tried.join("；")),
+            bytes: 0,
+            cached_bytes: 0,
+        };
         return;
     }
     LOADED.store(true, Ordering::SeqCst);
@@ -968,25 +997,27 @@ fn scan_sessions_inner(cache: &Path, force: bool) {
     }
     // 按 mtime 新的先扫（glob 与 stat 之间的轮转不拖垮整体）
     let mut files: Vec<(f64, PathBuf)> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&root) {
-        for e1 in rd.flatten() {
-            let d = e1.path();
-            if !d.is_dir() {
-                continue;
-            }
-            if let Ok(rd2) = std::fs::read_dir(&d) {
-                for e2 in rd2.flatten() {
-                    let p = e2.path();
-                    if !p.to_string_lossy().ends_with(".jsonl") {
-                        continue;
+    for root in &roots {
+        if let Ok(rd) = std::fs::read_dir(root) {
+            for e1 in rd.flatten() {
+                let d = e1.path();
+                if !d.is_dir() {
+                    continue;
+                }
+                if let Ok(rd2) = std::fs::read_dir(&d) {
+                    for e2 in rd2.flatten() {
+                        let p = e2.path();
+                        if !p.to_string_lossy().ends_with(".jsonl") {
+                            continue;
+                        }
+                        let mt = std::fs::metadata(&p)
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map(|x| x.as_secs_f64())
+                            .unwrap_or(0.0);
+                        files.push((-mt, p));
                     }
-                    let mt = std::fs::metadata(&p)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|x| x.as_secs_f64())
-                        .unwrap_or(0.0);
-                    files.push((-mt, p));
                 }
             }
         }

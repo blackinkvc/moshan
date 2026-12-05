@@ -118,12 +118,70 @@ pub async fn about(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Respon
         "repo": repo,
         "platform": platform_key(),
         "frozen": ctx.frozen,
+        // 「本体」与「外壳」两个版本号。0.3.19 那台就踩过：sidecar 换成了新版，
+        // .app 里的 Info.plist 还是旧的，设置面板一边写 0.3.18、一边提示
+        // 「已是最新 0.3.19」——两个数字都真，看着像自相矛盾。分开报，
+        // 不一致时页面直接说「外壳落后，点一次更新就好」。
+        "shell_version": shell_version(),
         "app_dir": app_dir,
         "state_dir": ctx.state_dir.display().to_string(),
         "library_dir": ctx.library_dir.display().to_string(),
         "config": paths::config_file().display().to_string(),
     }))
     .into_response()
+}
+
+/// 外壳（.app / 安装目录里那个启动器）的版本号。
+///
+/// macOS 读 `Contents/Info.plist` 的 `CFBundleShortVersionString`；Windows 上
+/// 外壳是 exe，没有可读的版本字段，返回空串 —— 页面按「不显示」处理，
+/// 不要拿本体版本顶上去，那正是这次要修掉的「两个数字串味」。
+fn shell_version() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(_) => return String::new(),
+        };
+        // .../Contents/MacOS/moshan → .../Contents/Info.plist
+        let mut cur = exe.parent();
+        for _ in 0..3 {
+            let dir = match cur {
+                Some(d) => d,
+                None => break,
+            };
+            let plist = dir.join("Info.plist");
+            if plist.is_file() {
+                if let Ok(text) = std::fs::read_to_string(&plist) {
+                    if let Some(v) = plist_str(&text, "CFBundleShortVersionString") {
+                        return v;
+                    }
+                }
+            }
+            cur = dir.parent();
+        }
+        String::new()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        String::new()
+    }
+}
+
+/// 从 Info.plist 里取一个 `<key>k</key><string>v</string>`。不引 plist 库：
+/// 这里只读一个值，xml 里也没有同名 key 的重复段。
+fn plist_str(text: &str, key: &str) -> Option<String> {
+    let k = format!("<key>{}</key>", key);
+    let i = text.find(&k)?;
+    let rest = &text[i + k.len()..];
+    let a = rest.find("<string>")? + "<string>".len();
+    let b = rest[a..].find("</string>")? + a;
+    let v = rest[a..b].trim().to_string();
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
+    }
 }
 
 pub async fn appearance(State(ctx): CtxState) -> Json<Value> {
