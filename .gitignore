@@ -7,9 +7,6 @@ __pycache__/
 build/
 dist/
 native/.build/
-# Windows 客户端（SwiftCrossUI）。Package.resolved 反而要提交 —— 依赖版本锁死，
-# CI 跟本机才是同一棵树。
-native-windows/.build/
 *.egg-info/
 
 # 产物

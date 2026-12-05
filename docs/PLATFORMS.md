@@ -39,7 +39,35 @@ Android 跑不了桌面 sidecar：Linux 二进制依赖 glibc，Android 是 bion
 
 ---
 
-## 三、sidecar 的命名规则（最容易踩的一条）
+## 三、为什么 Windows 不做 Swift 原生
+
+2026-12-05 走过一次弯路，记在这里免得再走。
+
+背景：为了让 Windows 也拿到「原生控件观感」，试过用 SwiftCrossUI（一套 SwiftUI 风格代码
+同时出 macOS 的 AppKit 和 Windows 的 WinUI 3）重写一遍工作台。**结论：不划算，已废弃。**
+
+| 做法 | 要写的 UI | 实况 |
+|---|---|---|
+| **Tauri 壳 + `dash.html`** | **1 套**（`dash-src/` → 单文件） | 壳 538 行 Rust；Windows 已出包，`desktop (windows-x64)` 绿 |
+| SwiftCrossUI 双原生 | 2 套 | macOS 那套 25,837 行要看齐，Windows 得再写一遍同等体量 |
+
+三个决定性理由：
+
+1. **mac 的卡片本来就是自绘的。** `cardShell` / `TapChip` / `CardGrid.pack` 全是 AppKit
+   手工排布，不是系统控件。既然两边都在自绘，「原生观感」这个理由就不成立了 ——
+   用 HTML/CSS 自绘反而改一版不用重编译。
+2. **WinUI 后端缺件。** SwiftCrossUI 0.11 的 `WinUIBackend` 没实现
+   `BackendFeatures.WebViews` 和 `Tables`：插件内嵌页、表格在 Windows 上直接没有。
+3. **Windows 二进制只能在 Windows / CI 上编。** 交叉编译要 Windows SDK + MSVC，
+   本机改一行就得推一次 CI 等二十分钟，迭代速度差一个量级。
+
+所以形态定为：**mac 保留 `native/`**（真·玻璃材质、托盘、启动速度是真实收益，值得写两遍），
+**Windows / Linux 走 Tauri 壳 + 同一份 `dash.html`**。
+
+历史目录 `native-windows/` 与 `.github/workflows/windows-app.yml` 已于 2026-12-05 删除。
+将来若要重启这条路，前提是 SwiftCrossUI 补上 WebViews/Tables 且发 1.0 —— 只补一项不够。
+
+## 四、sidecar 的命名规则（最容易踩的一条）
 
 Tauri 的 `externalBin` 只认「带目标三元组后缀」的文件名，打包时自动去掉后缀：
 
@@ -64,7 +92,7 @@ Rust 之后，拷进去的就是 `moshan-server` 本身 —— 没有解释器�
 
 ---
 
-## 四、构建
+## 五、构建
 
 ### 本地（macOS，已实测）
 
@@ -94,7 +122,7 @@ Linux runner 没有显示服务，GUI 起不来，所以壳那一侧只验证两
 
 ---
 
-## 五、三平台差异表（服务端行为）
+## 六、三平台差异表（服务端行为）
 
 macOS 以外没有 `open` / `sips` / `unzip` 这些系统命令，服务端把这几类动作收敛到了两个
 crate 级模块：`src/sysopen.rs`（打开路径/网址）与 `src/imaging.rs`（缩略图/格式转换），
@@ -122,13 +150,13 @@ crate 级模块：`src/sysopen.rs`（打开路径/网址）与 `src/imaging.rs`�
 
 ---
 
-## 六、已验证 / 未验证
+## 七、已验证 / 未验证
 
 | 项 | 状态 | 说明 |
 |---|---|---|
 | macOS 壳编译 | ✅ `cargo check` 通过 | 在 APFS 构建目录下 |
 | macOS 壳端到端（起服务、导航、签名） | ⚠️ 待跑 | 需要完整 `tauri build` + 真实 sidecar |
-| Windows 壳 | ⚠️ 仅配置正确 | 本机无法运行验证，由 CI 构建并冒烟 |
+| Windows 壳 | ✅ CI 出包并冒烟 | `desktop (windows-x64)` 已绿，产物 `moshan-desktop-windows-x64`（7.8 MB）。冒烟链路：起 exe → 等 `config.json` → `/api/ping` 返回 200 |
 | Linux 壳 | ⚠️ 仅配置正确 | 本机无 Linux，CI 只验依赖与 sidecar |
 | Android APK | ⚠️ 未构建过 | 本机无 Android SDK；CI 里 `tauri android init` 生成工程后再打 |
 | 网页版 | ✅ 未受影响 | 与改造前完全一致，没有改任何路由或端口逻辑 |
@@ -157,7 +185,7 @@ python3 scripts/rust-portability.py            # 加 --ci 则命中即退出 1
 
 ---
 
-## 七、许可证落地
+## 八、许可证落地
 
 | 项 | 位置 |
 |---|---|
@@ -170,7 +198,7 @@ python3 scripts/rust-portability.py            # 加 --ci 则命中即退出 1
 
 ---
 
-## 八、macOS 隐私授权与「静默卡死」
+## 九、macOS 隐私授权与「静默卡死」
 
 媒体根默认在 `~/Documents/Moshan`，用户常把 `02-媒体` / `04-存图` 软链到外挂卷。
 这两处都在 macOS 的 TCC 管辖下（「文稿」文件夹、可移除宗卷）。**没授权的进程拿到的
