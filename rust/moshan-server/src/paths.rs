@@ -33,9 +33,62 @@ pub struct Ctx {
 
 fn home() -> PathBuf {
     std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 把 `HOME` 补成 `USERPROFILE`（仅当 HOME 缺失或为空）。
+///
+/// 全仓有四十多处直接 `std::env::var("HOME")`，Windows 上这个变量通常根本不存在
+/// （只有 Git Bash / MSYS 会话里才有），于是它们全部拼出**相对路径**：
+/// `/api/sources` 报「什么都没找到」、Cherry 的 sqlite 连盘符都没有、
+/// WorkBuddy 会话读不到 → token 账恒为 0。逐个改成 `home()` 既啰嗦又容易漏，
+/// 在 `main` 最前面写一次环境变量，所有读 HOME 的代码原样就对了。
+///
+/// 只在值为空时写：macOS 上 HOME 一定存在，不受影响；测试里要覆盖 HOME 也照旧生效。
+pub fn ensure_home() {
+    let has = std::env::var_os("HOME").map(|v| !v.is_empty()).unwrap_or(false);
+    if has {
+        return;
+    }
+    if let Some(p) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        std::env::set_var("HOME", p);
+    }
+}
+
+/// 对外暴露的用户主目录（`home()` 本体留私有，避免本模块外的代码把
+/// 「HOME 可能是空」这件事又带回来）。`hostwork` 拼候选路径时要用。
+pub fn home_dir() -> PathBuf {
+    home()
+}
+
+/// 各平台的「应用数据」根，对应客户端把配置写在哪儿：
+/// macOS `~/Library/Application Support`、Windows `%APPDATA%`（Roaming）、
+/// Linux `$XDG_CONFIG_HOME`（缺省 `~/.config`）。
+///
+/// 读别人的数据目录时不能只用 `home()/Library/Application Support`：
+/// Windows 上 Cherry Studio / Trae / Cursor 都在 Roaming 下，路径形状完全不同。
+pub fn app_data_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        return std::env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join("AppData").join("Roaming"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return home().join("Library").join("Application Support");
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        return std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".config"));
+    }
 }
 
 fn env_path(key: &str) -> Option<PathBuf> {

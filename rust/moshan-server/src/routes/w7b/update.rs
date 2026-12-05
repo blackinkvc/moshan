@@ -157,6 +157,17 @@ async fn check_repo(repo: &str, timeout: f64) -> Result<Value, String> {
             let n = c.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
             if n.ends_with(".zip") { 0 } else { 1 }
         });
+    } else if key.starts_with("windows") {
+        // Release 里会同时挂着两个 Windows 安装包：
+        //   `Moshan_0.3.19_x64-setup.exe`       —— Tauri NSIS，装到 %LOCALAPPDATA%\Moshan
+        //   `Moshan-0.3.19-windows-x64-Setup.exe` —— PyInstaller + Inno，装到 %LOCALAPPDATA%\Programs
+        // 两个都能装，但装到**不同目录**：随便挑一个的后果是升级完机器上出现两份
+        // 程序、桌面图标指向旧的那份，看起来像「更新没生效」。当前主线是 Tauri，
+        // 所以 NSIS 排前面。
+        seen.sort_by_key(|c| {
+            let n = c.get("name").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            if n.contains("_x64-setup") || n.contains("_arm64-setup") { 0 } else { 1 }
+        });
     }
     let picked = seen.first().cloned().unwrap_or(Value::Null);
     let notes = data
@@ -344,8 +355,23 @@ pub async fn state(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Respon
     }
     let mut reason = in_place_blocked(&ctx);
     let path = st.get("path").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    if reason.is_empty() && !path.is_empty() && !path.to_lowercase().ends_with(".zip") {
-        reason = "这个版本只发了 dmg，没法原地替换（下一个版本会有 zip）".into();
+    if reason.is_empty() && !path.is_empty() {
+        let low = path.to_lowercase();
+        // 能原地替换的扩展名按平台分：macOS 是 zip（解开就是 .app），
+        // Windows 是 exe（静默覆盖安装）。原来只认 zip，Windows 上哪怕
+        // 条件是好的也永远报「只发了 dmg」，一键更新等于没做。
+        let ok_ext = if cfg!(windows) {
+            low.ends_with(".exe")
+        } else {
+            low.ends_with(".zip")
+        };
+        if !ok_ext {
+            reason = if cfg!(windows) {
+                "这个版本只发了别的格式，Windows 需要 .exe 安装包才能自动更新".into()
+            } else {
+                "这个版本只发了 dmg，没法原地替换（下一个版本会有 zip）".into()
+            };
+        }
     }
     st["in_place"] = json!(reason.is_empty());
     st["in_place_reason"] = json!(reason);
@@ -527,8 +553,33 @@ pub async fn apply(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Respon
         .extension()
         .map(|s| s.to_string_lossy().to_lowercase() == "zip")
         .unwrap_or(false);
-    if reason.is_empty() && is_zip && !is_verified(&pkg) {
+    let is_exe = pkg
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase() == "exe")
+        .unwrap_or(false);
+    if reason.is_empty() && (is_zip || is_exe) && !is_verified(&pkg) {
         reason = "这个包没有校验值，只能手动安装".into();
+    }
+    if reason.is_empty() && is_exe && cfg!(windows) {
+        match updater::apply_in_place_win(&pkg, &ctx.state_dir) {
+            Ok(info) => {
+                // 与 macOS 同一条时序：先把响应发出去，再让自己消失 ——
+                // helper 正等着这个 pid 退场才敢动程序目录里的文件。
+                std::thread::spawn(|| {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    std::process::exit(0);
+                });
+                return Json(json!({
+                    "ok": true, "in_place": true, "platform": "windows",
+                    "hint": info.hint,
+                    "path": pkg.to_string_lossy(),
+                    "app": info.app.to_string_lossy(),
+                    "log": info.work.join("apply.log").to_string_lossy(),
+                }))
+                .into_response();
+            }
+            Err(e) => return json_status(500, json!({"ok": false, "error": e})),
+        }
     }
     if reason.is_empty() && is_zip {
         // 真替换：解压 → 验签 → 起 helper → 自己 1.5 秒后退出。
