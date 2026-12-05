@@ -1,0 +1,57 @@
+name: windows-app
+
+# Windows 客户端（native-windows，SwiftCrossUI / WinUI 3）。
+# 这台 Mac 编不出 Windows 二进制 —— 交叉编译要 Windows SDK 和 MSVC，所以 Windows
+# 那半边的「编不编得过」只能在这里验：windows-latest + Swift 6.1 for Windows。
+#
+# 装工具链的写法照抄 SwiftCrossUI 上游 CI（.github/workflows/build-test-and-docs.yml
+# 的 windows job），顺序别调：先 VS 开发环境，再 Swift，否则 cl.exe 找不到。
+
+on:
+  push:
+    paths:
+      - "native-windows/**"
+      - ".github/workflows/windows-app.yml"
+  pull_request:
+    paths:
+      - "native-windows/**"
+      - ".github/workflows/windows-app.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: native-windows
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup VS Dev Environment
+        uses: seanmiddleditch/gha-setup-vsdevenv@v5
+
+      - name: Setup Swift 6.1 for Windows
+        uses: compnerd/gha-setup-swift@v0.3.0
+        with:
+          branch: swift-6.1-release
+          tag: 6.1-RELEASE
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build (release)
+        run: swift build -c release
+
+      - name: Smoke — exe 生成了吗
+        run: |
+          $exe = ".build\release\MoshanWindows.exe"
+          if (-not (Test-Path $exe)) { throw "没生成 $exe" }
+          Get-Item $exe | Format-List Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoshanWindows-win-x64
+          path: native-windows/.build/release/
+          if-no-files-found: warn
