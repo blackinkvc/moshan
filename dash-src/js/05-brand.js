@@ -941,8 +941,14 @@ function renderHWKpi() {
   const diskSp = se.disk || [], memSp = se.mem || [];
   const lastOf = arr => { const x = arr[arr.length - 1]; return Array.isArray(x) ? x[1] : x; };
   if (diskSp.length > 2 || memSp.length > 2) {
+    // 卡头那排 chip 换了范围，这条曲线常常看着没变 —— 磁盘水位本来就平。
+    // 把首尾时间写在右上角，换档时至少这个标签会动，人也才知道真的重拉过。
+    const dd = x => String((Array.isArray(x) ? x[0] : x) || '');
+    const spanTxt = diskSp.length > 1
+      ? dd(diskSp[0]).slice(0, 5) + ' → ' + dd(diskSp[diskSp.length - 1]).slice(0, 5) + ' · '
+      : '';
     html += '<div class="hw-chart"><div class="cap"><span>机器走势（磁盘 / 内存）</span>'
-      + '<span>' + diskSp.length + ' 点</span></div>'
+      + '<span>' + spanTxt + diskSp.length + ' 点</span></div>'
       + '<div class="hw-legend"><span style="color:var(--pri)"><i></i>磁盘 '
       + Math.round((lastOf(diskSp) || 0) * 10) / 10 + '%</span>'
       + '<span style="color:var(--ok)"><i></i>内存 '
@@ -1622,8 +1628,12 @@ function renderHWProc() {
   if (stat) {
     const tt = (d.tokens || {}).totals || {};
     const tok = (tt.total || 0);
-    stat.textContent = pool.length + ' 个进程在册 · 合计 '
-      + (m.rss_total_gb != null ? m.rss_total_gb + ' GB' : '—')
+    const mm = m.mem || {};
+    // 这里不能再用「按进程相加」：footprint 的共享页会在每个进程里各记一遍，
+    // 这台 16GB 的机器能加出 22.9GB。改报整机已用（active + wired + 压缩器）。
+    stat.textContent = pool.length + ' 个进程在册 · 已用 '
+      + (mm.mem_gb != null ? mm.mem_gb : '—') + ' / '
+      + (mm.mem_total_gb != null ? mm.mem_total_gb : '—') + ' GB'
       + (tok ? ' · ' + hwTokN(tok) + ' tok' : '');
   }
 
@@ -1688,13 +1698,18 @@ function renderHWProc() {
       + '<em title="' + esc(a.path || a.name) + '">' + esc(a.name)
       + (own && own.toLowerCase() !== String(a.name).toLowerCase()
         ? '<span class="hw-own">' + esc(own) + '</span>' : '')
+      // 合并了几个进程也标出来：活动监视器是一行一个进程，这里一行一个应用，
+      // 不写清楚的话「6.5GB」会比活动监视器里最大的那行大，又像错了
+      + ((a.pids || 0) > 1 ? '<span class="hw-own">' + a.pids + ' 个进程</span>' : '')
       + (TOKM[a.name] ? '<span class="hw-own tok" title="' + esc(rlTok(d)) + '里这个客户端烧的 token">'
         + hwTokN(TOKM[a.name]) + ' tok</span>' : '') + '</em>'
       + '<span class="bar"><u style="width:' + w.toFixed(1) + '%"></u></span>'
       + '<span class="v">' + M.f(a[M.field] || 0) + '</span></div>';
   }).join('') + '</div>'
-    + '<div class="hw-note"><span>按' + M.label + '排 · 条形相对第一名</span>'
-    + '<span>按进程名合并（一个应用十几个 helper 算一个）</span></div>';
+    + '<div class="hw-note"><span>按' + M.label + '排 · 按进程名合并 · 条形相对第一名</span>'
+    + (M.k === 'mem'
+      ? '<span>内存取 phys_footprint（含压缩页）· 单行读数与活动监视器相同</span>'
+      : '') + '</div>';
 }
 
 /* ---- token 这一档：谁把这些电换成了 token -------------------------------------

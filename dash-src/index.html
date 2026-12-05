@@ -252,6 +252,32 @@
     <div class="hwb" id="hpkBody" hidden></div>
   </section>
 
+  <!-- 本体启停（2026-12-04）：中台自己什么时候开、什么时候关、换过几次版本。
+       为什么要这张卡：运行时数据（会话 / token / 心跳）只记「干了什么」，
+       从来不记「机器什么时候不在」。出了问题第一句问的是「几点断的、断了多久、
+       是不是换了版本」—— 这三件从别处都推不出来：
+         · 心跳与会话按分钟聚合，短时间断线在里面根本看不出来；
+         · 版本号只留最后一次，换过几回不知道；
+         · 崩溃与正常关机的区别，只有下次启动回头看一眼才知道
+           （boot 后面没跟 quit 就又 boot 了 = 上一段没善终，见 Rust lifecycle.rs）。
+       数据来自 /api/dash 的 lifecycle 段，源头 _本机工作/本体事件.jsonl。
+       桌面壳（原生 app）的开关由 Swift 侧 POST /api/lifecycle 补记。 -->
+  <section class="card lc" data-card="lifecyc" data-hostonly="ops" data-title="本体启停" data-h="8">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v8"/><path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0"/></svg></span>
+      本体启停
+      <span class="r"><span id="lifeStat">—</span></span>
+    </div>
+    <div class="lc-kpi" id="lifeKpi"></div>
+    <div class="lc-bandwrap">
+      <div class="lc-bandh"><span>每天在线（30 天）</span><span id="lifeBandTip">—</span></div>
+      <div class="lc-band" id="lifeBand"></div>
+      <div class="lc-axis" id="lifeAxis"></div>
+    </div>
+    <div class="lc-list" id="lifeList"></div>
+    <div class="lc-foot" id="lifeFoot"></div>
+  </section>
+
   <!-- 本机工作：这台电脑除了口袋还在干什么。
        WorkBuddy 一轮一问一条 —— 任务就是当时那句话，明细是改了哪些文件、走了几步；
        pocket 折成一天一条 —— 它在左边那格已经有细账，这一格只需要认得出这个名字。 -->

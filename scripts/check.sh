@@ -255,6 +255,17 @@ else
   bad "build.ps1 没有 Set-Location，远端后台构建会直接失败"
 fi
 
+say "== 9. dash 产物与源码 =="
+# dash.html 是 dash-src/ 拼出来的单文件产物，两边必须一致。
+# 只改产物不回灌源码：下一个人跑 build-dash.py 就会把那批改动冲掉，而且没人知道丢了什么
+# （2026-12-04 的「本体启停」227 行差点就这么没了）；只改源码不重建：线上还是旧的。
+# 判据是「逐字节相同」，不是「差不多」。
+if "${PY}" scripts/build-dash.py --check >/dev/null 2>&1; then
+  ok "dash.html 与 dash-src/ 一致"
+else
+  bad "dash.html 与 dash-src/ 不一致 —— 改的是源码就跑 python3 scripts/build-dash.py；改的是产物就把那批改动回灌 dash-src"
+fi
+
 printf '\n'
 if [ "${DEPS_OK}" -eq 0 ]; then
   say "提示：当前解释器（${PY}）缺 fastapi / certifi，第 2、3 节的失败是环境问题不是代码问题。"
