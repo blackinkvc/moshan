@@ -132,7 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // 好让外面的合成鼠标去真实地拖一把（自测那套会自己退，拖不动）
         if ProcessInfo.processInfo.environment["MOSHAN_ADJUST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                self?.main.selfTestAdjust()
+                // 连右栏的编辑态一起进：光进板的调整模式，右栏那两行
+                // 「钉住 / 删除」还是看不见，截不到。
+                self?.main.selfTestAdjustMode()
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
                 try? self?.main.selfTestReport().write(toFile: "/tmp/handles-rects.txt", atomically: true, encoding: .utf8)
@@ -419,12 +421,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 // 第四行（可选）= 直接进某档视图（table / flow / who / tasks / smart）：
                 // 逐档截图用，跟 MOSHAN_HWV 一个意思，只是探针这条路才拿得到。
                 if parts.count > 3 { Hub.hwView = parts[3] }
+                // 第五行（可选）= "adjust" / "pindemo"：
+                //   adjust  —— 进工作台调整模式（卡片右上角那两颗「钉住 / 删除」
+                //              只有这时候才在），最后多截一张整窗图；
+                //   pindemo —— 再钉住第二张、删掉第一张，验钉子吃不吃得住位置。
+                let mode5 = parts.count > 4 ? parts[4] : ""
+                let wantAdjust = mode5 == "adjust" || mode5 == "pindemo"
+                let pinDemo = mode5 == "pindemo"
                 let wait = Double(parts.count > 1 ? parts[1] : "") ?? 18
                 let end = Date().addingTimeInterval(wait)
                 while Date() < end {
                     _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.2))
                 }
+                if wantAdjust { self.main.selfTestAdjustMode() }
+                if pinDemo { self.main.selfTestPinDemo() }
+                if mode5 == "restore" { self.main.selfTestRestoreBoard() }
                 dumpCards(to: dir)
+                // 第五行给了东西就顺带截一张整窗（"shot" 只截窗，不进编辑态）
+                if parts.count > 4 {
+                    self.snap(self.window, dir + "/window.png")
+                }
                 try? FileManager.default.removeItem(atPath: "/tmp/moshan-cardshot")
                 exit(0)
             }
@@ -481,7 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if ProcessInfo.processInfo.environment["MOSHAN_SELFTEST"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
-                self.main.selfTestAdjust()
+                self.main.selfTestAdjustMode()
                 // 把手平时是隐身的（照网页版，悬停才浮出来），自测时手动点亮，
                 // 否则截出来一片干净，看不出四边四角长什么样。
                 // 时序上必须等 toggleAdjust 里那一下「闪一下」收完（0.6 + 0.35），

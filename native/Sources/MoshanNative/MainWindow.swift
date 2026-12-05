@@ -196,6 +196,13 @@ final class MainViewController: NSViewController {
             guard let self else { return }
             self.store.remove(id, from: self.store.active)
         }
+        rail.onPin = { [weak self] id in
+            self?.board.togglePin(id)
+        }
+        board.onRailRefresh = { [weak self] in
+            guard let self else { return }
+            self.rail.render(store: self.store)
+        }
         board.onRefreshPlugin = { [weak self] in self?.currentPlugin?.reload() }
         board.onToggleAdjustPlugin = { [weak self] in self?.currentPlugin?.toggleAdjust() }
     }
@@ -346,6 +353,7 @@ final class MainViewController: NSViewController {
     /// 自测用：进调整模式（验证手柄是否常显）
     func selfTestAdjust() { board.toggleAdjust() }
 
+
     /// 自测用：点顶栏那颗「＋插件」（看面板是否真的摊开）
     func selfTestPlugins() { openPluginManager() }
 
@@ -374,6 +382,23 @@ final class MainViewController: NSViewController {
         default:
             return
         }
+    }
+
+    /// 自测用：进工作台的调整模式 —— 卡片右上角那两颗「钉住 / 删除」只有
+    /// 这时候才在，右栏的编辑态（钉住 / 删除两行按钮）也一样。
+    func selfTestAdjustMode() {
+        board.selfTestAdjustOn()
+        rail.selfTestEditing()
+    }
+
+    /// 自测用：钉住第一张卡 + 拿掉第二张（看钉子是否吃住位置）
+    func selfTestPinDemo() {
+        board.selfTestPinDemo()
+    }
+
+    /// 自测用：还原被自测改坏的板（清钉子 / 补回卡 / 恢复顺序）
+    func selfTestRestoreBoard() {
+        board.selfTestRestoreBoard()
     }
 
     /// 自测用：按下某一颗芯片（合成鼠标点不到这些小组件）。

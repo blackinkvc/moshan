@@ -17,6 +17,9 @@ final class CardGrid: NSView {
     private var ids: [String] = []
     private var geoms: [String: CardGeom] = [:]
     private var rowsOf: [String: Int] = [:]
+    /// 钉住的卡：id → 锁定格坐标。pack 时**先**给它们占位，其余卡绕开 ——
+    /// 用户要的就是「别的卡怎么动，它都待在这个位置」。
+    private var pinOf: [String: (c: Int, r: Int)] = [:]
     /// 整块网格应有的高度（外面那个纵向栈按它排版）
     private var contentHeight: CGFloat = 0
     private var lastLaidWidth: CGFloat = 0
@@ -73,6 +76,10 @@ final class CardGrid: NSView {
 
     /// 按顺序紧凑排：每张卡从左上开始找第一个装得下的位置，装不下就往下挪一行。
     /// 这样删掉一张卡，后面的会自己补上来（跟网页版的自动紧凑一个道理）。
+    ///
+    /// **钉住的卡先占位**：它们待在存档里的那一格，别的卡只能从剩下的空格里找位置。
+    /// 先放钉子再排其余，是因为后放的卡若占了钉子的位置，钉子就被挤走了 ——
+    /// 顺序反过来才对（这也是「他固定在这个位置」的唯一实现方式）。
     private func pack() -> ([String: CGRect], CGFloat) {
         let cw = colW
         let cols = CardGridSpec.cols
@@ -86,10 +93,37 @@ final class CardGrid: NSView {
             }
             return true
         }
+        func rect(_ c: Int, _ r: Int, _ w: Int, _ h: Int) -> CGRect {
+            CGRect(x: CGFloat(c) * (cw + T.gap),
+                   y: CGFloat(r) * (rowH + T.gap),
+                   width: CGFloat(w) * cw + CGFloat(w - 1) * T.gap,
+                   height: CGFloat(h) * rowH + CGFloat(h - 1) * T.gap)
+        }
 
         var out: [String: CGRect] = [:]
         var bottom: CGFloat = 0
+
+        // ① 钉子落位（位置被夹进 6 列之内：窗口怎么变，列数不变，只有列宽变）
+        var pinned: [String: (c: Int, r: Int)] = [:]
         for id in ids {
+            guard let p = pinOf[id], ids.contains(id) else { continue }
+            let w = max(1, min(cols, geoms[id]?.w ?? 3))
+            let h = max(1, min(CardGridSpec.maxRows, rowsOf[id] ?? CardRows.default(id)))
+            let c = max(0, min(cols - w, p.c))
+            let r = max(0, p.r)
+            ensure(r + h)
+            for rr in r..<(r + h) {
+                for cc in c..<(c + w) { occ[rr][cc] = true }
+            }
+            let rc = rect(c, r, w, h)
+            out[id] = rc
+            pinned[id] = (c, r)
+            bottom = max(bottom, rc.maxY)
+        }
+
+        // ② 其余卡按顺序找第一个空位
+        for id in ids {
+            if pinned[id] != nil { continue }
             let w = max(1, min(cols, geoms[id]?.w ?? 3))
             let h = max(1, min(CardGridSpec.maxRows, rowsOf[id] ?? CardRows.default(id)))
             var r = 0
@@ -102,12 +136,9 @@ final class CardGrid: NSView {
                         for rr in r..<(r + h) {
                             for cc in c..<(c + w) { occ[rr][cc] = true }
                         }
-                        let rect = CGRect(x: CGFloat(c) * (cw + T.gap),
-                                          y: CGFloat(r) * (rowH + T.gap),
-                                          width: CGFloat(w) * cw + CGFloat(w - 1) * T.gap,
-                                          height: CGFloat(h) * rowH + CGFloat(h - 1) * T.gap)
-                        out[id] = rect
-                        bottom = max(bottom, rect.maxY)
+                        let rc = rect(c, r, w, h)
+                        out[id] = rc
+                        bottom = max(bottom, rc.maxY)
                         done = true
                         break
                     }
@@ -119,16 +150,37 @@ final class CardGrid: NSView {
         return (out, bottom)
     }
 
+    /// 这张卡现在占的是哪一格（点「钉住」时用它把 frame 反算成格坐标）。
+    /// 拖到一半 frame 还跟手，也能算出最近的格。
+    func cell(of id: String) -> (c: Int, r: Int) {
+        guard let box = boxes[id] else { return (0, 0) }
+        let stepX = colW + T.gap
+        let stepY = rowH + T.gap
+        return (max(0, min(CardGridSpec.cols - 1, Int((box.frame.minX / stepX).rounded()))),
+                max(0, Int((box.frame.minY / stepY).rounded())))
+    }
+
     /// 把一张卡按当前几何摆好；返回整块网格应有的高度（BoardArea 拿它设约束）
     ///
     /// `skip`：这张卡自己正被手拖着，frame 已经由 `CardBox` 按指尖设好了，
     /// 这里别去动它 —— 一动就跟手打架。
+    /// `pins` 传 nil = 沿用上一次那份（窗口改宽时 layout 重排，
+    /// 不该因为忘传就把钉子全拔了）。
     @discardableResult
     func apply(ids: [String], geoms: [String: CardGeom], rows: [String: Int],
-               animated: Bool = false, skip: String? = nil) -> CGFloat {
+               pins: [String: String]? = nil, animated: Bool = false,
+               skip: String? = nil) -> CGFloat {
         self.ids = ids
         self.geoms = geoms
         self.rowsOf = rows
+        if let pins {
+            self.pinOf = [:]
+            for (id, raw) in pins {
+                let p = raw.split(separator: ",")
+                guard p.count == 2, let c = Int(p[0]), let r = Int(p[1]) else { continue }
+                pinOf[id] = (c, r)
+            }
+        }
         let (rects, bottom) = pack()
         lastLaidWidth = bounds.width
         setContentHeight(max(bottom, rowH))

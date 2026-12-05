@@ -14,6 +14,14 @@ final class CardBox: NSView {
     var onResizeMove: ((CGFloat, CGFloat) -> Void)?
     /// 松手：(宽, 高)。落几列几行交给 CardGrid 换算
     var onResizeEnd: ((CGFloat, CGFloat) -> Void)?
+    /// 编辑态右上角那颗钉住
+    var onPin: (() -> Void)?
+    /// 编辑态右上角那颗删除（从本页拿掉，右栏能加回来）
+    var onDelete: (() -> Void)?
+    /// 这张卡是不是钉着的（工具条上那颗图钉要常亮）
+    var pinned = false {
+        didSet { syncPinButton() }
+    }
     /// 吸附：把「想要多大」换成「整格多大」再返回。
     /// 网页版 `onResize` 每个 pointermove 都重新 `setCardSize()`，卡片是**跳格**的；
     /// 上一版原生做成「像素自由跟手、松手才落格」，手感反而黏。这里对齐网页版。
@@ -27,6 +35,12 @@ final class CardBox: NSView {
     /// 「调整大小」模式：八向把手在场（默认全透明，鼠标进卡片才淡入 0.55）
     private var adjusting = false
     private var startFrame: NSRect = .zero
+
+    /// 编辑态右上角那排：钉住 / 删除。平时隐身，进调整模式才出来，
+    /// 出模式立刻收掉 —— 卡片是天天看的东西，不该常驻两颗按钮。
+    private let tools = NSView()
+    private var pinBtn: CardToolBtn!
+    private var delBtn: CardToolBtn!
 
     init(card: NSView) {
         self.card = card
@@ -46,6 +60,14 @@ final class CardBox: NSView {
         ring.isHidden = true
         addSubview(ring)
 
+        addSubview(toolbar())
+        // 跟自身相连的两条必须**等 tools 进了视图树**再激活 ——
+        // 没有共同祖先时激活跨视图约束，异常会被事件循环吞掉，
+        // 症状是整块界面画到一半就停住。
+        NSLayoutConstraint.activate([
+            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
+            tools.topAnchor.constraint(equalTo: topAnchor, constant: 6)
+        ])
         addSubview(handles)
 
         NSLayoutConstraint.activate([
@@ -76,6 +98,55 @@ final class CardBox: NSView {
 
     required init?(coder: NSCoder) { fatalError("no nib") }
 
+    /// 编辑态那两颗按钮：钉住 / 删除。
+    ///
+    /// 位置往右让了 24pt 是**故意的** —— 右上角还有一颗改大小的角把手，
+    /// 压上去就拖不动了。底下一层淡卡底 + 0.5 描边：卡片头右侧本来就有字，
+    /// 不垫一层压上去会糊成一团。
+    private func toolbar() -> NSView {
+        pinBtn = CardToolBtn("pin", tint: T.pri,
+                             tip: "钉住：别的卡怎么挪，它都待在这个位置")
+        pinBtn.onTap = { [weak self] in self?.onPin?() }
+        delBtn = CardToolBtn("trash", tint: T.bad,
+                             tip: "从本页拿掉（右栏「本页卡片」里能加回来）")
+        delBtn.onTap = { [weak self] in self?.onDelete?() }
+
+        let row = hstack([pinBtn, delBtn], spacing: 3)
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        tools.wantsLayer = true
+        // 底不透明：卡头右侧本来就有字（「同步 / 新建」那种），
+        // 半透明垫上去两边一叠谁也读不清。
+        tools.layer?.backgroundColor = T.cardBg.cgColor
+        tools.layer?.cornerRadius = 7
+        tools.layer?.borderWidth = 0.5
+        tools.layer?.borderColor = T.line.cgColor
+        tools.layer?.shadowColor = NSColor.black.cgColor
+        tools.layer?.shadowOpacity = 0.10
+        tools.layer?.shadowRadius = 5
+        tools.layer?.shadowOffset = CGSize(width: 0, height: -1)
+        tools.isHidden = true
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        tools.addSubview(row)
+
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: tools.leadingAnchor, constant: 3),
+            row.trailingAnchor.constraint(equalTo: tools.trailingAnchor, constant: -3),
+            row.topAnchor.constraint(equalTo: tools.topAnchor, constant: 3),
+            row.bottomAnchor.constraint(equalTo: tools.bottomAnchor, constant: -3)
+        ])
+        return tools
+    }
+
+    private func syncPinButton() {
+        guard pinBtn != nil else { return }
+        pinBtn.active = pinned
+        pinBtn.setSymbol(pinned ? "pin.fill" : "pin")
+        pinBtn.toolTip = pinned
+            ? "取消钉住：位置交回自动紧凑"
+            : "钉住：别的卡怎么挪，它都待在这个位置"
+    }
+
     override func mouseEntered(with event: NSEvent) {
         hover = true
         handles.setCardHover(true)
@@ -91,6 +162,7 @@ final class CardBox: NSView {
     func setAdjusting(_ on: Bool) {
         adjusting = on
         handles.setEditing(on)
+        tools.isHidden = !on
         if on && hover { handles.setCardHover(true) }
     }
 
@@ -143,4 +215,66 @@ final class CardBox: NSView {
         onResizeEnd?(frame.width, frame.height)
         if !hover { handles.setCardHover(false) }
     }
+}
+
+/// 编辑态卡片右上角那颗小按钮（钉住 / 删除）。
+///
+/// 自绘而不是 NSButton：卡片里的按钮要跟这套 20pt 的小方块一致，
+/// 系统按钮光调 bezel / 描边就对不齐，且 hover 变色的时机也不听话。
+@MainActor
+final class CardToolBtn: NSView {
+    var onTap: (() -> Void)?
+    /// 钉住是个开关：钉着的时候保持高亮，一眼看出这张卡是锁住的
+    var active = false { didSet { refresh() } }
+
+    private let tint: NSColor
+    private let image = NSImageView()
+    private var hover = false
+
+    init(_ symbol: String, tint: NSColor, tip: String) {
+        self.tint = tint
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        toolTip = tip
+        wantsLayer = true
+        layer?.cornerRadius = 4.5
+        layer?.borderWidth = 0.5
+
+        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+        image.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(image)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 18),
+            heightAnchor.constraint(equalToConstant: 18),
+            image.centerXAnchor.constraint(equalTo: centerXAnchor),
+            image.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                       options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+                                       owner: self))
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    func setSymbol(_ s: String) {
+        image.image = NSImage(systemSymbolName: s, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold))
+        refresh()
+    }
+
+    private func refresh() {
+        image.contentTintColor = (active || hover) ? tint : T.text2
+        let bg: NSColor = active ? tint.withAlphaComponent(0.16)
+                        : (hover ? tint.withAlphaComponent(0.10) : .clear)
+        layer?.backgroundColor = bg.cgColor
+        let edge: NSColor = active ? tint.withAlphaComponent(0.42)
+                         : (hover ? tint.withAlphaComponent(0.32) : T.line)
+        layer?.borderColor = edge.cgColor
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover = true; refresh() }
+    override func mouseExited(with event: NSEvent) { hover = false; refresh() }
+    override func mouseDown(with event: NSEvent) { onTap?() }
 }

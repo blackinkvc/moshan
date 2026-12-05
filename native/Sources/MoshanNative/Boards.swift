@@ -11,6 +11,9 @@ struct Board: Codable, Identifiable, Equatable {
     var name: String
     var cards: [String]
     var sizes: [String: String]?
+    /// 钉住的卡：id → `"列,行"`（0 起，6 列网格）。**位置锁定**——
+    /// 别的卡增删 / 改大小重排时绕开这块，它自己不动；滚动照旧跟着走。
+    var pins: [String: String]?
 
     static func make(name: String, cards: [String]) -> Board {
         Board(id: "b" + String(UUID().uuidString.prefix(8)).lowercased(), name: name, cards: cards)
@@ -294,7 +297,42 @@ final class BoardStore {
     func remove(_ card: String, from boardID: String) {
         guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
         boards[i].cards.removeAll { $0 == card }
+        boards[i].pins?[card] = nil      // 卡没了，钉子不能留着 —— 加回来时不该还是钉着的
         save()
+    }
+
+    // MARK: - 钉住
+
+    /// 钉住的卡 → 格坐标（`"列,行"`）。网格先给它们占位，其余卡绕开排。
+    func pins(of boardID: String) -> [String: String] {
+        boards.first { $0.id == boardID }?.pins ?? [:]
+    }
+
+    func isPinned(_ card: String, in boardID: String) -> Bool {
+        boards.first { $0.id == boardID }?.pins?[card] != nil
+    }
+
+    /// 钉在「它现在待的那一格」——点钉住时由网格按 frame 反算好坐标传进来
+    func pin(_ card: String, at cell: (c: Int, r: Int), in boardID: String) {
+        guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var p = boards[i].pins ?? [:]
+        p[card] = "\(max(0, cell.c)),\(max(0, cell.r))"
+        boards[i].pins = p
+        // notify: false —— 钉住只重排一次（调用方 local apply），不走整板重建
+        save(notify: false)
+    }
+
+    /// 拔钉：位置交回自动紧凑
+    func unpin(_ card: String, in boardID: String) {
+        guard let i = boards.firstIndex(where: { $0.id == boardID }) else { return }
+        boards[i].pins?[card] = nil
+        save(notify: false)
+    }
+
+    /// 拖动钉住的卡：位置跟着它走（松手时落新的格）
+    func movePin(_ card: String, to cell: (c: Int, r: Int), in boardID: String) {
+        guard isPinned(card, in: boardID) else { return }
+        pin(card, at: cell, in: boardID)
     }
 
     func move(_ card: String, by delta: Int, in boardID: String) {
