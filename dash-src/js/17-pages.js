@@ -41,7 +41,7 @@ const PAGES = {
   // 巡检：它答的是「机器还撑得住吗」，跟服务的死活是同一个问题。机器规格（mspec）
   // 2026-11-21 新增：巡检要说得清「这是台什么机器、上面装了些什么」。
   ops:  { title: '系统巡检', ids: ['ops', 'svcgrid', 'hwkpi', 'mspec', 'diskbrowse', 'inspLog', 'sysmap', 'fdocs', 'storm',
-        'hwproc', 'hwmemday', 'pocketwork'] },
+        'hwproc', 'hwmemday', 'pocketwork', 'lifecyc'] },
   /* 虫巢思维（2026-11-29 加）：它本来就有一整套自己的页面（8782/fleet：电脑巡检 /
      软件清单 / 远程锁定重启），拆成卡片等于把它的界面重写一遍。所以这一页不搬卡，
      中间铺一块整页舞台 —— 页壳、标签、回工作台跟别的页一样，内容走 /px/nest 反代。
@@ -255,6 +255,21 @@ function buildMorePage() {
         writeJSON(LS_PGSZ, all);
       }
       localStorage.setItem('dash_hwp_grow', '1');
+    }
+  } catch (e) { /* 存档读不出来就按默认尺寸 */ }
+  // 本体启停 2026-12-04 补了事件列表（9 行），7 格高装不下——card 是 overflow:hidden，
+  // 最后一行会被裁掉半截。跟上面同一个手法：只替它长这一次。
+  // 不按 pageKey 找：这张卡只在巡检页，但用户当时可能在首页，标记一样要打上。
+  try {
+    if (!localStorage.getItem('dash_life_grow')) {
+      const all = readJSON(LS_PGSZ, null) || {};
+      let dirty = false;
+      Object.keys(all).forEach(k => {
+        const b = all[k] && all[k].lifecyc;
+        if (b && b[1] < 8) { all[k].lifecyc = [b[0], 8]; dirty = true; }
+      });
+      if (dirty) writeJSON(LS_PGSZ, all);
+      localStorage.setItem('dash_life_grow', '1');
     }
   } catch (e) { /* 存档读不出来就按默认尺寸 */ }
   // 2026-11-29 并页迁移：本机工作那一页存过的「每卡尺寸」跟着搬到巡检页。

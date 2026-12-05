@@ -1019,6 +1019,115 @@ function setPKTab(v) {
   applyPKTab();
 }
 
+/* ---- 本体启停（2026-12-04）----
+   数据：S.lifecycle（/api/dash 的 lifecycle 段，源头 _本机工作/本体事件.jsonl）。
+   口径：boots = 窗口内服务启动次数；crashes = 上一段没跟 quit 就重启了（换版本的那种
+   断开不算）；uptime_avg = 已收尾会话的平均连续运行时长；running = 当前这一段。 */
+function lcDur(sec) {
+  const n = Math.max(0, Math.round(sec || 0));
+  if (n < 60) return n + ' 秒';
+  if (n < 3600) return Math.round(n / 60) + ' 分';
+  if (n < 86400) {
+    const h = Math.floor(n / 3600), m = Math.round((n % 3600) / 60);
+    return h + ' 时' + (m ? ' ' + m + ' 分' : '');
+  }
+  const d = Math.floor(n / 86400), h = Math.round((n % 86400) / 3600);
+  return d + ' 天' + (h ? ' ' + h + ' 时' : '');
+}
+function lcYmd(d) {
+  const p = n => (n < 10 ? '0' : '') + n;
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function renderLife() {
+  const L = (S && S.lifecycle) || null;
+  const kpi = $('lifeKpi'), band = $('lifeBand'), axis = $('lifeAxis');
+  const list = $('lifeList'), foot = $('lifeFoot'), stat = $('lifeStat'), tip = $('lifeBandTip');
+  if (!kpi) return;
+  if (!L) {
+    kpi.innerHTML = '';
+    band.innerHTML = '<div class="lc-empty">本体还没记过启停（这张卡要有过一次启动之后才有账）</div>';
+    axis.innerHTML = ''; list.innerHTML = ''; foot.textContent = '';
+    if (stat) stat.textContent = '—';
+    return;
+  }
+  const run = L.running || null;
+  if (stat) {
+    stat.textContent = run
+      ? '在跑 ' + lcDur(run.secs) + ' · v' + (run.ver || L.ver || '')
+      : '未在跑 · v' + (L.ver || '');
+  }
+
+  // —— 四格 KPI：启动 / 崩溃 / 平均连续 / 换版本
+  const cells = [
+    { k: '启动', v: L.boots || 0, u: ' 次', s: '近 ' + (L.days || 30) + ' 天',
+      cls: '' },
+    { k: '崩溃', v: L.crashes || 0, u: ' 次', s: (L.crashes ? '没跟正常退出就重启了' : '一次没崩'),
+      cls: L.crashes > 2 ? 'bad' : (L.crashes ? 'warn' : 'ok') },
+    { k: '平均连续', v: lcDur(L.uptime_avg), u: '', s: '最长 ' + lcDur(L.uptime_max),
+      cls: '' },
+    { k: '换版本', v: L.updates || 0, u: ' 次', s: '现 v' + (L.ver || '—'),
+      cls: L.updates > 5 ? 'warn' : '' }
+  ];
+  kpi.innerHTML = cells.map(c =>
+    '<div class="lc-k ' + c.cls + '"><b>' + esc(c.v) + esc(c.u) + '</b>'
+    + '<span>' + esc(c.k) + ' · ' + esc(c.s) + '</span></div>').join('');
+
+  // —— 30 天在线带：按日历补齐（没启动的那天也得留个缺口，不能把日子挤掉）
+  const map = {};
+  (L.days_arr || []).forEach(d => { map[d.d] = d; });
+  const today = new Date();
+  const N = Math.min(60, Math.max(7, L.days || 30));
+  const bars = [];
+  for (let i = N - 1; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = lcYmd(d);
+    const row = map[key] || { d: key, n: 0, mins: 0 };
+    bars.push({ key: key, n: row.n, mins: row.mins, today: i === 0 });
+  }
+  const maxMin = Math.max(60, ...bars.map(b => b.mins));
+  band.innerHTML = bars.map(b => {
+    // 有启动但几乎没在线（比如刚起来就换包）也要看得见：给个 6% 的底；
+    // 连启动都没有的那天才算「没在线」，画成 100% 高的灰底当缺口。
+    const on = b.mins > 0 || b.n > 0;
+    const h = on ? Math.max(6, Math.round(b.mins / maxMin * 100)) : 100;
+    const cls = on ? (b.today ? 'today' : '') : 'zero';
+    const t = b.key.slice(5) + ' · 启动 ' + b.n + ' 次 · 在线 ' + lcDur(b.mins * 60);
+    return '<div class="lc-b ' + cls + '" title="' + esc(t) + '" style="height:' + h + '%">'
+      + '<i style="opacity:' + (on ? Math.min(.95, .35 + b.mins / maxMin * .6).toFixed(2) : 1) + '"></i>'
+      + '</div>';
+  }).join('');
+  axis.innerHTML = bars.map((b, i) => '<span>' +
+    (i === 0 || i === bars.length - 1 || i === Math.floor(bars.length / 2) ? b.key.slice(5) : '') +
+    '</span>').join('');
+  if (tip) {
+    const off = bars.filter(b => b.mins === 0 && b.n === 0).length;
+    tip.textContent = off ? off + ' 天没在线' : '每天都开着';
+  }
+
+  // —— 最近事件：一条启动一段，`secs` 是这一段跑了多久
+  const evs = (L.events || []).slice(0, 9);
+  if (!evs.length) {
+    list.innerHTML = '<div class="lc-empty">还没有事件记录。</div>';
+  } else {
+    list.innerHTML = evs.map(e => {
+      const isApp = e.role === 'app';
+      const crash = !isApp && !e.ok && e.secs != null;
+      const badge = isApp ? '桌面壳' : (crash ? '崩了' : (e.ok ? '正常退出' : '在跑'));
+      const bcls = isApp ? 'app' : (crash ? 'crash' : (e.ok ? '' : 'run'));
+      const dur = e.secs == null ? '在跑' : (crash ? '跑了 ' : '') + lcDur(e.secs);
+      return '<div class="lc-row">'
+        + '<span class="lc-t">' + esc((e.t || '').slice(5, 16)) + '</span>'
+        + '<span class="lc-ev ' + bcls + '">' + esc(badge) + '</span>'
+        + '<span class="lc-ver">' + esc(e.ver ? 'v' + e.ver : '') + '</span>'
+        + '<span class="lc-dur">' + esc(dur) + '</span>'
+        + '</div>';
+    }).join('');
+  }
+  if (foot) {
+    foot.textContent = '共 ' + (L.total || 0) + ' 段启停记录 · 文件 _本机工作/本体事件.jsonl'
+      + (L.app_opens ? ' · 桌面壳开过 ' + L.app_opens + ' 次' : '');
+  }
+}
 function renderHW() {
   hwSeedColors(HR.data);     // 先发色板：进程榜和走势图必须认同一套颜色
   renderHWRange();
@@ -1043,6 +1152,7 @@ function renderHW() {
   renderHwkSubs();           // 「这台机器」卡下面那两个折叠栏（规格摘要 / 展开的规格表）
   renderHWPocket();
   paintHostCaps();           // 本机工作卡头那两枚胶囊（磁盘/内存）—— 同一份机器数据
+  renderLife();              // 本体启停：只吃 /api/dash 的 lifecycle 段，巡检页才有
 }
 /* 本机工作卡头的两枚胶囊：磁盘 / 内存。
    只报两个数，详细版（趋势、外置盘、网络、功耗、显存、CPU 核数）全在巡检

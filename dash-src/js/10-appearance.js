@@ -1075,7 +1075,8 @@ const PAGE_SZ = {
   // 巡检页：只放机器与服务（2026-11-29 晚第二次拆页后剩十一张）。宽度一律 6：
   // 它们都是「一条主图 + 一列排行」的整幅卡，半宽会把图压成 300px 反而看不清。
   ops:  { ops: [6, 6], svcgrid: [6, 4], hwkpi: [6, 6], mspec: [6, 7], storm: [3, 5],
-          inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7] },
+          inspLog: [6, 7], sysmap: [6, 11], hwproc: [6, 8], hwmemday: [6, 5], pocketwork: [6, 7],
+          lifecyc: [6, 8] },
   // Agent 监控页：原 PAGE_SZ.host 那一套（数值一个没改，2026-11-29 并页时搬走过一次，
   // 现在原样搬回来）。顺序跟 PAGES.host.ids 对齐：谁在跑 → 钱 → 说了什么 → 节奏 → 知识。
   host: { hostwork: [6, 10], hwtask: [6, 9],
