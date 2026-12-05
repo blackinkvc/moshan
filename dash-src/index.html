@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-05a">
+<meta name="moshan-page" content="2026-12-06a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -1346,6 +1346,34 @@
         <button class="btn-line" id="btnImpDo">导入</button>
       </div>
     </div>
+    <!-- 版本更新（2026-12-05）：接口（/api/update/check|download|state|apply）
+         服务端一直有，前端却没有入口 —— 想换版本只能去 GitHub Release 手动下。
+         这里做成三下：检查 → 下载并更新 → 装完自己重开。
+         两个平台都不碰数据：安装只覆盖程序目录，配置在 state_dir、文件在 library_dir。 -->
+    <div class="set-grp">
+      <div class="set-t">版本更新</div>
+      <div class="set-row">
+        <div class="sl"><b>当前版本</b><span id="upNow">—</span></div>
+        <button class="btn-line" id="btnUpCheck">检查更新</button>
+      </div>
+      <!-- 外壳与本体分开报：0.3.19 那次 sidecar 换了、.app 的 Info.plist 没换，
+           面板一边写 0.3.18 一边说「已是最新 0.3.19」，两个数都对但看着像 bug。
+           外壳落后时明说「点一次更新就对齐」，别让人以为中台版本号自己会变。 -->
+      <div class="set-row" id="upShellRow" hidden>
+        <div class="sl"><b>外壳</b><span id="upShell">—</span></div>
+      </div>
+      <div class="set-row" id="upFound" hidden>
+        <div class="sl"><b id="upLatest">—</b><span id="upNotes">—</span></div>
+        <button class="btn-line" id="btnUpGet">下载并更新</button>
+      </div>
+      <div class="set-row" id="upProg" hidden>
+        <div class="sl" style="min-width:0">
+          <b id="upPhase">—</b><span id="upPct">—</span>
+          <div class="up-bar" id="upBarWrap" hidden><i id="upBar"></i></div>
+        </div>
+        <a class="btn-line" id="upPage" href="#" target="_blank" rel="noopener" hidden>手动下载</a>
+      </div>
+    </div>
     <div class="set-grp">
       <div class="set-t">关于</div>
       <div class="set-row">
@@ -1716,6 +1744,9 @@
       <button type="button" id="alReload">重新探测</button></div>
   </div>
 </div>
+<script>
+//@js:js/18-update.js
+</script>
 <style>
 /*@css:css/90-agentlink.css*/
 </style>
