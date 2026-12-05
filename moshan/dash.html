@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-04e">
+<meta name="moshan-page" content="2026-12-05a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -124,7 +124,9 @@
 html,body{margin:0;padding:0}
 body{
   background:var(--bg);color:var(--tx);
-  font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  /* 字体栈两头都要有：mac 走 -apple-system，Windows 走 Segoe UI（拉丁）+ 雅黑（汉字）。
+     少了 Segoe UI 的话，WebView2 里西文会落到雅黑，字宽和数字观感明显不对。 */
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Segoe UI","Microsoft YaHei",sans-serif;
   letter-spacing:.008em;
   -webkit-font-smoothing:antialiased;
   -moz-osx-font-smoothing:grayscale;
