@@ -76,6 +76,18 @@ fn writable(dir: &Path) -> bool {
 /// 五道门一道都不能省：平台 / 是否 frozen / 找不找得到 .app / AppTranslocation /
 /// /Volumes/ / 父目录可写。文案是前端直接显示的，一个字都别改。
 pub fn in_place_blocked(ctx: &Ctx) -> String {
+    if cfg!(windows) {
+        // Windows 走「静默覆盖安装」：安装包自己会替换程序目录，数据不在那儿。
+        // 唯一的前提是找得到要重新拉起的壳，否则装完没人开窗口，等于把程序藏了。
+        if !ctx.frozen {
+            return "源码运行，没有可替换的安装目录（装一次安装包之后就能一键更新）".into();
+        }
+        return if app_exe().is_some() {
+            String::new()
+        } else {
+            "找不到安装目录里的启动程序（像是手动解包放的），这个版本要手动装一次".into()
+        };
+    }
     if !cfg!(target_os = "macos") {
         return "这个平台走安装程序".into();
     }
@@ -368,6 +380,190 @@ pub fn apply_in_place(pkg: &Path, state_dir: &Path) -> Result<ApplyInfo, String>
         hint: APPLY_HINT.to_string(),
     })
 }
+
+// ---------------------------------------------------------------- Windows 原地更新
+
+/// 安装目录里的「桌面壳」可执行文件（Tauri 那条线叫 `moshan-desktop.exe`，
+/// PyInstaller/Inno 那条线叫 `Moshan.exe`）。
+///
+/// sidecar 自己的 exe 就在同一目录，所以不能用「找个 exe」了事：更新完要拉起的
+/// 是壳（它负责开窗口/开浏览器），不是再起一个 sidecar。`uninstall.exe` 与自身
+/// 都必须排除 —— 前者会把刚装好的东西卸掉，后者只能起一个没有界面的服务。
+pub fn app_exe() -> Option<PathBuf> {
+    if let Some(v) = std::env::var_os("MOSHAN_APP_EXE") {
+        if !v.is_empty() {
+            return Some(PathBuf::from(v));
+        }
+    }
+    let self_exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
+    let dir = self_exe.parent()?;
+    let me = self_exe.file_name()?.to_string_lossy().to_lowercase();
+    let mut named: Vec<PathBuf> = Vec::new();
+    let mut any: Vec<(u64, PathBuf)> = Vec::new();
+    let it = std::fs::read_dir(dir).ok()?;
+    for e in it.flatten() {
+        let p = e.path();
+        let name = p.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !name.ends_with(".exe") || name == me || name.contains("uninstall") || name.contains("unins") {
+            continue;
+        }
+        if name == "moshan-desktop.exe" || name == "moshan.exe" || name == "moshan native.exe" {
+            named.push(p.clone());
+        }
+        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+        any.push((size, p));
+    }
+    // 名字对得上的优先，顺序按「壳 → 旧命名」；都不认识时取最大的那个 exe
+    // （安装目录里 sidecar 与壳之外还有各种 runtime，最大的一般就是主程序）。
+    for want in ["moshan-desktop.exe", "moshan.exe", "moshan native.exe"] {
+        if let Some(p) = named.iter().find(|p| {
+            p.file_name().map(|s| s.to_string_lossy().to_lowercase()) == Some(want.to_string())
+        }) {
+            return Some(p.clone());
+        }
+    }
+    any.sort_by(|a, b| b.0.cmp(&a.0));
+    any.into_iter().next().map(|(_, p)| p)
+}
+
+/// 这个安装包里该用哪套静默参数。
+///
+/// Tauri 的 NSIS 安装器认 `/S`；旧线（PyInstaller + Inno Setup）认
+/// `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`。两套互不认识对方的关键字，
+/// 但不能混着传就完事：Inno 收到 `/S` 会当未知参数忽略、然后**弹向导**，
+/// 静默更新就变成「卡在后台等用户点下一步」。所以按包名先判，再给参数。
+pub fn silent_args(pkg: &Path) -> Vec<String> {
+    let n = pkg.file_name().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // `Moshan_0.3.19_x64-setup.exe`（Tauri NSIS）
+    if n.ends_with("-setup.exe") && n.contains('_') {
+        return vec!["/S".into()];
+    }
+    // `Moshan-0.3.19-windows-x64-Setup.exe`（Inno）
+    if n.contains("windows") && n.contains("-setup") {
+        return vec![
+            "/VERYSILENT".into(),
+            "/SUPPRESSMSGBOXES".into(),
+            "/NORESTART".into(),
+            "/NOCANCEL".into(),
+        ];
+    }
+    // 认不出就两套都给：两边都只认自己那个，另一个被忽略。
+    vec!["/S".into(), "/VERYSILENT".into(), "/SUPPRESSMSGBOXES".into(), "/NORESTART".into()]
+}
+
+/// Windows 侧的一键更新：起一个脱离的 PowerShell 脚本，等本进程退出 → 关壳 →
+/// 静默覆盖安装 → 拉起新版本。
+///
+/// 为什么不是「直接启动安装包」：安装器要覆盖 `moshan.exe` 自己，而它正被本进程
+/// 占用；静默模式下没有「请关闭程序」的对话框可点，安装会直接失败。所以必须由
+/// 第三方进程来做，本进程先自杀（与 macOS 的 helper 是同一套思路）。
+///
+/// 为什么用 PowerShell 而不是 .cmd：安装目录/用户名可能是中文，`cmd.exe` 按 ANSI
+/// 解析命令行参数，中文路径到不了 `%~1`。PS1 文件用 UTF-8 **带 BOM** 写，路径
+/// 内联在脚本里，避开整个编码问题（PS 5.1 无 BOM 会按 GBK 解，反而更糟）。
+const WIN_HELPER: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
+$pkg  = '@PKG@'
+$app  = '@APP@'
+$pid0 = @PID@
+$log  = '@LOG@'
+$args_ = @ARGS@
+function L($m){ "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  $m" | Out-File -LiteralPath $log -Append -Encoding utf8 }
+L "helper 起：pid=$pid0 pkg=$pkg"
+for ($i = 0; $i -lt 240; $i++) {
+  if (-not (Get-Process -Id $pid0 -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 500
+}
+Start-Sleep -Seconds 1
+if (Get-Process -Id $pid0 -ErrorAction SilentlyContinue) {
+  L "旧进程 120 秒仍未退出，强制结束"
+  Stop-Process -Id $pid0 -Force
+  Start-Sleep -Seconds 1
+}
+L "关掉桌面壳与残留实例"
+Stop-Process -Name 'moshan-desktop' -Force
+Stop-Process -Name 'moshan' -Force
+Start-Sleep -Seconds 2
+L "开始静默安装：$($args_ -join ' ')"
+$p = Start-Process -FilePath $pkg -ArgumentList $args_ -PassThru -Wait
+L "安装器退出码 = $($p.ExitCode)"
+Start-Sleep -Seconds 3
+if (Test-Path -LiteralPath $app) {
+  Start-Process -FilePath $app
+  L "已拉起 $app"
+} else {
+  L "找不到 $app，让用户自己开一次"
+}
+exit 0
+"#;
+
+fn ps_quote(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// `updater.apply_in_place()` 的 Windows 版。
+pub fn apply_in_place_win(pkg: &Path, state_dir: &Path) -> Result<ApplyInfo, String> {
+    let is_exe = pkg
+        .extension()
+        .map(|s| s.to_string_lossy().to_lowercase() == "exe")
+        .unwrap_or(false);
+    if !is_exe {
+        return Err("这个包不是 .exe 安装程序，没法在 Windows 上原地替换".into());
+    }
+    let app = app_exe().ok_or_else(|| "找不到安装目录里的启动程序".to_string())?;
+
+    let work = state_dir
+        .join("updates")
+        .join(format!("apply-{}", super::util::now_epoch() as i64));
+    std::fs::create_dir_all(&work).map_err(|e| format!("建更新工作目录失败：{e}"))?;
+
+    let log = work.join("apply.log");
+    let args = silent_args(pkg)
+        .iter()
+        .map(|a| format!("'{}'", ps_quote(a)))
+        .collect::<Vec<_>>()
+        .join(",");
+    let script = WIN_HELPER
+        .replace("@PKG@", &ps_quote(&pkg.to_string_lossy()))
+        .replace("@APP@", &ps_quote(&app.to_string_lossy()))
+        .replace("@LOG@", &ps_quote(&log.to_string_lossy()))
+        .replace("@PID@", &std::process::id().to_string())
+        .replace("@ARGS@", &args);
+    let script_path = work.join("apply.ps1");
+    // **带 BOM 写**：PS 5.1 对无 BOM 的 UTF-8 按 ANSI(GBK) 解，中文路径会碎。
+    let mut body = String::from("\u{feff}");
+    body.push_str(&script);
+    std::fs::write(&script_path, body).map_err(|e| format!("写更新脚本失败：{e}"))?;
+
+    let mut cmd = Command::new("powershell");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-File",
+    ])
+    .arg(&script_path)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // 脱离会话：本进程 1.5 秒后就 exit(0)，同组子进程会被一起收走。
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    }
+    let child = cmd.spawn().map_err(|e| format!("启动更新脚本失败：{e}"))?;
+    drop(child);
+
+    Ok(ApplyInfo { app, work, hint: APPLY_HINT_WIN.to_string() })
+}
+
+pub const APPLY_HINT_WIN: &str = "正在更新：程序会自己关掉，静默装完再打开，约 20 秒。设置和文件都不会动。";
 
 // ---------------------------------------------------------------- 打开安装包
 

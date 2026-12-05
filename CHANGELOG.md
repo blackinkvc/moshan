@@ -27,6 +27,40 @@
   卡片摘要写「已停用 · N 天前停的」，详情里点明「下面的数字都是那一次的」。
   采集服务一旦重启、文件一动，就自动回到正常口径，不需要改配置。
 
+## [0.3.19] - 2026-12-05
+
+### 新增
+- **设置里有了「版本更新」：检查 → 下载并更新 → 装完自己重开**。接口
+  （`/api/update/check|download|state|apply`）本来就有，但前端一直没有入口，
+  想换版本只能去 GitHub Release 手动下。现在设置最上面一组三行就能走完：
+  有新版本时设置齿轮上会多一颗红点，打开抽屉才看得到版本号与更新说明。
+- **Windows 也能一键原地更新了**。以前这个平台只会「打开安装包让你点下一步」；
+  现在下载完起一个脱离会话的 PowerShell helper：等 sidecar 退出 → 关掉桌面壳 →
+  静默覆盖安装 → 拉起新版本。参数按包名挑（Tauri NSIS 用 `/S`，旧线 Inno 用
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART`），不混传 —— 混传时 Inno 会忽略
+  `/S` 然后**弹向导**，静默更新变成卡在后台等人点。
+- **Release 里两个 Windows 安装包不会再挑错**：`Moshan_x.y.z_x64-setup.exe`（Tauri，
+  装到 `%LOCALAPPDATA%\Moshan`）与 `Moshan-x.y.z-windows-x64-Setup.exe`（Inno，装到
+  `...\Programs`）以前按名字先到先得，选错就会出现两份程序、桌面图标指向旧的那份。
+  现在 NSIS 优先，与当前主线一致。
+
+### 修复
+- **Windows 上 HOME 是空的，token 账与数据源清点全线失明**：全仓四十多处路径拼接
+  读的都是 `HOME`，而 Windows 只有 `USERPROFILE`，于是 `/api/sources` 里 14 个源
+  全部「没找到」（连确实存在的 `.workbuddy\projects` 都报没找到），会话读不到 →
+  `/api/overview` 的 token 恒为 0。改为启动时先把 `HOME` 补成 `USERPROFILE`，
+  一处修好、所有读 HOME 的地方一起恢复。
+- **Cherry Studio 在 Windows 被误判「没装」**：`cherry.rs` 把库路径写死成 macOS 的
+  `$HOME/Library/Application Support/CherryStudio/...`，Windows 上拼出来连盘符都没有。
+  改成按平台给候选（`%APPDATA%`、`%LOCALAPPDATA%`、`UserProfile\AppData\Roaming`），
+  取第一个存在的。
+- **「本机工作」里看不到 WorkBuddy，TRAE 还会把别家挤掉**：接入程序 1.0.19 ——
+  ① WorkBuddy（CodeBuddy 内核）的会话是 `{type:message, role, content[]}` 与
+    `{type:ai-title, aiTitle}`，旧解析只认 `intent/task`，一条都取不到；现在按 role
+    取用户消息与助手回复，标题优先，尾部行数 12 → 60（原来只读到 function_call 段）。
+  ② 原来一刀切「按时间取前 8」，TRAE 一轮刷 4 条就能把 WorkBuddy / Claude 全挤出去；
+    改成每家保底 2 条再补满 8 条。
+
 ## [0.3.18] - 2026-12-03
 
 ### 修复

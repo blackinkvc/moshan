@@ -75,14 +75,51 @@ fn price_for(model_id: &str, model_name: &str) -> Option<[(f64, f64); 3]> {
     None
 }
 
+/// Cherry Studio 的 sqlite 候选路径，按「最可能先命中」排序。
+///
+/// 原来只写死 macOS 的 `$HOME/Library/Application Support/CherryStudio/...`。
+/// Windows 上 Cherry 把库放在 `%APPDATA%\CherryStudio\Data\cherrystudio.sqlite`，
+/// 而 `$HOME/Library/...` 拼出来连盘符都没有（HOME 为空时是相对路径），
+/// 于是用量卡一直显示「这台机器上没装 Cherry Studio」——明明装了、刚用过。
+pub fn db_candidates() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut push = |p: PathBuf| {
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    #[cfg(target_os = "macos")]
+    {
+        push(crate::paths::app_data_dir().join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+    }
+    #[cfg(windows)]
+    {
+        // %APPDATA%\CherryStudio 是主路径；%LOCALAPPDATA% 与 UserProfile 兜底，
+        // 后者是 HOME 补上之后的老写法，留着兼容已经按它落过盘的环境。
+        push(crate::paths::app_data_dir().join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            push(PathBuf::from(local).join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+        }
+        push(PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default())
+            .join("AppData").join("Roaming").join("CherryStudio")
+            .join("Data").join("cherrystudio.sqlite"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        push(crate::paths::app_data_dir().join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+    }
+    // 最后的兜底：不管平台，把三种形状都排上（哪个存在用哪个）。
+    let home = crate::paths::home_dir();
+    push(home.join("Library").join("Application Support").join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+    push(home.join("AppData").join("Roaming").join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+    push(home.join(".config").join("CherryStudio").join("Data").join("cherrystudio.sqlite"));
+    out
+}
+
+/// 取第一个存在的候选；都不存在时返回旧口径的那条（用于「没装」的文案与路径展示）。
 pub fn db_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    Path::new(&home)
-        .join("Library")
-        .join("Application Support")
-        .join("CherryStudio")
-        .join("Data")
-        .join("cherrystudio.sqlite")
+    let c = db_candidates();
+    c.iter().find(|p| p.exists()).cloned().unwrap_or_else(|| c[0].clone())
 }
 
 /// `_sig(path) = (st_mtime_ns, st_size)`。

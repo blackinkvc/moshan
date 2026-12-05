@@ -51,6 +51,11 @@ async fn main() {
     // 显式装 ring —— 与 reqwest 手上那份实现一致，证书链/签名算法不会分叉。
     let _ = rustls::crypto::ring::default_provider().install_default();
 
+    // Windows 上只有 USERPROFILE，没有 HOME；而全仓四十多处路径拼接读的都是 HOME。
+    // 不先补这一刀，Cherry 的账、各客户端的会话源、数据源清点会一起变成「找不到」。
+    // 必须排在任何 `paths::` / 目录解析之前。
+    paths::ensure_home();
+
     // 端口三种来源，优先级从高到低：
     //   1. `MOSHAN_RS_PORT`：测试/多实例/对拍显式指定，此时**不动配置、不开 TLS**；
     //   2. `MOSHAN_NO_BOOT=1`：只读配置里的 port/local_port，缺省 8321/8323；
