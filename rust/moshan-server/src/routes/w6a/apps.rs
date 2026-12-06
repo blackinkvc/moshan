@@ -45,12 +45,24 @@ fn ext_catalog() -> &'static Vec<Value> {
 }
 
 const APP_MAX: usize = 30;
-const POSIX_ONLY: &[&str] = &[
-    "gallery", "reader", "media", "inspect", "llmcost", "follow", "review", "gateway", "qdrant",
-];
+/// 只有 macOS 上才有实现的入口。判据是「这台机器上有没有实现」，不是操作系统名：
+/// 2026-12-06 之前 `posix_ok` 写成 `!cfg!(windows)`，Windows 上整个清单被清空，
+/// EVO 的顶栏、服务方阵、我的应用全成了空的。
+/// `inspect`（`/dash?v=ops` 纯页面）与 `llmcost`（`_插件` 独立进程）不在表里。
+const POSIX_ONLY: &[&str] = &["gallery", "reader", "media", "review", "follow", "gateway", "qdrant"];
 
 fn posix_ok(aid: &str) -> bool {
-    cfg!(not(windows)) || !POSIX_ONLY.contains(&aid)
+    posix_ok_for(cfg!(windows), aid)
+}
+
+/// 平台判据的纯函数版：测试要在 mac 上验 Windows 分支，只能把平台当参数传。
+fn posix_ok_for(windows: bool, aid: &str) -> bool {
+    !windows || !POSIX_ONLY.contains(&aid)
+}
+
+/// 本体自带页面（`/dash?v=host`、`/dash?v=ops`）：不探端口、不找启动脚本。
+fn is_page_app(spec: &Value) -> bool {
+    spec.get("url").and_then(|v| v.as_str()).unwrap_or("").starts_with("/dash")
 }
 
 // ------------------------------------------------------------------ 路径
@@ -382,7 +394,10 @@ fn all_specs(ctx: &Ctx) -> Vec<Value> {
             specs.push(a);
         }
     }
-    specs.retain(|a| posix_ok(a.get("id").and_then(|v| v.as_str()).unwrap_or("")));
+    specs.retain(|a| {
+        // 页面型（`/dash?v=ops`）任何平台都留着：它不依赖外部启动脚本。
+        posix_ok(a.get("id").and_then(|v| v.as_str()).unwrap_or("")) || is_page_app(a)
+    });
     // 退役的一律不出现：左栏、我的应用、插件卡都不给它留位置。
     // 连带 `builtin_spec()` 也找不到它，所以「点一下拉起来」这条路自然断了。
     specs.retain(|a| !crate::retired::is_retired(a.get("id").and_then(|v| v.as_str()).unwrap_or("")));
@@ -1354,6 +1369,12 @@ pub fn launch_app(ctx: &Ctx, aid: &str, builtin: bool) -> Value {
                 o.insert("url".into(), json!(str_or_empty(&spec, "url")));
             }
             return got;
+        }
+        // `/dash?v=ops` 这类页面在本体里，端口（8774）只是 mac 上那个巡检插件的：
+        // Windows 上没起它也照样能看能跑（`POST /api/inspect/run` 走本机基线）。
+        if is_page_app(&spec) {
+            return json!({"ok": true, "up": true, "url": str_or_empty(&spec, "url"),
+                          "started": false});
         }
         let port = spec.get("port").and_then(|v| util::int_of(v).ok());
         if port.is_none() || port == Some(0) {
