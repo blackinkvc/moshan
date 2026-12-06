@@ -206,6 +206,7 @@ async fn main() {
 
     let ts_ip = tls::tailscale_ip();
     let ts_name = tls::tailscale_name();
+    let lan_ip = tls::lan_ip();
 
     // ---- 绑定：任一成功就算启动成功；失败的只警告（Python 也只是警告）----
     enum Role {
@@ -218,6 +219,8 @@ async fn main() {
         listener: TcpListener,
         tls: Option<Arc<rustls::ServerConfig>>,
         role: Role,
+        /// 启动日志里这条地址后面跟的说明；`None` 就不打（主端口不打）。
+        tip: Option<&'static str>,
     }
 
     let mut bounds: Vec<Bound> = Vec::new();
@@ -233,6 +236,7 @@ async fn main() {
                 listener: l,
                 tls: tls_cfg.clone(),
                 role: Role::Main,
+                tip: None,
             });
         }
         Err(e) => eprintln!("[警告] 主端口 {main_addr} 绑定失败（{e}）"),
@@ -246,24 +250,40 @@ async fn main() {
                 listener: l,
                 tls: None,
                 role: Role::Local,
+                tip: Some("本机用这个，无证书警告"),
             }),
             Err(_) => eprintln!("[警告] 本机明文端口 {a} 绑定失败（可能被占用）"),
         }
     }
 
+    // 明文口要「手机一输就能开」：Tailscale IP 管在外面用，局域网 IP 管在家用。
+    // 只绑 Tailscale IP 的老毛病有两处 —— Tailscale 没起来时一个明文口都不绑，
+    // 以及在家同一 Wi-Fi 下手机也只剩自签 https（每次都要点「继续」）。
     if tls_cfg.is_some() && plain_port != 0 {
+        let mut plain_addrs: Vec<(String, &'static str)> = Vec::new();
         if let Some(ip) = ts_ip.as_deref() {
+            plain_addrs.push((
+                format!("{ip}:{plain_port}"),
+                "手机在外用这个（Tailscale 要开着），无证书警告",
+            ));
+        }
+        if let Some(ip) = lan_ip.as_deref() {
             let a = format!("{ip}:{plain_port}");
-            if a != main_addr {
-                match TcpListener::bind(&a).await {
-                    Ok(l) => bounds.push(Bound {
-                        addr: l.local_addr().unwrap(),
-                        listener: l,
-                        tls: None,
-                        role: Role::Network,
-                    }),
-                    Err(_) => eprintln!("[警告] 明文端口 {a} 绑定失败（可能被占用）"),
-                }
+            if !plain_addrs.iter().any(|(x, _)| *x == a) {
+                plain_addrs.push((a, "手机在家用这个（同一 Wi-Fi），无证书警告"));
+            }
+        }
+        plain_addrs.retain(|(a, _)| *a != main_addr);
+        for (a, tip) in plain_addrs {
+            match TcpListener::bind(&a).await {
+                Ok(l) => bounds.push(Bound {
+                    addr: l.local_addr().unwrap(),
+                    listener: l,
+                    tls: None,
+                    role: Role::Network,
+                    tip: Some(tip),
+                }),
+                Err(_) => eprintln!("[警告] 明文端口 {a} 绑定失败（可能被占用）"),
             }
         }
     }
@@ -275,21 +295,14 @@ async fn main() {
 
     // ---- 启动日志：照 Python 的形状打 ------------------------------------
     for b in &bounds {
-        if !matches!(b.role, Role::Local | Role::Network) {
-            continue;
+        if let Some(tip) = b.tip {
+            eprintln!("口袋服务 http://{}/?k={token}   （{tip}）", b.addr);
         }
-        let tip = if matches!(b.role, Role::Local) {
-            "本机用这个，无证书警告"
-        } else {
-            "手机用这个，无证书警告"
-        };
-        eprintln!("口袋服务 http://{}/?k={token}   （{tip}）", b.addr);
     }
     eprintln!("口袋服务 {scheme}://127.0.0.1:{port}");
     if let Some(name) = ts_name.as_deref() {
         eprintln!("         {scheme}://{name}:{port}/?k={token}");
     }
-    let lan_ip = tls::lan_ip();
     for ip in [ts_ip.as_deref(), lan_ip.as_deref()].into_iter().flatten() {
         eprintln!("         {scheme}://{ip}:{port}/?k={token}");
     }
