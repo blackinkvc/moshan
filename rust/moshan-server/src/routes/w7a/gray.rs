@@ -871,3 +871,29 @@ pub async fn images(
     ]))
     .into_response()
 }
+
+// ---------------------------------------------------------------- 页面
+
+/// `/gray`：灰色扫码下载页（手机端）。
+///
+/// 正文是 `app_dir/gray.html`（仓库里是 `moshan/gray.html`，与 ui.html 同级）。
+/// **读盘而不是 include_str!**：和 `/` 一样，改页面不用重编、不用重启服务。
+///
+/// 这条页面以前由 Python 的 `gray.py` 应答；Python 服务下线后 `/gray` 变成 404，
+/// 口袋首页「更多」里那颗「灰色 · 扫码下载」就成了死链（2026-12-06 用户报「坏了」）。
+/// 现在由本体直接读同一份文件应答，`/api/gray/*` 同源，页面不用改一个字。
+pub async fn page(State(ctx): CtxState) -> Response {
+    let f = ctx.app_dir.join("gray.html");
+    match std::fs::read_to_string(&f) {
+        Ok(body) => crate::routes::u::util::html(200, body, &[("cache-control", "no-store")]),
+        Err(e) => crate::routes::u::util::html(
+            500,
+            format!(
+                "<!doctype html><meta charset=utf-8><h1>灰色</h1>\
+                 <p>页面文件缺失：{}</p><p>{e}</p>",
+                f.display()
+            ),
+            &[("cache-control", "no-store")],
+        ),
+    }
+}

@@ -19,19 +19,28 @@ use axum::routing::{get, post};
 use axum::Router;
 use std::sync::Arc;
 
-/// 灰测六条：Python 的 `server.py` 从未 import/注册 `gray.register()` ——
-/// 这套接口在 Python 里其实是 404。迁完之后默认**继续不挂**，用
-/// `MOSHAN_GRAY=1` 启动才启用：灰测是独立机器的活，默认挂进主服务会让
-/// `/api/gray/status` 从 404 变 200，前端与监控的判据都会跟着变。
+/// 「灰色 · 扫码下载」一整页：页面 + 六条接口。
+///
+/// 历史：这六条接口在 Python 里从来没被 `server.py` 注册过（`gray.register()`
+/// 无人调用），所以对拍时默认也**不挂**，要用 `MOSHAN_GRAY=1` 才开。
+/// 2026-12-06 起改了：口袋首页「更多」抽屉里那颗「灰色 · 扫码下载」跳的就是 `/gray`，
+/// Python 服务一停这条链就整条断了（死链 + `/api/gray/status` 404）。功能是用户天天在用的，
+/// 不再是「独立机器的灰测」，所以默认挂上。
 pub fn gray_router() -> Router<Arc<Ctx>> {
     Router::new()
-        // ---- 灰测任务机
+        // ---- 页面（手机端入口）
+        .route("/gray", get(gray::page))
+        .route("/gray/", get(gray::page))
+        // ---- 任务机
         .route("/api/gray/status", get(gray::status))
         .route("/api/gray/qr", post(gray::qr))
         .route("/api/gray/run", post(gray::run))
         .route("/api/gray/task/{tid}", get(gray::task))
         .route("/api/gray/stop", post(gray::stop))
         .route("/api/gray/images", post(gray::images))
+        // 上传类：二维码图与批量存图，上限按 max_upload_mb（默认 500MB）走。
+        // axum 默认 2MB，不铺这层会在进 handler 前就 413。这条 layer 只盖本组路由。
+        .layer(DefaultBodyLimit::max(600 * 1024 * 1024))
 }
 
 pub fn router() -> Router<Arc<Ctx>> {

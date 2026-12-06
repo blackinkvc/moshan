@@ -72,7 +72,7 @@ fi
 # 页面资源：网页模式（浏览器 / 手机）仍要用，服务端认 app_dir 靠它。
 # 取运行目录那份最新的（它就是线上在跑的那份），退回仓库里的。
 mkdir -p "${APP}/Contents/Resources/assets"
-for f in dash.html ui.html hostwork_ui.html molu.html; do
+for f in dash.html ui.html hostwork_ui.html molu.html gray.html; do
   for c in "$HOME/MoshanRT/_工作台/${f}" "${REPO}/moshan/${f}"; do
     if [ -f "$c" ]; then cp "$c" "${APP}/Contents/Resources/assets/${f}"; break; fi
   done
