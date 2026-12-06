@@ -100,10 +100,31 @@ pub const INFRA_SERVICES: &[(&str, &str, i64)] = &[
     ("qdrant", "向量库 Qdrant", 6333),
 ];
 
+/// 只有 macOS 上才有实现的入口：启动器是 `.command`、数据在 mac 的目录里。
+///
+/// 2026-12-06 之前这里写的是 `!cfg!(windows)`，把 Windows 上的**全部**内置卡片
+/// 一刀切掉了 —— EVO 顶栏只剩 dash.html 自报的 11 张 view 卡，巡检 / 算价 /
+/// 炼化 / 股权 全不见，`/api/dash` 的 services 段是 0 条。判据应该是
+/// 「这台机器上有没有它的实现」，而不是「操作系统叫什么」。
+///
+/// 表里只放真 mac-only 的：`inspect`（`/dash?v=ops` 纯页面，本体自算数据）、
+/// `llmcost`（`_插件` 里的独立进程，Windows 能跑）都不该进来。
+const POSIX_ONLY: &[&str] =
+    &["gallery", "reader", "media", "review", "follow", "gateway", "qdrant"];
+
 fn posix_ok(aid: &str) -> bool {
-    // os.name == "posix"；Windows 分支在 Rust 侧按非 posix 处理
-    let _ = aid;
-    !cfg!(windows)
+    posix_ok_for(cfg!(windows), aid)
+}
+
+/// 平台判据的纯函数版：测试要在 mac 上验 Windows 分支，只能把平台当参数传。
+fn posix_ok_for(windows: bool, aid: &str) -> bool {
+    !windows || !POSIX_ONLY.contains(&aid)
+}
+
+/// 「本体自带页面」型入口（`/dash?v=host`、`/dash?v=ops`）：页面与数据都在本体里，
+/// 不需要外部进程，任何平台都该显示、都算活着。
+fn is_page_app(a: &Value) -> bool {
+    str_or(a.get("url")).starts_with("/dash")
 }
 
 // ------------------------------------------------------------------ 用户插件清单
@@ -396,7 +417,12 @@ pub fn all_specs(ctx: &Ctx) -> Vec<Value> {
     }
     specs
         .into_iter()
-        .filter(|a| posix_ok(&str_or(a.get("id"))))
+        // 平台表说「只有 mac 有实现」的，先看这台机器上是不是真装了：
+        // 装了（启动脚本 / 插件包在）就该显示 —— EVO 上把 reader 的包拷过去
+        // 也能自己回来，而不是被平台判断一直按着。
+        .filter(|a| {
+            posix_ok(&str_or(a.get("id"))) || is_page_app(a) || svc_installed(ctx, a).0
+        })
         // 退役项不进清单：网页版的「服务方阵」「我的应用」都由这里出数，
         // 在出口处掐一次，比在每个调用点各判一遍靠谱。
         .filter(|a| !crate::retired::is_retired(&str_or(a.get("id"))))
@@ -483,7 +509,11 @@ fn svc_installed(ctx: &Ctx, spec: &Value) -> (bool, String) {
     }
     let mut ok = true;
     let mut why = String::new();
-    if truthy(&spec.get("self").cloned().unwrap_or(Value::Null))
+    if is_page_app(spec) {
+        // `/dash?v=ops` 这类：页面和读数都由本体现算，没有外部脚本可查，
+        // 也永远不会「没装」。判成没装会让巡检在 Windows 上一直是个灰点。
+        ok = true;
+    } else if truthy(&spec.get("self").cloned().unwrap_or(Value::Null))
         || truthy(&spec.get("ext").cloned().unwrap_or(Value::Null))
     {
         ok = true;
@@ -541,16 +571,17 @@ pub fn services(ctx: &Ctx) -> Vec<Value> {
     let mut items: Vec<(String, String, i64, String, bool, String)> = Vec::new();
     let mut spec_by_id: HashMap<String, Value> = HashMap::new();
     for a in &specs {
-        if !posix_ok(&str_or(a.get("id"))) {
-            continue;
-        }
+        // 这里不再按平台判：`all_specs()` 出口已经按「平台 + 这台机器装没装」筛过一遍，
+        // 再判一次会把「mac-only 但真装了」的又掐掉。
         let port = a
             .get("svc_port")
             .and_then(|v| v.as_i64())
             .or_else(|| a.get("port").and_then(|v| v.as_i64()));
         let Some(port) = port else { continue };
-        let sack = truthy(&a.get("self").cloned().unwrap_or(Value::Null));
-        let href = if sack { String::new() } else { str_or(a.get("url")) };
+        // 页面型（`/dash?v=ops`）不探端口：它的数据由本体现算，8774 没起也是活的。
+        let selfy = truthy(&a.get("self").cloned().unwrap_or(Value::Null));
+        let sack = selfy || is_page_app(a);
+        let href = if selfy { String::new() } else { str_or(a.get("url")) };
         let name = {
             let s = str_or(a.get("svc_name"));
             if s.is_empty() { str_or(a.get("name")) } else { s }
@@ -641,6 +672,10 @@ pub fn apps_payload(ctx: &Ctx) -> Value {
             false
         } else if let Some(r) = &rec {
             ext_running(r)
+        } else if is_page_app(&a) {
+            // `/dash?v=host`、`/dash?v=ops`：页面在本体里，没有独立进程可探。
+            // 早先这里按 8774 探活，Windows 上巡检就永远是个灰点。
+            true
         } else if port.is_none() {
             true
         } else {
@@ -973,4 +1008,48 @@ pub fn read_notes(ctx: &Ctx) -> Value {
         "diary": diary,
         "updated_at": str_or(m.get("updated_at")),
     })
+}
+
+// ---------------------------------------------------------------- 测试
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 这张表盯的是一件事：**Windows 上不能再一刀切**。
+    /// 2026-12-06 之前 `posix_ok` 是 `!cfg!(windows)`，EVO 的顶栏只剩 11 张卡片、
+    /// `/api/dash` 的 services 段 0 条 —— 巡检 / 算价 / 炼化全在，就是不给入口。
+    #[test]
+    fn windows_keeps_entries_it_can_actually_run() {
+        for id in ["inspect", "llmcost", "pocket", "hostwork", "nest", "equity"] {
+            assert!(posix_ok_for(true, id), "{id} 在 Windows 上应该显示");
+        }
+        assert!(posix_ok_for(false, "inspect"), "mac 上当然也显示");
+    }
+
+    #[test]
+    fn windows_hides_mac_only_launchers() {
+        for id in ["gallery", "reader", "media", "review", "follow"] {
+            assert!(!posix_ok_for(true, id), "{id} 是 mac 启动器，Windows 上该藏");
+            assert!(posix_ok_for(false, id), "mac 上不能藏");
+        }
+    }
+
+    #[test]
+    fn page_app_is_recognised_by_url() {
+        assert!(is_page_app(&json!({"url": "/dash?v=ops"})));
+        assert!(is_page_app(&json!({"url": "/dash?v=host"})));
+        assert!(!is_page_app(&json!({"url": "http://127.0.0.1:8774/"})));
+        assert!(!is_page_app(&json!({"url": ""})));
+        assert!(!is_page_app(&json!({})));
+    }
+
+    /// 内置表里每个「页面型」入口都必须自带页面，否则 Windows 上点开会是死链。
+    #[test]
+    fn every_builtin_entry_survives_somewhere() {
+        for a in BUILTIN_APPS {
+            let ok = posix_ok_for(true, a.id) || posix_ok_for(false, a.id);
+            assert!(ok, "{} 在两种平台上都不显示", a.id);
+        }
+    }
 }
