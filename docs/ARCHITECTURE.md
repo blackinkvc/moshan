@@ -77,9 +77,11 @@ launcher.main()
 ```
 检查  GET /repos/{repo}/releases/latest  → 取 tag_name 与 assets
 比对  version.is_newer(latest, current)
-下载  浏览器下载资产到 state/updates/，边下边算 sha256
-校验  与 GitHub 提供的 digest 比对，不匹配立刻删除
-安装  用系统默认程序打开 dmg / exe，交给系统安装流程覆盖程序目录
+下载  state/updates/ 下，多源（配置镜像 → 上次成功 → 直连 → 网页直链 → 内置镜像）
+      每条地址最多 3 次，断了用 Range 续；换源则进度清零，不跨源拼字节
+校验  下完整份算 sha256，与 GitHub 的 digest 比对，不匹配立刻删除
+安装  一键：macOS 解包换 .app（helper 等本进程退出）、Windows 静默覆盖安装
+      （PowerShell helper 等本进程退出 → 关壳 → /S 或 /VERYSILENT → 拉起新版本）
 ```
 
 **B. 主机推送（`update.mode = push`，给连不上 github.com 的机器）**
@@ -100,10 +102,19 @@ launcher.main()
 「另一个用户的家」，表现为「重启后变成第一次启动、配置和令牌全丢」。
 这个坑只有在真机上重启过一次才看得见，源码态本机复现不了。
 
-**为什么 GitHub 那条路不做热替换**：macOS 上 `.app` 运行中无法安全替换自身，
-Windows 上运行中的 exe 被锁。真要做必须「拉起新进程 → 旧进程自杀 → 失败回滚」三段式，
-任一段出错就是一个半个坏软件。所以走 GitHub 的机器交给系统安装流程 ——
-失败也不会破坏现有安装。
+**热替换怎么做**：macOS 上 `.app` 运行中不能替换自身，Windows 上运行中的 exe
+被锁，所以两边都是三段式 —— **先起一个脱离会话的 helper，本进程自杀，helper 等
+pid 真退场后再动手，失败回滚**。
+
+- macOS：`mv app app.moshan-old` → `ditto new app` → `open app`，任何一步失败都把
+  旧包挪回来；替换前 `codesign --verify` 硬门，签坏的包直接不上。
+- Windows：等 sidecar 退出 → `Stop-Process moshan / moshan-desktop` → 静默跑安装器
+  （Tauri NSIS `/S`，旧线 Inno `/VERYSILENT`）→ 拉起 `moshan-desktop.exe`。
+  **判「能不能原地更新」用的是 `updater::windows_installed()`**（`assets` 与 sidecar
+  的 exe 同级，或同级有 `unins*.exe`），不是 `ctx.frozen` —— 后者判的是「资源目录在
+  `.app` 包里」，Windows 恒为 false，拿它判会让装好的机器被当成源码运行（0.3.19 /
+  0.3.20 就是这样：包下完了，一点安装就回「迁移期不执行源码原地替换」）。
+  `frozen` 保持原义，因为它还决定可写数据落 `assets/` 还是 state_dir。
 
 主机推送那条路没法交给安装器（源码部署没有安装包），所以它把上面那套风险逐条兜住：
 备份、校验、白名单解包、环境变量钉死、rollback。它仍然不是「原子」更新
