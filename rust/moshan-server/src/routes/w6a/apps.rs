@@ -1146,6 +1146,10 @@ pub fn apps_payload(ctx: &Ctx) -> Value {
             false
         } else if let Some(r) = &rec {
             running(r)
+        } else if is_page_app(&a) {
+            // `/dash?v=ops`、`/dash?v=host`：页面在本体里，没有独立进程可探。
+            // 早先这里拿 8774 探活，Windows 上巡检就永远是个灰点（EVO 2026-12-06）。
+            true
         } else if a.get("port").map(|v| !util::truthy(v)).unwrap_or(true) {
             true
         } else {

@@ -27,6 +27,21 @@
   卡片摘要写「已停用 · N 天前停的」，详情里点明「下面的数字都是那一次的」。
   采集服务一旦重启、文件一动，就自动回到正常口径，不需要改配置。
 
+## [0.3.23] - 2026-12-06
+
+### 修复
+- **Windows 上「点更新 → 程序关了又开，版本号没变」**（12-06 报，0.3.22 现场）。
+  两处都在更新 helper 上：
+  - helper 起法改成 `cmd /C start "" /b powershell …`。原来是直接起
+    `powershell -File` 并带 `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
+    CREATE_NO_WINDOW`，在 EVO 上两次都**没跑起来** —— `updates/apply-*/` 里只有
+    `apply.ps1`、没有 `apply.log`，安装器压根没启动，壳把旧 sidecar 拉回来，
+    看起来像「更新没生效」。
+  - 拉起壳之前剥掉 `\\?\` 前缀。`canonicalize` 在 Windows 上返回 verbatim 形式，
+    而 `Start-Process -FilePath '\\?\C:\…'` 不认这个前缀 —— 就算装完也拉不起新版本。
+- `/api/apps` 里页面型入口（巡检 `/dash?v=ops`、Agent 监控 `/dash?v=host`）
+  不再拿 8774 端口探活：它本来就在本体里，Windows 上没那个插件也是活的。
+
 ## [0.3.22] - 2026-12-06
 
 ### 修复
