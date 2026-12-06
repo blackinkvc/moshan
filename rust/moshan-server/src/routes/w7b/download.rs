@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// 职责：`POST /api/update/download` —— 从 GitHub Release 下载资产、边下边算 sha256、
+// 职责：`POST /api/update/download` —— 从 GitHub Release 下载资产、算 sha256、
 //       校验、写 `.meta`、更新进度快照、清理旧包。
 // 不做：不跑安装（apply 在 update.rs）。
 //
-// Python 的下载没有重试：`updater.download` 一次 urlopen，出错就删半截文件并
-// 让 STATE 进 error。这里照抄（不加重试）。差异只有一处：urllib 的 timeout 是
-// **每次 socket 读**的超时，reqwest 是整次请求的总超时 —— 大包慢网下 Rust 会
-// 更早放弃。已知分叉，汇报里写清楚。
+// Python 的下载是「一次 urlopen，出错就删半截文件」，Rust 早期照抄了这条，
+// 结果在**中国大陆的家宽**上是必然失败：`github.com` 与
+// `objects.githubusercontent.com` 拿不到连接（2026-12-06 在 EVO 上实测：
+// HEAD 20 秒超时，`api.github.com` 却是 200/1 秒）。当时的绕法是「主机在局域网
+// 起个 http.server 让目标机拉」，那不是产品该有的更新方式。
+//
+// 现在这一版是「多源 + 续传 + 重试」：
+//   · 地址列表：配置里的镜像 → 上次成功的那个 → 直连 → Release 网页直链 → 内置镜像；
+//   · 每条地址最多 3 次，断了就用 Range 从断点续（服务器回 200 不认 Range 才从头来）；
+//   · 不做整连接超时（8~18MB 的包在慢网下必然超过任何固定值），改成
+//     connect 12 秒 + 单次读 20 秒 —— 与 urllib 的 timeout 语义一致；
+//   · 每个地址换源都把进度清零，绝不跨源拼字节（不同镜像的字节可能不是同一份）；
+//   · 下完再整份算 sha256（续传没法边下边算），有 digest 就必须一致，否则丢弃。
 
 #![allow(dead_code)]
 
@@ -20,8 +29,8 @@ use axum::Json;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn truncated(msg: &str) -> String {
@@ -32,6 +41,99 @@ fn set_state(f: impl FnOnce(&mut super::util::Upd)) {
     let mut st = upd().lock().unwrap();
     f(&mut st);
 }
+
+// ---------------------------------------------------------------- 下载源
+
+/// 内置镜像，按「2026-12-06 实测能连上」的顺序排。只在前面的都断了才用它们；
+/// 写的都是反代前缀形式（`前缀 + 原始 URL`），换别家只要改这张表。
+const BUILTIN_MIRRORS: &[&str] = &["https://gh-proxy.com/", "https://ghfast.top/"];
+
+/// 连接超时。连不上就是连不上，等满 20 秒只是让用户多等。
+const CONNECT_SECS: u64 = 12;
+/// 单次读超时：这么久一个字节都没来，这条连接已经死了，重连续传比干等强。
+const READ_SECS: u64 = 20;
+/// 一条地址最多试几次（每次都从断点续，所以「3 次」约等于「分 3 段下完」）。
+const TRIES_PER_URL: usize = 3;
+
+/// 上一次真正下成功的地址。EVO 那种环境直连必死，记下来下次就不用先浪费 20 秒。
+static LAST_GOOD: Mutex<Option<String>> = Mutex::new(None);
+
+/// `update.mirror`：可以写一个，也可以写多个（逗号 / 分号 / 空格分隔）。
+/// 形式支持 `https://gh-proxy.com/`（前缀）或 `https://x/{url}`（模板）。
+fn mirrors_from_cfg() -> Vec<String> {
+    let d = super::util::read_config();
+    let raw = d
+        .get("update")
+        .and_then(|u| u.get("mirror"))
+        .map(super::util::py_str)
+        .unwrap_or_default();
+    raw.split(|c: char| c == ',' || c == ';' || c == '\n' || c == ' ' || c == '\t')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn proxied(prefix: &str, url: &str) -> String {
+    if prefix.contains("{url}") {
+        prefix.replace("{url}", url)
+    } else if prefix.ends_with('/') {
+        format!("{prefix}{url}")
+    } else {
+        format!("{prefix}/{url}")
+    }
+}
+
+/// 候选地址列表（去重、保序）。
+///
+/// 顺序是有讲究的：用户写的镜像最前（写了就代表他最信它），然后是上次成功的，
+/// 再直连，最后内置镜像。直连排在「上次成功的」之后，是因为在一台直连不通的
+/// 机器上，每次先撞 20 秒墙纯属浪费。
+fn candidates(
+    asset_url: &str,
+    name: &str,
+    repo: &str,
+    tag: &str,
+    mirrors: &[String],
+) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut push = |u: String| {
+        if !u.is_empty() && !v.iter().any(|x| *x == u) {
+            v.push(u);
+        }
+    };
+    for m in mirrors {
+        if !asset_url.is_empty() {
+            push(proxied(&m, asset_url));
+        }
+    }
+    if let Some(last) = LAST_GOOD.lock().map(|g| g.clone()).unwrap_or(None) {
+        push(last);
+    }
+    push(asset_url.to_string());
+    // Release 网页直链：`asset.url` 万一给的是 API 形状（需要 Accept 头 + 会 302），
+    // 这条是不带任何头的直链，能省掉一层。
+    if !repo.is_empty() && !name.is_empty() {
+        let t = tag.trim_start_matches(['v', 'V']);
+        if !t.is_empty() {
+            push(format!("https://github.com/{repo}/releases/download/v{t}/{name}"));
+        }
+    }
+    if asset_url.contains("github.com/") {
+        for m in BUILTIN_MIRRORS {
+            push(proxied(m, asset_url));
+        }
+    }
+    v
+}
+
+fn sha256_file(p: &Path) -> Result<String, String> {
+    let mut f = std::fs::File::open(p).map_err(|e| format!("校验失败：{e}"))?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("校验失败：{e}"))?;
+    Ok(format!("{:x}", h.finalize()))
+}
+
+// ---------------------------------------------------------------- 入口
 
 pub async fn download(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Response {
     if let Some(r) = about_gate(&ctx, &headers, &uri) {
@@ -51,11 +153,8 @@ pub async fn download(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Res
             json!({"ok": false, "error": "没有可下载的新版本，先检查一次"}),
         );
     }
-    let asset = info
-        .as_ref()
-        .and_then(|v| v.get("asset"))
-        .cloned()
-        .unwrap_or(Value::Null);
+    let info = info.unwrap();
+    let asset = info.get("asset").cloned().unwrap_or(Value::Null);
     if !super::util::py_truthy(Some(&asset)) {
         return super::util::json_status(
             400,
@@ -72,13 +171,14 @@ pub async fn download(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Res
     }
     let c = ctx.clone();
     tokio::spawn(async move {
-        work(c, asset).await;
+        work(c, info).await;
         *super::util::busy().lock().unwrap() = false;
     });
     Json(json!({"ok": true, "started": true})).into_response()
 }
 
-async fn work(ctx: Arc<Ctx>, asset: Value) {
+async fn work(ctx: Arc<Ctx>, info: Value) {
+    let asset = info.get("asset").cloned().unwrap_or(Value::Null);
     let total0 = asset
         .get("size")
         .map(|v| super::util::int_of(Some(v)))
@@ -90,8 +190,8 @@ async fn work(ctx: Arc<Ctx>, asset: Value) {
         st.msg = String::new();
         st.path = String::new();
     });
-    match download_asset(&ctx, &asset).await {
-        Ok(p) => {
+    match download_asset(&ctx.state_dir, &info).await {
+        Ok((p, via)) => {
             let verified = {
                 let meta = PathBuf::from(super::util::append_suffix(&p, ".meta"));
                 std::fs::read_to_string(meta)
@@ -100,11 +200,31 @@ async fn work(ctx: Arc<Ctx>, asset: Value) {
                     .map(|v| super::util::py_truthy(v.get("verified")))
                     .unwrap_or(false)
             };
-            let note = if verified {
+            let mut note = if verified {
                 String::new()
             } else {
                 "已下载，但 GitHub 未提供校验值，未做完整性校验".to_string()
             };
+            // 走的是镜像就说清楚：直连不通的机器上，用户看到「经 gh-proxy.com
+            // 下载」才知道自己在依赖第三方反代，而不是以为 GitHub 突然通了。
+            let direct = info
+                .get("asset")
+                .and_then(|a| a.get("url"))
+                .map(super::util::py_str)
+                .unwrap_or_default();
+            if !via.is_empty() && via != direct {
+                let host = via
+                    .split("://")
+                    .nth(1)
+                    .and_then(|r| r.split('/').next())
+                    .unwrap_or(&via)
+                    .to_string();
+                note = if note.is_empty() {
+                    format!("经镜像 {host} 下载")
+                } else {
+                    format!("{note}（经镜像 {host}）")
+                };
+            }
             set_state(|st| {
                 st.phase = "done".into();
                 st.path = p.to_string_lossy().to_string();
@@ -122,21 +242,160 @@ async fn work(ctx: Arc<Ctx>, asset: Value) {
     }
 }
 
-/// `updater.download()`。
-async fn download_asset(ctx: &Ctx, asset: &Value) -> Result<PathBuf, String> {
-    let url = asset.get("url").cloned().unwrap_or(Value::Null);
-    let url_s = if super::util::py_truthy(Some(&url)) { super::util::py_str(&url) } else { String::new() };
+// ---------------------------------------------------------------- 单次连接
+
+/// 从 `start` 开始拉一次，写到 `partial`。返回「文件现在有多长」。
+///
+/// 返回 `Err((原因, 已下字节))` 时**不要删半截文件**：调用方会用这个字节数当
+/// 下一次的 Range 起点。只有彻底放弃（所有地址都试完）才删。
+async fn pull(
+    client: &reqwest::Client,
+    url: &str,
+    partial: &Path,
+    start: i64,
+    total_hint: i64,
+) -> Result<i64, (String, i64)> {
+    let mut req = client.get(url).header(
+        reqwest::header::USER_AGENT,
+        format!("Moshan-Updater/0.1 (+https://github.com/{})", crate::paths::DEFAULT_REPO),
+    );
+    if start > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={start}-"));
+    }
+    let mut resp = req
+        .send()
+        .await
+        .map_err(|e| (format!("连不上：{e}"), start))?;
+    let code = resp.status().as_u16();
+    if code == 416 {
+        // 断点已经等于文件长度了：当作这一段已经拉完，交给上层判长度。
+        return Err(("服务器说范围越界（416）".into(), start));
+    }
+    if !resp.status().is_success() {
+        return Err((format!("HTTP {code}"), start));
+    }
+    // 服务器不认 Range（回 200 而不是 206）→ 只能从头来，先截断。
+    let append = start > 0 && code == 206;
+    let declared = resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|v| *v != 0)
+        .unwrap_or(0);
+    let base = if append { start } else { 0 };
+    let total = if total_hint > 0 {
+        total_hint
+    } else if append {
+        base + declared
+    } else {
+        declared
+    };
+    let mut f = if append {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(partial)
+            .map_err(|e| (format!("写不了临时文件：{e}"), 0))?
+    } else {
+        std::fs::File::create(partial).map_err(|e| (format!("写不了临时文件：{e}"), 0))?
+    };
+    let mut done = base;
+    set_state(|st| {
+        st.done = done;
+        st.total = total;
+    });
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(e) => return Err((format!("断了：{e}"), done)),
+        };
+        if chunk.is_empty() {
+            continue;
+        }
+        if let Err(e) = f.write_all(&chunk) {
+            return Err((format!("写盘失败：{e}"), done));
+        }
+        done += chunk.len() as i64;
+        // 每块写一次进度：页面 700ms 轮询一次，写稀了进度条会一顿一顿的。
+        set_state(|st| {
+            st.done = done;
+            st.total = total;
+        });
+    }
+    let _ = f.flush();
+    drop(f);
+    Ok(done)
+}
+
+/// 依次试每条地址，每条最多 `TRIES_PER_URL` 次、断了从断点续。
+/// 成功返回 `(用的地址, 文件长度)`。
+async fn download_from(
+    client: &reqwest::Client,
+    urls: &[String],
+    partial: &Path,
+    total_hint: i64,
+) -> Result<(String, i64), String> {
+    let mut last = "没有可用的下载地址".to_string();
+    for u in urls {
+        let mut done = 0i64;
+        for attempt in 0..TRIES_PER_URL {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(600 * attempt as u64));
+                set_state(|st| {
+                    st.msg = truncated(&format!("{last}，从 {done} 字节续传"));
+                });
+            }
+            match pull(client, u, partial, done, total_hint).await {
+                Ok(d) => {
+                    done = d;
+                    if total_hint <= 0 || done == total_hint {
+                        return Ok((u.clone(), done));
+                    }
+                    // 服务器干净地收了尾，但字节数不够 —— 多半是被中间设备截了。
+                    last = format!("只下到 {done}/{total_hint} 字节");
+                }
+                Err((msg, d)) => {
+                    done = d;
+                    last = msg;
+                }
+            }
+        }
+    }
+    Err(last)
+}
+
+/// `updater.download()`：多源 + 续传，见文件头。
+async fn download_asset(state_dir: &Path, info: &Value) -> Result<(PathBuf, String), String> {
+    let asset = info.get("asset").cloned().unwrap_or(Value::Null);
+    let url_s = {
+        let u = asset.get("url").cloned().unwrap_or(Value::Null);
+        if super::util::py_truthy(Some(&u)) {
+            super::util::py_str(&u)
+        } else {
+            String::new()
+        }
+    };
     let name = {
         let n = asset.get("name").map(super::util::py_str).unwrap_or_default();
         if n.is_empty() { "moshan-update.bin".to_string() } else { n }
     };
-    if url_s.is_empty() {
+    let tag = info.get("latest").map(super::util::py_str).unwrap_or_default();
+    let repo = {
+        let r = super::util::repo_from_cfg();
+        if r.is_empty() { crate::paths::DEFAULT_REPO.to_string() } else { r }
+    };
+    let urls = candidates(&url_s, &name, &repo, &tag, &mirrors_from_cfg());
+    if urls.is_empty() {
         return Err("该版本没有可下载的安装包".into());
     }
-    let dest_dir = ctx.state_dir.join("updates");
+
+    let dest_dir = state_dir.join("updates");
     let _ = std::fs::create_dir_all(&dest_dir);
     let target = dest_dir.join(&name);
     let partial = super::util::append_suffix(&target, ".part");
+    // 上一轮留下的半截文件不可信（可能是别的版本），从这里开始一律重来。
+    let _ = std::fs::remove_file(&partial);
 
     let expected = {
         let d = asset.get("digest").map(super::util::py_str).unwrap_or_default();
@@ -144,69 +403,26 @@ async fn download_asset(ctx: &Ctx, asset: &Value) -> Result<PathBuf, String> {
     };
     let total = asset.get("size").map(|v| super::util::int_of(Some(v))).unwrap_or(0);
     let started = Instant::now();
-    let mut hasher = Sha256::new();
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(CONNECT_SECS))
+        .read_timeout(Duration::from_secs(READ_SECS))
         .build()
         .map_err(|e| format!("下载中断：{e}"))?;
-    // 注意：下载用的 UA 里的 repo 是**默认仓库**（updater.download 那一行写死了
-    // version.DEFAULT_REPO），不是 config 里覆盖过的。
-    let ua = format!("Moshan-Updater/0.1 (+https://github.com/{})", crate::paths::DEFAULT_REPO);
-    let mut resp = client
-        .get(&url_s)
-        .header(reqwest::header::USER_AGENT, ua)
-        .send()
-        .await
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&partial);
-            format!("下载中断：{e}")
-        })?;
-    if !resp.status().is_success() {
-        let _ = std::fs::remove_file(&partial);
-        return Err(format!("下载中断：HTTP {}", resp.status().as_u16()));
-    }
-    let declared = resp
-        .headers()
-        .get(reqwest::header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse::<i64>().ok())
-        .filter(|v| *v != 0)
-        .unwrap_or(if total != 0 { total } else { 0 });
 
-    let mut f = std::fs::File::create(&partial).map_err(|e| {
-        let _ = std::fs::remove_file(&partial);
-        format!("下载中断：{e}")
-    })?;
-    let mut done: i64 = 0;
-    loop {
-        let chunk = match resp.chunk().await {
-            Ok(Some(c)) => c,
-            Ok(None) => break,
-            Err(e) => {
-                let _ = std::fs::remove_file(&partial);
-                return Err(format!("下载中断：{e}"));
-            }
-        };
-        if chunk.is_empty() {
-            continue;
-        }
-        if let Err(e) = f.write_all(&chunk) {
+    let (used, _size) = match download_from(&client, &urls, &partial, total).await {
+        Ok(v) => v,
+        Err(e) => {
             let _ = std::fs::remove_file(&partial);
-            return Err(format!("下载中断：{e}"));
+            return Err(if urls.len() > 1 {
+                format!("下载中断：{e}（试了 {} 个下载源）", urls.len())
+            } else {
+                format!("下载中断：{e}")
+            });
         }
-        hasher.update(&chunk);
-        done += chunk.len() as i64;
-        // `on_progress(done, declared)`：每块都写一次，页面轮询才跟得上。
-        set_state(|st| {
-            st.done = done;
-            st.total = declared;
-        });
-    }
-    let _ = f.flush();
-    drop(f);
+    };
 
-    let got = format!("{:x}", hasher.finalize());
+    let got = sha256_file(&partial)?;
     let verified = !expected.is_empty();
     if verified && got != expected {
         let _ = std::fs::remove_file(&partial);
@@ -220,22 +436,26 @@ async fn download_asset(ctx: &Ctx, asset: &Value) -> Result<PathBuf, String> {
     let elapsed = started.elapsed().as_secs_f64().max(0.001);
     let size = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
     std::fs::rename(&partial, &target).map_err(|e| format!("下载中断：{e}"))?;
-    let seconds = format!("{elapsed:.1}").parse::<f64>().unwrap_or(elapsed);
     let rate = format!("{:.2}", size as f64 / elapsed / 1048576.0)
         .parse::<f64>()
         .unwrap_or(0.0);
+    // 记住这条能用的地址：下次一开始就试它（见 `candidates` 的注释）。
+    if let Ok(mut g) = LAST_GOOD.lock() {
+        *g = Some(used.clone());
+    }
     let mut meta = Map::new();
     meta.insert("name".into(), json!(name));
     meta.insert("size".into(), json!(size));
     meta.insert("sha256".into(), json!(got));
     meta.insert("verified".into(), json!(verified));
-    meta.insert("seconds".into(), json!(seconds));
+    meta.insert("seconds".into(), json!(elapsed));
     meta.insert("rate_mb_s".into(), json!(rate));
+    meta.insert("url".into(), json!(used));
     let _ = std::fs::write(
         super::util::append_suffix(&target, ".meta"),
         crate::jsonio::dumps(&Value::Object(meta), 2),
     );
-    Ok(target)
+    Ok((target, used))
 }
 
 /// `updater.cleanup(keep)`：旧包与 apply-* 目录各留最近 keep 份。
@@ -281,4 +501,168 @@ fn cleanup(ctx: &Ctx, keep: usize) -> i64 {
         }
     }
     removed
+}
+
+// ---------------------------------------------------------------- 测试
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const U: &str = "https://github.com/a/b/releases/download/v1/x.exe";
+
+    #[test]
+    fn proxied_supports_prefix_and_template() {
+        assert_eq!(proxied("https://m/", U), format!("https://m/{U}"));
+        // 末尾没斜杠也得拼对，不然会得到 `https://mhttps://…`
+        assert_eq!(proxied("https://m", U), format!("https://m/{U}"));
+        assert_eq!(proxied("https://m/p?u={url}", U), format!("https://m/p?u={U}"));
+    }
+
+    #[test]
+    fn candidates_put_config_mirror_first_and_dedupe() {
+        let v = candidates(U, "x.exe", "a/b", "v1", &["https://mirror.test/".into(), U.into()]);
+        assert_eq!(v[0], format!("https://mirror.test/{U}"));
+        // 同一个地址（配置里又写了一遍直连）只留一份
+        assert_eq!(v.iter().filter(|x| x.as_str() == U).count(), 1);
+        // 内置镜像排在直连之后：直连能通时不该先绕一圈境外反代
+        let direct = v.iter().position(|x| x.as_str() == U).unwrap();
+        let builtin = v
+            .iter()
+            .position(|x| x.as_str() == proxied(BUILTIN_MIRRORS[0], U))
+            .unwrap();
+        assert!(builtin > direct);
+    }
+
+    #[test]
+    fn candidates_do_not_mirror_non_github_hosts() {
+        let v = candidates("https://example.test/x.exe", "x.exe", "", "", &[]);
+        assert_eq!(v, vec!["https://example.test/x.exe".to_string()]);
+    }
+
+    #[test]
+    fn candidates_fall_back_to_release_url_when_asset_url_empty() {
+        let v = candidates("", "x.exe", "a/b", "v1", &[]);
+        assert_eq!(v, vec![U.to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod net_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    /// 本地假源：第一次连接故意在 2000 字节处断掉，第二次认 `Range` 把剩下的补齐。
+    /// 这条盯的是「断了能续」—— 真机上 8~18MB 的包就是断在这条路上。
+    #[tokio::test]
+    async fn resumes_after_mid_stream_drop() {
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let total = body.len() as i64;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let b2 = body.clone();
+        let srv = std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let Ok((mut s, _)) = listener.accept() else { return };
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if String::from_utf8_lossy(&req).contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&req).to_string();
+                let start = text
+                    .lines()
+                    .find(|l| l.to_lowercase().starts_with("range:"))
+                    .and_then(|l| l.split("bytes=").nth(1))
+                    .and_then(|r| r.split('-').next())
+                    .and_then(|x| x.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                let slice = &b2[start.min(b2.len())..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        start,
+                        b2.len() - 1,
+                        b2.len(),
+                        slice.len()
+                    )
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b2.len()
+                    )
+                };
+                let _ = s.write_all(head.as_bytes());
+                if attempt == 0 {
+                    // 报的长度是全长，实际只给 2000 字节就关 —— 和中间设备截断一个样
+                    let _ = s.write_all(&slice[..slice.len().min(2000)]);
+                    let _ = s.flush();
+                    drop(s);
+                    continue;
+                }
+                let _ = s.write_all(slice);
+                let _ = s.flush();
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("moshan-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let partial = dir.join("x.part");
+        let url = format!("http://{addr}/x.exe");
+        let ok = download_from(&client, &[url], &partial, total)
+            .await
+            .expect("断了应该能续上");
+        assert_eq!(ok.1, total, "续传后的长度应等于整包");
+        assert_eq!(std::fs::read(&partial).unwrap(), body, "续传不能拼错字节");
+        srv.join().ok();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// 真网络的冒烟测试，默认不跑（`cargo test -- --ignored` 或
+/// `cargo test -p moshan-server real_github_download -- --ignored --nocapture`）。
+///
+/// 它盯的是「这台机器现在到底能不能自己下包」：直连被挡时应该自己走到镜像上去，
+/// 并且 sha256 与 Release 给的 digest 一致。写进 CI 会拖慢且不稳，所以标 ignore，
+/// 发版前手动跑一次。
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore]
+    async fn real_github_download() {
+        let name = "Moshan-0.3.20-macos-arm64.zip";
+        let info = json!({
+            "latest": "0.3.20",
+            "asset": {
+                "name": name,
+                "url": format!("https://github.com/blackinkvc/moshan/releases/download/v0.3.20/{name}"),
+                "size": 14600101,
+                "digest": "sha256:0af9a75c5ff76fa0f076499f0a6bd285237c08e6d0796c892ea1de9643095c79",
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("moshan-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (got, via) = download_asset(&dir, &info).await.expect("真网络下载应该成功");
+        println!("via = {via}");
+        let meta = std::fs::read_to_string(super::super::util::append_suffix(&got, ".meta")).unwrap();
+        println!("meta = {meta}");
+        assert!(meta.contains("\"verified\": true"), "digest 对不上：{meta}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
