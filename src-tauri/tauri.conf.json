@@ -52,7 +52,8 @@
       "../moshan/dash.html": "assets/dash.html",
       "../moshan/ui.html": "assets/ui.html",
       "../moshan/molu.html": "assets/molu.html",
-      "../moshan/hostwork_ui.html": "assets/hostwork_ui.html"
+      "../moshan/hostwork_ui.html": "assets/hostwork_ui.html",
+      "../moshan/gray.html": "assets/gray.html"
     },
     "macOS": {
       "minimumSystemVersion": "12.0",
