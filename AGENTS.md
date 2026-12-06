@@ -127,6 +127,19 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u http_proxy -u https_proxy -u ALL_PROXY -u al
 API 同理加 `--noproxy '*'`；令牌用
 `printf 'protocol=https\nhost=github.com\n\n' | git credential fill` 取，别手抄。
 
+## 二·补：做完就推，别拿「要不要推」问用户（2026-12-06）
+
+用户原话：
+
+> 以后做好了直接推，我要审核的不是推不推，是有没有做对。
+
+所以：
+
+- 改完 → 提交 → 推 `agent/<名字>` → 开 PR → merge。**全程不问**，回复里报一句「已合并 #N」就够。
+- 真正需要请示的只有「做法对不对」这一类：要不要改行为、动哪个模块、破坏性操作、**打 tag 对外发版**。
+- 第六节「不要 commit / 不要 push」只适用于**只借用、不维护本仓**的外部工具。
+  被叫来干活的（WorkBuddy / Codex / 任何 harness），一律按本节走。
+
 ## 三、被拒绝时的规定动作
 
 push 被拒（`! [rejected] ... non-fast-forward`）**只有一个正确反应**：
