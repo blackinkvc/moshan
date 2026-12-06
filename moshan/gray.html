@@ -336,6 +336,9 @@ imgSave.addEventListener('click', function(){
 /* ---------------- 下载任务 ---------------- */
 function showQr(q){
   var m=$('#qrMask');
+  // 老版本 CLI 会把 {state,img,tip} 整包塞进 img（两个适配器签名不一致导致的），
+  // 这里拆一层，免得页面上是一张 [object Object] 的破图。
+  if(q && q.img && typeof q.img==='object') q=q.img;
   if(q && q.state==='wait' && q.img){
     if($('#qrImg').getAttribute('src')!==q.img) $('#qrImg').src=q.img;
     if(q.tip) $('#qrTip').textContent=q.tip;
