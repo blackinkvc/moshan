@@ -52,8 +52,10 @@ const BUILTIN_MIRRORS: &[&str] = &["https://gh-proxy.com/", "https://ghfast.top/
 const CONNECT_SECS: u64 = 12;
 /// 单次读超时：这么久一个字节都没来，这条连接已经死了，重连续传比干等强。
 const READ_SECS: u64 = 20;
-/// 一条地址最多试几次（每次都从断点续，所以「3 次」约等于「分 3 段下完」）。
-const TRIES_PER_URL: usize = 3;
+/// 一条地址最多试几次。每次都从断点续，所以这不是「重下 60 次」，而是
+/// 「最多分 60 段下完」—— EVO 上实测 gh-proxy 每段约 1 MB 就被中间设备掐断，
+/// 8.2 MB 的包要七八段；原来定 3，等于永远下不完。
+const TRIES_PER_URL: usize = 60;
 
 /// 上一次真正下成功的地址。EVO 那种环境直连必死，记下来下次就不用先浪费 20 秒。
 static LAST_GOOD: Mutex<Option<String>> = Mutex::new(None);
@@ -337,19 +339,26 @@ async fn download_from(
     total_hint: i64,
 ) -> Result<(String, i64), String> {
     let mut last = "没有可用的下载地址".to_string();
+    // 进度**跨源保留**：候选里的每条地址都指向同一个 GitHub 资产（直连或反代），
+    // 字节是同一份；换源清零等于把已经下到的几 MB 白扔。正确性由最后的 sha256 兜底
+    // —— 拼错了会被校验打回，不会装上一个坏包。
+    let mut done = 0i64;
     for u in urls {
-        let mut done = 0i64;
+        let mut stalls = 0;
         for attempt in 0..TRIES_PER_URL {
             if attempt > 0 {
-                std::thread::sleep(Duration::from_millis(600 * attempt as u64));
+                // 退避只在「连续没进展」时增长，别让第 20 次续传先睡 12 秒。
+                let back = 500 * attempt.min(5) as u64;
+                std::thread::sleep(Duration::from_millis(back));
                 set_state(|st| {
                     st.msg = truncated(&format!("{last}，从 {done} 字节续传"));
                 });
             }
+            let before = done;
             match pull(client, u, partial, done, total_hint).await {
                 Ok(d) => {
                     done = d;
-                    if total_hint <= 0 || done == total_hint {
+                    if total_hint <= 0 || done >= total_hint {
                         return Ok((u.clone(), done));
                     }
                     // 服务器干净地收了尾，但字节数不够 —— 多半是被中间设备截了。
@@ -358,6 +367,16 @@ async fn download_from(
                 Err((msg, d)) => {
                     done = d;
                     last = msg;
+                }
+            }
+            // 这次一点都没往前走 → 计一次「卡住」。连续 4 次毫无进展就换下一条源，
+            // 别拿一条死链耗掉全部重试次数。
+            if done > before {
+                stalls = 0;
+            } else {
+                stalls += 1;
+                if stalls >= 4 {
+                    break;
                 }
             }
         }
@@ -663,6 +682,102 @@ mod live_tests {
         let meta = std::fs::read_to_string(super::super::util::append_suffix(&got, ".meta")).unwrap();
         println!("meta = {meta}");
         assert!(meta.contains("\"verified\": true"), "digest 对不上：{meta}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod harder_net_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// 每次只给 30 KB 就断，模拟大陆家宽上「每段 1 MB 左右被中间设备掐掉」。
+    /// 8.2 MB 的安装包在这种网络上要七八段，原来 `TRIES_PER_URL=3` 必然失败。
+    #[tokio::test]
+    async fn survives_many_drops_in_a_row() {
+        let body: Vec<u8> = (0..200_000u32).map(|i| (i % 97) as u8).collect();
+        let total = body.len() as i64;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let b2 = body.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let srv = std::thread::spawn(move || {
+            // 非阻塞 accept + 停止标志：下完之后不会把 join() 永远吊在 accept 上，
+            // 也不用靠「等满 N 秒」来收尾（那会让整个测试白等）。
+            let _ = listener.set_nonblocking(true);
+            let mut served = 0;
+            while served < 40 && !stop2.load(Ordering::Relaxed) {
+                let (mut s, _) = match listener.accept() {
+                    Ok(x) => x,
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                };
+                served += 1;
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&buf[..n]);
+                    if String::from_utf8_lossy(&req).contains("\r\n\r\n") {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&req).to_string();
+                let start = text
+                    .lines()
+                    .find(|l| l.to_lowercase().starts_with("range:"))
+                    .and_then(|l| l.split("bytes=").nth(1))
+                    .and_then(|r| r.split('-').next())
+                    .and_then(|x| x.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                if start >= b2.len() {
+                    let _ = s.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                }
+                let slice = &b2[start..];
+                let head = if start > 0 {
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        start, b2.len() - 1, b2.len(), slice.len()
+                    )
+                } else {
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b2.len())
+                };
+                let _ = s.write_all(head.as_bytes());
+                // 一次只喂 30 KB，然后关连接
+                let _ = s.write_all(&slice[..slice.len().min(30_000)]);
+                let _ = s.flush();
+                drop(s);
+            }
+        });
+
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("moshan-dl2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let partial = dir.join("y.part");
+        let url = format!("http://{addr}/y.exe");
+        let (via, got) = download_from(&client, &[url.clone()], &partial, total)
+            .await
+            .expect("多次中断也应该续完");
+        assert_eq!(via, url);
+        assert_eq!(got, total);
+        assert_eq!(std::fs::read(&partial).unwrap(), body, "多段续传不能拼错字节");
+        stop.store(true, Ordering::Relaxed);
+        srv.join().ok();
         std::fs::remove_dir_all(&dir).ok();
     }
 }
