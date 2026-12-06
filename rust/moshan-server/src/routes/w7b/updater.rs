@@ -459,11 +459,29 @@ pub fn app_exe() -> Option<PathBuf> {
         if let Some(p) = named.iter().find(|p| {
             p.file_name().map(|s| s.to_string_lossy().to_lowercase()) == Some(want.to_string())
         }) {
-            return Some(p.clone());
+            return Some(strip_verbatim(p.clone()));
         }
     }
     any.sort_by(|a, b| b.0.cmp(&a.0));
-    any.into_iter().next().map(|(_, p)| p)
+    any.into_iter().next().map(|(_, p)| strip_verbatim(p))
+}
+
+/// 去掉 Windows 的 `\\?\` 长路径前缀。
+///
+/// `std::fs::canonicalize` 在 Windows 上返回的一定是 `\\?\C:\...` 这种 verbatim 形式，
+/// 而 `Start-Process -FilePath '\\?\C:\...'` **拉不起来**（PowerShell 不认这个前缀，
+/// 报「找不到文件」）。2026-12-06 在 EVO 上看到的就是：静默安装做完了，
+/// 壳却一直没回来，用户以为「更新没生效」。
+fn strip_verbatim(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        // UNC 得还原成双反斜杠，否则 `\\?\UNC\srv\share` 会被当成相对路径
+        if let Some(unc) = rest.strip_prefix("UNC\\") {
+            return PathBuf::from(format!("\\\\{unc}"));
+        }
+        return PathBuf::from(rest);
+    }
+    p
 }
 
 /// 这个安装包里该用哪套静默参数。
@@ -574,28 +592,35 @@ pub fn apply_in_place_win(pkg: &Path, state_dir: &Path) -> Result<ApplyInfo, Str
     body.push_str(&script);
     std::fs::write(&script_path, body).map_err(|e| format!("写更新脚本失败：{e}"))?;
 
-    let mut cmd = Command::new("powershell");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-WindowStyle",
-        "Hidden",
-        "-File",
-    ])
-    .arg(&script_path)
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
+    // 起法换过一次（2026-12-06）：原来直接 `powershell -File` 并用
+    // `DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP|CREATE_NO_WINDOW` 脱离会话，
+    // 实测在 EVO 上**脚本一次都没跑起来** —— `updates/apply-*/` 里只有 apply.ps1，
+    // 没有 apply.log，进程退场后安装器压根没启动，壳被拉回旧版本，
+    // 用户看到的就是「点了更新，版本号没变」。
+    // 现在走 `cmd /C start "" /b powershell ...`：cmd 立刻退出，powershell 留在
+    // 它自己的会话里（EVO 上实测三种写法都活），不带 DETACHED 也就不用赌
+    // `-WindowStyle Hidden` 在没有 console 时会不会直接失败。
+    let script_arg = script_path.to_string_lossy().to_string();
+    let mut cmd = Command::new("cmd");
+    cmd.args(["/C", "start", "", "/b", "powershell"])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
+        .arg(&script_arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // 脱离会话：本进程 1.5 秒后就 exit(0)，同组子进程会被一起收走。
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        // 只要「别弹黑框」：`CREATE_NO_WINDOW` 给本 cmd 一个无窗口的控制台，
+        // 它再 `start /b` 把 powershell 留在里面。父进程 1.5 秒后 exit(0) 不影响。
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let child = cmd.spawn().map_err(|e| format!("启动更新脚本失败：{e}"))?;
     drop(child);
@@ -736,4 +761,36 @@ pub(crate) fn cleanup_in(d: &Path, keep: usize) -> usize {
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `canonicalize` 的 verbatim 前缀必须剥掉，否则 helper 的
+    /// `Start-Process -FilePath '\\?\C:\...'` 拉不起壳 —— EVO 2026-12-06 现场。
+    #[test]
+    fn strip_verbatim_handles_drive_and_unc() {
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\C:\Users\x\AppData\Local\Moshan\moshan-desktop.exe")),
+            PathBuf::from(r"C:\Users\x\AppData\Local\Moshan\moshan-desktop.exe")
+        );
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\UNC\srv\share\a.exe")),
+            PathBuf::from(r"\\srv\share\a.exe")
+        );
+        // 没有前缀的原样返回（mac / linux 路径不会被这个函数碰到）
+        assert_eq!(strip_verbatim(PathBuf::from(r"C:\a\b.exe")), PathBuf::from(r"C:\a\b.exe"));
+        assert_eq!(strip_verbatim(PathBuf::from("/Applications/A.app")), PathBuf::from("/Applications/A.app"));
+    }
+
+    #[test]
+    fn silent_args_pick_by_installer_flavour() {
+        assert_eq!(silent_args(Path::new("Moshan_0.3.22_x64-setup.exe")), vec!["/S".to_string()]);
+        let inno = silent_args(Path::new("Moshan-0.3.22-windows-x64-Setup.exe"));
+        assert!(inno.contains(&"/VERYSILENT".to_string()));
+        // 认不出就把两套都给（各自只认自己那个）
+        let both = silent_args(Path::new("weird.exe"));
+        assert!(both.contains(&"/S".to_string()) && both.contains(&"/VERYSILENT".to_string()));
+    }
 }
