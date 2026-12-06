@@ -183,6 +183,23 @@ pub fn lan_ip() -> Option<String> {
     }
 }
 
+/// 这个字符串像不像一个主机名（字母数字 / 点 / 连字符 / 下划线）。
+///
+/// 存在的理由：Tailscale 后端没跑起来时（`BackendState=Stopped`，用户退出过
+/// App 或 GUI 启动失败），它的 CLI 会把报错原文当成字段值吐出来 ——
+/// `Self.DNSName` 会是 `The Tailscale GUI failed to start: ... (CLIError error 3.)`
+/// 这样一整句。原样塞进证书 SAN 会让整张证书在手机上被判无效（连「继续」都不给），
+/// 拿去 `TcpListener::bind()` 更是直接失败（`明文端口 …:8322 绑定失败`）。
+/// 探不到就不算探到，宁缺毋滥。
+fn looks_like_host(s: &str) -> bool {
+    let n = s.trim_end_matches('.');
+    !n.is_empty()
+        && n.len() <= 253
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+        && !n.starts_with('.')
+}
+
 /// Tailscale 登录后的 100.x 地址。
 pub fn tailscale_ip() -> Option<String> {
     for ip in iface_ips() {
@@ -196,7 +213,8 @@ pub fn tailscale_ip() -> Option<String> {
         }
         if let Some(out) = run_cmd(&[bin, "ip", "-4"], Duration::from_secs(4)) {
             let line = out.trim().lines().next().unwrap_or("").trim().to_string();
-            if !line.is_empty() {
+            // 只认真正的 IPv4：后端停着时这里同样会吐报错文本
+            if line.parse::<std::net::Ipv4Addr>().is_ok() {
                 return Some(line);
             }
         }
@@ -223,8 +241,8 @@ pub fn tailscale_name() -> Option<String> {
             .unwrap_or("")
             .trim_end_matches('.')
             .to_string();
-        if !name.is_empty() {
-            return Some(name);
+        if looks_like_host(&name) {
+            return Some(name.trim_end_matches('.').to_string());
         }
     }
     None
@@ -253,8 +271,9 @@ pub fn alt_hosts() -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for h in hosts {
-        let h = h.trim().to_string();
-        if !h.is_empty() && seen.insert(h.clone()) {
+        let h = h.trim().trim_end_matches('.').to_string();
+        // 最后一道筛：不管前面哪个探测函数出岔子，脏名字都进不了 SAN
+        if looks_like_host(&h) && seen.insert(h.clone()) {
             out.push(h);
         }
     }
