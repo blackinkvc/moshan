@@ -532,23 +532,23 @@ fn build_app(ctx: Arc<paths::Ctx>) -> Router {
         app = app.merge(routes::w7b::router());
     }
 
-    // ---- 角色开关：有两套接口在 Python 里本来就不是主服务挂的，
+    // ---- 角色开关：虫巢那套接口在 Python 里本来就不是主服务挂的，
     //      默认跟着 Python 保持「不挂」，免得迁完之后 404 变 200。
     let role = std::env::var("MOSHAN_ROLE").unwrap_or_default();
     let nest = role == "nest" || env_flag("MOSHAN_FLEET");
-    let gray = env_flag("MOSHAN_GRAY");
     #[cfg(feature = "lane_w6a")]
     if nest {
         app = app.merge(routes::w6a::fleet_router());
     }
+    // 灰色（扫码下载）：**默认挂**。它以前挂在 Python 的 pocket 服务上，
+    // 服务停用后 `/gray` 和 `/api/gray/*` 一起变 404，首页「更多」里那颗入口
+    // 就成了死链（2026-12-06 用户报「灰色扫码下载坏了」）。
     #[cfg(feature = "lane_w7a")]
-    if gray {
+    {
         app = app.merge(routes::w7a::gray_router());
     }
     #[cfg(not(feature = "lane_w6a"))]
     let _ = nest;
-    #[cfg(not(feature = "lane_w7a"))]
-    let _ = gray;
 
     // ---- 其余未迁路由：镜像给 Python，行为完全不变
     let app = app.fallback(proxy::forward).with_state(ctx.clone());
