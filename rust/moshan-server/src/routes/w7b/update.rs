@@ -522,7 +522,11 @@ pub async fn apply(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Respon
         );
     }
 
-    if !ctx.frozen {
+    // 安装版 → 走下面的「换程序目录」；其余（源码跑）→ 取源码包覆盖。
+    // 判据用 `windows_installed` 而不是 `ctx.frozen`：Windows 上 frozen 恒为 false，
+    // 用它判会让装好的机器掉进源码分支，被 MOSHAN_ALLOW_APPLY 挡下（0.3.19/0.3.20
+    // 就是这样：下载都好了，一点安装就回「迁移期不执行源码原地替换」）。
+    if !updater::windows_installed(&ctx) {
         let tag = {
             let st = upd().lock().unwrap();
             let info = st.info.clone().unwrap_or_else(|| json!({}));

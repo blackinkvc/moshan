@@ -71,6 +71,42 @@ fn writable(dir: &Path) -> bool {
     }
 }
 
+/// Windows 上「这台机器跑的是安装出来的副本」的判据。
+///
+/// **为什么不直接看 `ctx.frozen`**：那一位判的是「资源目录在 `.app` 包里」，
+/// Windows 上永远为 false；它的下游还决定了可写数据落哪儿（`assets/` 还是
+/// state_dir），为了更新去动它会把已有的 `pocket.jsonl` 搬到另一个目录。
+/// 更新只关心「有没有可替换的安装目录」，所以单独判：
+///   · 页面资源目录正好叫 `assets`，且与 sidecar 的 exe 同级（Tauri 的排布
+///     `%LOCALAPPDATA%\Moshan\moshan.exe` + `assets\`）；
+///   · 或同级有 `uninstall.exe` / `unins*.exe`（安装器留下的痕迹）。
+///
+/// 开发态从 `target/release` 跑时，`app_dir` 会退回源码目录 `moshan/`，
+/// 文件名不是 `assets`，两条都不成立 —— 不会误判成安装版。
+pub fn windows_installed(ctx: &Ctx) -> bool {
+    if !cfg!(windows) {
+        return ctx.frozen;
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let Ok(exe) = std::fs::canonicalize(&exe) else { return false };
+    let Some(dir) = exe.parent() else { return false };
+    let assets_ok = ctx
+        .app_dir
+        .file_name()
+        .map(|n| n.eq_ignore_ascii_case("assets"))
+        .unwrap_or(false)
+        && ctx.app_dir.parent().map(|p| p == dir).unwrap_or(false);
+    let uninst_ok = std::fs::read_dir(dir)
+        .map(|it| {
+            it.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                n.starts_with("unins") && n.ends_with(".exe")
+            })
+        })
+        .unwrap_or(false);
+    assets_ok || uninst_ok
+}
+
 /// `updater.in_place_blocked()`：不能原地更新的原因；空串表示可以。
 ///
 /// 五道门一道都不能省：平台 / 是否 frozen / 找不找得到 .app / AppTranslocation /
@@ -79,7 +115,11 @@ pub fn in_place_blocked(ctx: &Ctx) -> String {
     if cfg!(windows) {
         // Windows 走「静默覆盖安装」：安装包自己会替换程序目录，数据不在那儿。
         // 唯一的前提是找得到要重新拉起的壳，否则装完没人开窗口，等于把程序藏了。
-        if !ctx.frozen {
+        //
+        // 注意判据是 `windows_installed` 而不是 `frozen`：0.3.19/0.3.20 用 `frozen`
+        // 判，而 Windows 上它恒为 false，于是装好的机器也一直回「源码运行，装一次
+        // 安装包之后就能一键更新」——一键更新在 Windows 上等于没发。
+        if !windows_installed(ctx) {
             return "源码运行，没有可替换的安装目录（装一次安装包之后就能一键更新）".into();
         }
         return if app_exe().is_some() {
