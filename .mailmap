@@ -1,0 +1,9 @@
+# .mailmap — 把历史上的错误作者身份归并到真实账号
+# 格式：正确姓名 <正确邮箱> <历史邮箱>
+#
+# 2026-11 期间本机 git 的 user.email 误配为 pamphile@users.noreply.github.com，
+# 该 noreply 地址被 GitHub 归属到同名陌生人账号 Pamphile（Thibaud Gabillard，2012 注册）。
+# 另有 4 条用了虚构的 pamphile@local。两者实际都是 Pamphile0117 本人的提交。
+
+Pamphile0117 <108245581+Pamphile0117@users.noreply.github.com> <pamphile@users.noreply.github.com>
+Pamphile0117 <108245581+Pamphile0117@users.noreply.github.com> <pamphile@local>
