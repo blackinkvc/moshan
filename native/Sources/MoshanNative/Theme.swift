@@ -393,6 +393,11 @@ func tx(_ string: String,
     l.textColor = color
     l.maximumNumberOfLines = lines
     l.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+    // 一律走约束布局：NSTextField 新建时 translatesAutoresizingMask 是 true，
+    // 直接 addSubview 再用约束摆位时，它那套 autoresizing 约束会跟外面打架
+    // （表现：字停在左下角 —— 胶囊里就成了「上留白一堆、下沿贴字」）。
+    // 全工程 158 处 tx() 里没有一处是手动设 frame 的，所以在这里统一关掉最省事。
+    l.translatesAutoresizingMaskIntoConstraints = false
     // 多行文字要能被压窄才能换行，所以压缩阻力给最低；
     // 单行文字相反 —— 压不动（.defaultHigh），空间不够时宁可整体溢出也不要把字挤成 0 宽。
     // 这条是「问候语凭空消失」的根因：一路 .defaultLow 时，顶栏一挤，标题和日期全被压没了。
