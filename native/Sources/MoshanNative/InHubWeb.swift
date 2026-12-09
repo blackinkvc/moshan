@@ -23,6 +23,38 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
     /// 现在占着 stage 的原生面板（nil = 这一层是网页）
     private var nativeView: NSView?
     private var nativeReload: (() -> Void)?
+    /// 页面自述的卡片清单（见 `cardsJS`）：变了才回调一次
+    var onCards: ((String, [(id: String, title: String)]) -> Void)?
+    private var curTitle = ""
+    private var cardsSig = ""
+
+    /// 扫页面里「这一页有哪几块、各叫什么」。
+    ///
+    /// 约定：块带 `data-card="id"` 与 `data-title="名字"`（网页版和插件页都用这套；
+    /// 块的 CSS 类不强求 —— 巡检写 `<section class="card">`，设备页是 `<section class="pane">`）。
+    /// 宿主不猜名字、也不维护第二份表 —— 页面改了，右栏自己跟着变。
+    private static let cardsJS = """
+    (function(){
+      var out=[], seen={};
+      var els=document.querySelectorAll('[data-card]');
+      for(var i=0;i<els.length;i++){
+        var el=els[i];
+        if(el.offsetParent===null) continue;
+        if(el.hasAttribute('hidden')) continue;
+        var id=el.getAttribute('data-card');
+        if(!id || seen[id]) continue;          // 同一块在多台设备/多份板里重复出现，只列一次
+        var r=el.getBoundingClientRect();
+        if(r.height<2) continue;
+        var t=(el.getAttribute('data-title')||'').trim();
+        if(!t){var h=el.querySelector('.card-h'); if(h) t=(h.textContent||'').replace(/\\s+/g,' ').trim();}
+        seen[id]=1;
+        out.push([id, t || id, r.top+window.scrollY]);
+      }
+      out.sort(function(a,b){return a[2]-b[2];});
+      var res=[]; for(var j=0;j<out.length;j++) res.push([out[j][0],out[j][1]]);
+      return JSON.stringify(res);
+    })()
+    """
 
     private static func config() -> WKWebViewConfiguration {
         let c = WKWebViewConfiguration()
@@ -113,6 +145,8 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     func show(_ url: URL, title: String) {
         self.url = url
+        curTitle = title
+        cardsSig = ""
         dropNative()
         titleLabel.stringValue = title
         var s = url.absoluteString
@@ -131,6 +165,9 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
                     webFallback: URL?, reload: @escaping () -> Void) {
         self.url = webFallback
         nativeReload = reload
+        curTitle = title
+        cardsSig = ""
+        onCards = nil                    // 原生面板自己管右栏，别让网页那套插进来
         titleLabel.stringValue = title
         addrLabel.stringValue = subtitle
         web.stopLoading()
@@ -176,6 +213,11 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         spin.stopAnimation(nil)
+        // 新的一页：上一页的清单作废，重新扫
+        cardsSig = ""
+        for d in [0.35, 1.4, 3.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in self?.scanCards() }
+        }
         if let u = webView.url, u.absoluteString != url?.absoluteString {
             var s = u.absoluteString
             if let r = s.range(of: "?k=") { s = String(s[..<r.lowerBound]) }
@@ -198,6 +240,43 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         spin.stopAnimation(nil)
+    }
+
+    // MARK: - 页面自述的卡片
+
+    /// 扫一次；清单没变就不打扰右栏（数据还在铺的时候会扫三次，别闪）。
+    private func scanCards() {
+        guard nativeView == nil else { return }
+        web.evaluateJavaScript(Self.cardsJS) { [weak self] v, _ in
+            guard let self, let s = v as? String, let data = s.data(using: .utf8),
+                  let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String]] else { return }
+            let items: [(id: String, title: String)] = arr.compactMap { p in
+                guard p.count >= 2, !p[0].isEmpty else { return nil }
+                return (p[0], p[1])
+            }
+            let sig = self.curTitle + "|" + items.map { "\($0.id)=\($0.title)" }.joined(separator: ",")
+            guard sig != self.cardsSig else { return }
+            self.cardsSig = sig
+            self.onCards?(self.curTitle, items)
+        }
+    }
+
+    /// 右栏点一行：让页面上那块滚到眼前、闪一下边框。id 只允许这几种字符，别拼进 JS 里冒险。
+    func focusCard(_ id: String) {
+        guard !id.isEmpty, id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return }
+        let js = """
+        (function(){
+          var el=document.querySelector('[data-card="\(id)"]');
+          if(!el) return false;
+          el.scrollIntoView({behavior:'smooth',block:'start'});
+          var b=el.style.outline, t=el.style.transition;
+          el.style.transition='outline-color .35s ease';
+          el.style.outline='2px solid #2f8f6a'; el.style.outlineOffset='3px';
+          setTimeout(function(){ el.style.outline=b; el.style.transition=t; }, 1200);
+          return true;
+        })()
+        """
+        web.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,

@@ -19,7 +19,9 @@ final class MainViewController: NSViewController {
     private var webHost: InHubWebView?
     /// 正在内嵌的是中台自己的哪一页（`?v=ops` / `?v=host`）：右栏要按它列卡。
     /// 60 秒轮询会走 `render()`，那边不看这个就会把右栏刷回当前板的 17 条。
-    private var webPage: (name: String, ids: [String])?
+    /// 网页那一层现在给右栏的清单（页面自述，见 `InHubWebView.cardsJS`）。
+    /// 存一份是因为 hub 每 30 秒刷一次会走 `render()`，那条路不能把右栏退回「当前板的卡」。
+    private var webRail: (name: String, items: [(id: String, title: String)])?
     /// 当前占着内容区的原生插件页（nil = 板 / 网页）。右栏与顶栏按钮按它分派。
     private weak var currentPlugin: PluginPage?
     /// 最底下的壁纸层（外观设置里的「背景」）
@@ -296,7 +298,7 @@ final class MainViewController: NSViewController {
         webHost = nil
         sidebar.setShowsBack(false)
         currentPlugin = nil
-        webPage = nil
+        webRail = nil
         board.setPluginMode(false)
         rail.render(store: store)
     }
@@ -307,26 +309,20 @@ final class MainViewController: NSViewController {
         // 这一层壳现在是透明的（壁纸要透上来），底下那排工作台卡片必须收起来，
         // 否则顶栏那 30px 会从缝里露出别人的卡。跟原生插件页同一个处理。
         board.setPluginMode(true)
-        // 中台自己的页面（?v=ops / ?v=host）现在也是网页了：右栏照样列这一页的卡，
-        // 不能退回「当前板的 17 条」（那会在巡检页里写着「待办 / 记账」）。
-        webPage = Self.pageCards(url)
-        if let w = webPage {
-            rail.render(page: w.ids, name: w.name)
-        } else {
-            rail.render(store: store)
+        // 右栏不复用「当前板的 17 条」，也不在这里按 URL 猜 —— 页面自己会报：
+        // 加载完把 `.card[data-card]` 扫出来，清单变了就喂进来（巡检 / Agent 监控 /
+        // 关注 / 评审 / 看图这些插件页都一样，插件加一块内容就自动多一行）。
+        webRail = nil
+        // 加载期间先写「正在读」：这时候退回「当前板的卡」正是用户抱怨的那个错
+        rail.render(web: title, ids: [], onPick: nil, loading: true)
+        let host = ensureWebHost()
+        host.onCards = { [weak self, weak host] name, items in
+            guard let self, let host else { return }
+            self.webRail = (name, items)
+            self.rail.render(web: name, ids: items,
+                             onPick: { [weak host] id in host?.focusCard(id) })
         }
-        ensureWebHost().show(url, title: title)
-    }
-
-    /// `?v=ops` / `?v=host` → (这一页叫什么, 它铺哪些卡)。别的 URL 返回 nil。
-    private static func pageCards(_ url: URL) -> (String, [String])? {
-        let v = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first(where: { $0.name == "v" })?.value ?? ""
-        switch v {
-        case "host": return ("Agent 监控", HostworkPage.pageIDs)
-        case "ops":  return ("系统巡检", InspectPage.pageIDs)
-        default:     return nil
-        }
+        host.show(url, title: title)
     }
 
     /// 原生面板走同一条通道：同一块内容区、同一条顶栏，只是舞台里换成 AppKit 视图。
@@ -335,6 +331,7 @@ final class MainViewController: NSViewController {
         sidebar.setShowsBack(true)
         let page = panel as? PluginPage
         currentPlugin = page
+        webRail = nil
         board.setPluginMode(page != nil)
         if let page {
             // 卡是异步铺的：铺完让右栏跟着更新（进来时它还只有 0 张）
@@ -466,7 +463,11 @@ final class MainViewController: NSViewController {
         // 右栏跟着页面走：插件页开着就列这一页的卡，否则列当前板的卡。
         // 一直挂着板的 17 条，就等于告诉用户「巡检页也有待办和记账」。
         if let p = currentPlugin { rail.render(plugin: p) }
-        else if let w = webPage { rail.render(page: w.ids, name: w.name) }
+        else if let w = webRail {
+            // 网页页：清单是页面自己报的，别因为一次轮询就把右栏换回「当前板的卡」
+            rail.render(web: w.name, ids: w.items,
+                        onPick: { [weak self] id in self?.webHost?.focusCard(id) })
+        }
         else { rail.render(store: store) }
         onHubChange?(hub.status.isOnline)
     }

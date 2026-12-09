@@ -137,6 +137,33 @@ final class CardRail: NSView {
         fadeIn()
     }
 
+    /// 网页页（插件页 / dash 的 `?v=` 页）：清单由**页面自己**给。
+    ///
+    /// 页面里每块内容照网页版那套写 `data-card="id" data-title="名字"`，
+    /// 宿主注入一段 JS 扫出来喂进来（见 `InHubWebView.onCards`）。
+    /// 为什么不让宿主猜：插件页的板块天天变，猜出来的名字和实际对不上，
+    /// 点一下还滚不到地方 —— 只有页面自己知道「这一页有哪几块、各叫什么」。
+    func render(web name: String, ids: [(id: String, title: String)],
+                onPick: ((String) -> Void)?, loading: Bool = false) {
+        self.store = nil
+        editing = false
+        editButton.isHidden = true
+        editButton.title = "编辑"
+        countLabel.stringValue = "\(ids.count) 张"
+        clearStack()
+
+        append(cap("这一页 · \(name)"))
+        if ids.isEmpty {
+            append(pad(tx(loading ? "正在读这一页的卡片…" : "这一页没有自述卡片",
+                          size: 11.5, color: T.text3, lines: 2)))
+        }
+        for it in ids {
+            append(row(id: it.id, added: true, title: it.title,
+                       onClick: onPick.map { f in { f(it.id) } }))
+        }
+        fadeIn()
+    }
+
     func render(store: BoardStore) {
         self.store = store
         editButton.isHidden = false
@@ -258,11 +285,15 @@ final class CardRail: NSView {
         if let store { render(store: store) }
     }
 
-    private func row(id: String, added: Bool, title: String? = nil) -> NSView {
+    private func row(id: String, added: Bool, title: String? = nil,
+                     onClick: (() -> Void)? = nil) -> NSView {
         let label = title ?? CardCatalog.title(id)
         let row = RowView(height: 28)
         row.toolTip = added ? "\(label) · 点右侧 ✕ 拿掉" : "\(label) · 点一下加到本页"
-        if added {
+        if let onClick {
+            row.toolTip = "\(label) · 点一下滚过去"
+            row.onClick = onClick
+        } else if added {
             row.onClick = nil
         } else {
             row.onClick = { [weak self] in self?.onAdd?(id) }
