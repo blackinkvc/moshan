@@ -5,6 +5,26 @@
 
 ## [未发布]
 
+### 修复
+- **0.3.25 的 LM Studio 账在 EVO 上仍然是 0**：mac 测试时把假日志直接放在
+  `server-logs/` 根下，恰好掩盖了 Windows 的两个布局差异 —— ① EVO 上 LM Studio
+  是按月分目录的（`server-logs\2026-12\2026-12-09.1.log`），旧代码只扫根目录，
+  一份都找不到；② EVO 的中台是 SYSTEM + 计划任务起的，`HOME`/`USERPROFILE` 指向
+  `systemprofile`，真日志在 `C:\Users\pamphile` 下，旧代码用的 `home_dir()` 只看当前
+  HOME（正是 `paths.rs` 里 `user_homes()` 注释警告的那个坑）。
+  现在扫描同时认「根目录」和「`YYYY-MM` 子目录」，家目录改走 `user_homes()`，
+  缓存 key 用完整路径避免不同根下同名文件串账。补了 `month_dirs` 与
+  `scans_root_and_month_subdir` 两条测试；假 HOME 按 EVO 布局端到端重跑：2 份日志
+  → 3 次调用 / 1800 输入 / 542 输出（流式 `n_gen=512` 取大值）。
+
+## [0.3.26] - 2026-12-09
+
+### 新增
+- 
+
+### 修复
+- 
+
 ## [0.3.25] - 2026-12-09
 
 ### 新增
