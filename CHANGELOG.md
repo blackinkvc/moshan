@@ -5,7 +5,29 @@
 
 ## [未发布]
 
+## [0.3.25] - 2026-12-09
+
+### 新增
+- **本机 LM Studio 的 token 账**（12-08 报「lmstudio 也烧了 token」）：以前中台的
+  token 表只认 WorkBuddy 的会话流水，而客户端（Cherry Studio、VSCode 插件、LM Studio
+  自己的对话框）连的是**那台机器的 `127.0.0.1:1234`**，一次都不经过中台 —— EVO 上
+  跑了多少 token，本机一个字都不知道，只能靠虫巢去远端抠日志（接入程序掉线就断）。
+  现在新增 `hostwork/lmstudio.rs`：直接读本机 `~/.lmstudio/server-logs/*.log`
+  （LM Studio 把每次 `/v1/chat/completions` 的响应体连 `usage` 一起打进 DEBUG 行），
+  按「文件」解析、按天汇总，`/api/overview` 多一段 `lmstudio`，工作台的 token 卡
+  多一块「LM Studio · 本地推理 ¥0」。粒度与虫巢那份 `lm_parse_log` 完全一致
+  （流式不打 usage → 输出取 llama.cpp 的 `n_gen`，输入记 0），所以两处数字能对上。
+  文件级缓存按 `(大小, mtime)` 失效，冷启动最多读 160 MB，不会把首屏拖成几秒。
+
 ### 修复
+- **Cherry Studio 的「本地模型」被整段丢掉**（12-08 报「cherry studio 也烧了 token」）：
+  `cherry.rs` 开头一句 `if is_local(pid) { continue }` 把 `lmstudio` / `ollama` /
+  `cherryai` / Local Gateway 四个 provider 全部跳过 —— 目的是「本地不计费」，副作用是
+  **token 也一起不算**。页面上于是只剩一句「本地 LM Studio / 网关不计费」，EVO 上
+  连跑几天 LM Studio，账上一片空白。现在单出一份 `cherry.local`：次数、输入、输出、
+  缓存命中、按模型、按天都给，钱恒为 0、不并入 `cny` 合计、也不进 `unpriced`
+  （没价不是缺价）。Cherry 对 Local Gateway 那档常年不记 token 的，**次数照数**，
+  并在卡上注明「只记了调用没记 token」，不假装是 0 消耗。
 - **进程消耗卡的「内存」比活动监视器小两三倍**（12-03 报）：采集一直取 RSS
   （`pti_resident_size`），而活动监视器那一列是 `phys_footprint` —— 含压缩页、
   IOKit 与共享的 dirty 页。实测 WorkBuddy Helper (Renderer) RSS 986MB /

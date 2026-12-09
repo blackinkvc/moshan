@@ -84,7 +84,9 @@ def _hour(ms: int) -> int:
 def _load(days: int) -> dict:
     if not DB.exists():
         return {"found": False, "db": str(DB), "reason": "这台机器上没装 Cherry Studio",
-                "cny": 0.0, "calls": 0, "models": [], "by_day": [], "unpriced": []}
+                "cny": 0.0, "calls": 0, "models": [], "by_day": [], "unpriced": [],
+                "local": {"calls": 0, "tokens": {"in": 0, "out": 0, "cache": 0, "uncached": 0},
+                          "models": [], "by_day": [], "all": {"in": 0, "out": 0, "cache": 0, "calls": 0}}}
     # 一次把全表读进来，再在内存里按时间窗分层：全期合计和「这段范围」合计要同时
     # 出（页面默认停在 7 天，只报 7 天会让人以为一共才花了那么点）。1871 行，很轻。
     sql = ("SELECT provider_id, provider_name, model_id, model_name, input_tokens,"
@@ -116,8 +118,42 @@ def _load(days: int) -> dict:
     cur_ym = ym_list[0]
     months: dict[str, dict[str, dict]] = {y: {} for y in ym_list}
 
+    # 本地模型（LM Studio / Ollama / Local Gateway）：不花钱，但 token 是实打实
+    # 烧掉的。以前直接在 LOCAL 那里 continue 丢掉，页面上只剩一句「本地不计费」。
+    # 现在单独记一份 local：只数次数和 token，不进金额合计、也不进 unpriced。
+    local = {"calls": 0, "in": 0, "out": 0, "cache": 0,
+             "all_calls": 0, "all_in": 0, "all_out": 0, "all_cache": 0}
+    local_models: dict[tuple, dict] = {}
+    local_by_day: dict[str, dict] = {}
+
     for pid, pname, mid, mname, ti, to, tc, cost, ts in rows:
         if (pid or "") in LOCAL:
+            ti, to, tc = int(ti or 0), int(to or 0), int(tc or 0)
+            # Cherry 对本地 provider 不一定记 token（Local Gateway 常年 NULL）。
+            # 次数照数：请求真发生了，token 缺是它没记，不能连调用一起抹掉。
+            local["all_calls"] += 1
+            local["all_in"] += ti
+            local["all_out"] += to
+            local["all_cache"] += tc
+            if lo and (ts or 0) < lo:
+                continue
+            local["calls"] += 1
+            local["in"] += ti
+            local["out"] += to
+            local["cache"] += tc
+            label = mname or mid or "?"
+            k = (pid or "", mid or label)
+            m = local_models.setdefault(k, {"provider": pname or pid or "?", "vendor_id": pid or "",
+                                            "model": label, "model_id": mid or "",
+                                            "n": 0, "in": 0, "out": 0, "cache": 0})
+            m["n"] += 1
+            m["in"] += ti
+            m["out"] += to
+            m["cache"] += tc
+            d = dt.datetime.fromtimestamp((ts or 0) / 1000).strftime("%Y-%m-%d")
+            b = local_by_day.setdefault(d, {"d": d, "n": 0, "tokens": 0})
+            b["n"] += 1
+            b["tokens"] += ti + to
             continue
         ti, to, tc = int(ti or 0), int(to or 0), int(tc or 0)
         if not (ti or to):
@@ -201,6 +237,19 @@ def _load(days: int) -> dict:
         "models": out_models,
         "by_day": [by_day[k] for k in sorted(by_day)],
         "unpriced": sorted(unpriced.items(), key=lambda kv: -kv[1])[:6],
+        # 本地模型那段：钱恒为 0，token 照实记（LM Studio / Ollama / Local Gateway）
+        "local": {
+            "calls": local["calls"],
+            "tokens": {"in": local["in"], "out": local["out"], "cache": local["cache"],
+                       "uncached": max(local["in"] - local["cache"], 0)},
+            "models": sorted(
+                ({**m, "hit": (round(m["cache"] / m["in"], 3) if m["in"] else None)}
+                 for m in local_models.values()),
+                key=lambda m: -(m["in"] + m["out"])),
+            "by_day": [local_by_day[k] for k in sorted(local_by_day)],
+            "all": {"in": local["all_in"], "out": local["all_out"],
+                    "cache": local["all_cache"], "calls": local["all_calls"]},
+        },
         "busy_from": BUSY_FROM, "busy_to": BUSY_TO,
         "vendor_n": len({m["vendor_id"] for m in out_models}),
         # 全期（跟 range 无关）：页面上「这段 ¥x · 全期 ¥y」两个数都要
@@ -240,7 +289,9 @@ def view(days: int = 7) -> dict:
         data = {"found": DB.exists(), "db": str(DB), "days": days, "calls": 0,
                 "tokens": {"in": 0, "out": 0, "cache": 0, "uncached": 0},
                 "cny": 0.0, "cny_cherry": 0.0, "models": [], "by_day": [],
-                "unpriced": [], "err": str(e)}
+                "unpriced": [], "err": str(e),
+                "local": {"calls": 0, "tokens": {"in": 0, "out": 0, "cache": 0, "uncached": 0},
+                          "models": [], "by_day": [], "all": {"in": 0, "out": 0, "cache": 0, "calls": 0}}}
     _CACHE.update(at=now, sig=sig, data=data)
     return dict(data)
 

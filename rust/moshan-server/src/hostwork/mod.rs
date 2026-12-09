@@ -22,6 +22,7 @@ pub mod cherry;
 pub mod clients;
 pub mod disk;
 pub mod hourly;
+pub mod lmstudio;
 pub mod machine;
 pub mod overview;
 pub mod platform;
