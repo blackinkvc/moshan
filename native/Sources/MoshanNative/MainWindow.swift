@@ -407,8 +407,10 @@ final class MainViewController: NSViewController {
             let page: PluginPage = (id == "inspect") ? InspectPage() : DevicesPage()
             let name = (id == "inspect") ? "系统巡检" : "设备"
             let sub = (id == "inspect") ? "本机 · 巡检状态 / 服务网格" : "127.0.0.1:8778 · 设备台账"
+            let note = AppLauncher.nativeAbout(id: id)
             presentNative(page, title: name, subtitle: sub,
-                          webFallback: nil, reload: { [weak page] in page?.reload() })
+                          webFallback: nil, reload: { [weak page] in page?.reload() },
+                          about: note)
             page.reload()
         default:
             return
