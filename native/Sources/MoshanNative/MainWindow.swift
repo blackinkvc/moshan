@@ -21,7 +21,20 @@ final class MainViewController: NSViewController {
     /// 60 秒轮询会走 `render()`，那边不看这个就会把右栏刷回当前板的 17 条。
     /// 网页那一层现在给右栏的清单（页面自述，见 `InHubWebView.cardsJS`）。
     /// 存一份是因为 hub 每 30 秒刷一次会走 `render()`，那条路不能把右栏退回「当前板的卡」。
-    private var webRail: (name: String, items: [(id: String, title: String)])?
+    /// 网页页右栏的完整内容：**关于这个插件** + 只读面板 + 本页卡片。
+    ///
+    /// 三段分开存是因为它们从两条通道来（`onRail` / `onCards`），
+    /// 而且来得有先后：先到的那份不能被后到的覆盖成空。
+    /// 原生插件页的「这个插件是干嘛的」（来自 `/api/apps` 的 note）
+    private var pluginAbout = ""
+
+    private struct WebRailState {
+        var name = ""
+        var about = ""
+        var panels: [RailPanel] = []
+        var items: [(id: String, title: String)] = []
+    }
+    private var webRail: WebRailState?
     /// 当前占着内容区的原生插件页（nil = 板 / 网页）。右栏与顶栏按钮按它分派。
     private weak var currentPlugin: PluginPage?
     /// 最底下的壁纸层（外观设置里的「背景」）
@@ -299,27 +312,46 @@ final class MainViewController: NSViewController {
         sidebar.setShowsBack(false)
         currentPlugin = nil
         webRail = nil
+        pluginAbout = ""
         board.setPluginMode(false)
         rail.render(store: store)
     }
 
-    func presentWeb(url: URL, title: String) {
+    /// `note` 是插件清单里那句「这个插件是干嘛的」，页面自己没自述 `about` 时兜底用。
+    func presentWeb(url: URL, title: String, note: String? = nil) {
         sidebar.setShowsBack(true)
         currentPlugin = nil
+        pluginAbout = ""
         // 这一层壳现在是透明的（壁纸要透上来），底下那排工作台卡片必须收起来，
         // 否则顶栏那 30px 会从缝里露出别人的卡。跟原生插件页同一个处理。
         board.setPluginMode(true)
-        // 右栏不复用「当前板的 17 条」，也不在这里按 URL 猜 —— 页面自己会报：
-        // 加载完把 `.card[data-card]` 扫出来，清单变了就喂进来（巡检 / Agent 监控 /
-        // 关注 / 评审 / 看图这些插件页都一样，插件加一块内容就自动多一行）。
-        webRail = nil
+        // 右栏不复用「当前板的 17 条」，也不在这里按 URL 猜。
+        // 三样东西都由页面自己报（2026-12-09 起）：
+        //   · `onRail`  → 关于这个插件 + 只读面板（设备状态、显示设置…）
+        //   · `onCards` → 这一页有哪几块，点一行滚过去
+        // 页面没报时，`note` 至少让右栏有一句人话，而不是「这一页没有自述卡片」。
+        webRail = WebRailState(name: title, about: note ?? "")
         // 加载期间先写「正在读」：这时候退回「当前板的卡」正是用户抱怨的那个错
-        rail.render(web: title, ids: [], onPick: nil, loading: true)
+        rail.render(web: title, about: note ?? "", panels: [], ids: [], onPick: nil, loading: true)
         let host = ensureWebHost()
         host.onCards = { [weak self, weak host] name, items in
             guard let self, let host else { return }
-            self.webRail = (name, items)
-            self.rail.render(web: name, ids: items,
+            var w = self.webRail ?? WebRailState()
+            w.name = name
+            w.items = items
+            self.webRail = w
+            self.rail.render(web: w.name, about: w.about, panels: w.panels, ids: w.items,
+                             onPick: { [weak host] id in host?.focusCard(id) })
+        }
+        host.onRail = { [weak self, weak host] name, about, panels in
+            guard let self, let host else { return }
+            var w = self.webRail ?? WebRailState()
+            w.name = name
+            // 页面自己写了就说页面这份；没写才留 `note` 那句
+            if !about.isEmpty { w.about = about }
+            w.panels = panels
+            self.webRail = w
+            self.rail.render(web: w.name, about: w.about, panels: w.panels, ids: w.items,
                              onPick: { [weak host] id in host?.focusCard(id) })
         }
         host.show(url, title: title)
@@ -327,19 +359,21 @@ final class MainViewController: NSViewController {
 
     /// 原生面板走同一条通道：同一块内容区、同一条顶栏，只是舞台里换成 AppKit 视图。
     func presentNative(_ panel: NSView, title: String, subtitle: String,
-                       webFallback: URL?, reload: @escaping () -> Void) {
+                       webFallback: URL?, reload: @escaping () -> Void,
+                       about: String = "") {
         sidebar.setShowsBack(true)
         let page = panel as? PluginPage
         currentPlugin = page
+        pluginAbout = about
         webRail = nil
         board.setPluginMode(page != nil)
         if let page {
             // 卡是异步铺的：铺完让右栏跟着更新（进来时它还只有 0 张）
             page.onCardsChanged = { [weak self] in
                 guard let self, let p = self.currentPlugin else { return }
-                self.rail.render(plugin: p)
+                self.rail.render(plugin: p, about: self.pluginAbout)
             }
-            rail.render(plugin: page)
+            rail.render(plugin: page, about: pluginAbout)
         } else {
             rail.render(store: store)
         }
@@ -373,11 +407,33 @@ final class MainViewController: NSViewController {
             let page: PluginPage = (id == "inspect") ? InspectPage() : DevicesPage()
             let name = (id == "inspect") ? "系统巡检" : "设备"
             let sub = (id == "inspect") ? "本机 · 巡检状态 / 服务网格" : "127.0.0.1:8778 · 设备台账"
+            let note = AppLauncher.nativeAbout(id: id)
             presentNative(page, title: name, subtitle: sub,
-                          webFallback: nil, reload: { [weak page] in page?.reload() })
+                          webFallback: nil, reload: { [weak page] in page?.reload() },
+                          about: note)
             page.reload()
         default:
             return
+        }
+    }
+
+    /// 自测用：直接进某个**网页**插件页（`web:kindle`）。
+    ///
+    /// 原生那三个有 `selfTestPage`，网页插件页没有 —— 右栏新长的「关于 + 信息面板」
+    /// 只有在网页页才生效，验收得能直接把它打开再把窗口截下来。
+    ///
+    /// 插件列表是启动后异步拉的，探针跑得比它早 —— 找不到就等一会儿再来，
+    /// 别像第一次那样静默退出、截出来还是工作台。
+    func selfTestWeb(_ id: String, tries: Int = 0) {
+        let all = hub.builtin + hub.custom
+        if let app = all.first(where: { $0.id == id }),
+           let url = AppLauncher.address(app) {
+            InHubWeb.shared.show(url, title: app.name, note: app.note)
+            return
+        }
+        guard tries < 24 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.selfTestWeb(id, tries: tries + 1)
         }
     }
 
@@ -462,10 +518,10 @@ final class MainViewController: NSViewController {
         board.render(hub: hub, store: store)
         // 右栏跟着页面走：插件页开着就列这一页的卡，否则列当前板的卡。
         // 一直挂着板的 17 条，就等于告诉用户「巡检页也有待办和记账」。
-        if let p = currentPlugin { rail.render(plugin: p) }
+        if let p = currentPlugin { rail.render(plugin: p, about: pluginAbout) }
         else if let w = webRail {
-            // 网页页：清单是页面自己报的，别因为一次轮询就把右栏换回「当前板的卡」
-            rail.render(web: w.name, ids: w.items,
+            // 网页页：三段都是页面自己报的，别因为一次轮询就把右栏换回「当前板的卡」
+            rail.render(web: w.name, about: w.about, panels: w.panels, ids: w.items,
                         onPick: { [weak self] id in self?.webHost?.focusCard(id) })
         }
         else { rail.render(store: store) }

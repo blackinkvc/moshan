@@ -79,7 +79,8 @@ enum AppLauncher {
             InHubWeb.shared.showNative(
                 page, title: app.name, subtitle: nativeSubtitle(app),
                 webFallback: back,
-                reload: { [weak page] in page?.reload() })
+                reload: { [weak page] in page?.reload() },
+                about: nativeAbout(app))
             page.reload()
             return
         }
@@ -102,7 +103,8 @@ enum AppLauncher {
                 // 否则外面一层原生左栏、里面又一条网页左栏，看着像开了两个 App。
                 let cfg = MoshanConfig.load()
                 let hubPage = url.host == "127.0.0.1" && url.port == cfg.localPort
-                InHubWeb.shared.show(hubPage ? withEmbed(url) : url, title: app.name)
+                InHubWeb.shared.show(hubPage ? withEmbed(url) : url, title: app.name,
+                                     note: app.note)
             }
             return
         }
@@ -126,6 +128,29 @@ enum AppLauncher {
         case "devices":  return DevicesPage()
         default:         return nil
         }
+    }
+
+    /// 原生插件页的「这个插件是干嘛的」。
+    /// 内置页没有 plugin.json 的 `note`（巡检 / Agent 监控是 AppKit 自己画的），
+    /// 右栏顶上那栏不能空着，这里按页给一句话。
+    static func nativeAbout(id: String) -> String {
+        switch id {
+        case "inspect":
+            return "给这台机器做体检：端口、服务、磁盘、外设一条条过一遍，红的就是该处理的。"
+        case "hostwork":
+            return "看 agent 在干什么：谁在跑、干了多少活、花了多少 token，按天和按项目都能翻。"
+        case "devices":
+            return "局域网里的智能设备台账：在线状态、型号、控制入口，都在这一页。"
+        default:
+            return ""
+        }
+    }
+
+    static func nativeAbout(_ app: AppEntry) -> String {
+        let byID = nativeAbout(id: app.id)
+        if !byID.isEmpty { return byID }
+        let n = (app.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? nativeSubtitle(app) : n
     }
 
     private static func nativeSubtitle(_ app: AppEntry) -> String {

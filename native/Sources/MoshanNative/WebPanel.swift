@@ -184,7 +184,7 @@ final class WebPanel: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDele
     /// 把这一页搬进主窗（看片看图中途想边翻工作台时用）
     @objc private func embedTapped() {
         guard let base, let app, InHubWeb.shared.available else { return }
-        InHubWeb.shared.show(base, title: app.name)
+        InHubWeb.shared.show(base, title: app.name, note: app.note)
         win?.orderOut(nil)
     }
 

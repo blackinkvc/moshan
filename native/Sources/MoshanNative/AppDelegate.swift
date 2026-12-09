@@ -417,7 +417,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
                 // 第三行（可选）= 先切到哪个插件页（inspect / hostwork / devices）：
                 // 插件页的卡不在板上，不切过去 `dumpCards` 一张也扫不到。
-                if parts.count > 2 { self.main.selfTestPage(parts[2]) }
+                if parts.count > 2 {
+                    let p3 = parts[2]
+                    // `web:<插件id>` 走网页插件页（右栏的「关于 + 面板」只在那条路上）
+                    if p3.hasPrefix("web:") {
+                        self.main.selfTestWeb(String(p3.dropFirst(4)))
+                    } else {
+                        self.main.selfTestPage(p3)
+                    }
+                }
                 // 第四行（可选）= 直接进某档视图（table / flow / who / tasks / smart）：
                 // 逐档截图用，跟 MOSHAN_HWV 一个意思，只是探针这条路才拿得到。
                 if parts.count > 3 { Hub.hwView = parts[3] }
