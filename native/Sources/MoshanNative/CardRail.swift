@@ -1,5 +1,19 @@
 import AppKit
 
+/// 网页页自述的一组只读信息（右栏用）。
+///
+/// 页面里写 `<script type="application/json" id="moshan-rail">`：
+/// `{"about":"这个插件是干嘛的","panels":[{"title":"设备与连接",
+///   "rows":[["机型","Kindle Paperwhite 11"],["设备在线","在线"]]}]}`
+///
+/// 为什么让页面自己报：各插件要显示的字段根本不一样（Kindle 有「USB 插线」，
+/// Divoom 有「MAC / 推送帧数」），宿主维护一份对照表迟早对不上。
+/// 这份 JSON 网页版和原生版读同一份，改插件不用动宿主。
+struct RailPanel {
+    let title: String
+    let rows: [(String, String)]
+}
+
 /// 右栏「卡片抽屉」。旧版网页右侧那一条 —— 一屏能看到这块板装了哪些卡、
 /// 还能往里面添什么。没有它，加卡只能走顶部那颗＋弹一个勾选窗，太笨。
 ///
@@ -15,6 +29,9 @@ final class CardRail: NSView {
     private let stack = NSStackView()
     private let scroll = NSScrollView()
     private let countLabel = tx("", size: 10.5, color: T.text3, mono: true)
+    /// 右栏标题。工作台是「本页卡片」；进插件页换成插件自己的名字 ——
+    /// 网页页右栏现在不止有卡片（还有设备信息），再挂「本页卡片」名不副实。
+    private let titleLabel = tx("本页卡片", size: 11, weight: .semibold, color: T.text3)
     private let editButton = NSButton(title: "编辑", target: nil, action: nil)
 
     /// 编辑态：只有这时候才出现 ✕ 和「可加」区。
@@ -32,7 +49,6 @@ final class CardRail: NSView {
         wantsLayer = true
         layer?.backgroundColor = T.side.cgColor
 
-        let title = tx("本页卡片", size: 11, weight: .semibold, color: T.text3)
         editButton.target = self
         editButton.action = #selector(toggleEdit)
         editButton.isBordered = false
@@ -41,7 +57,7 @@ final class CardRail: NSView {
         editButton.title = editing ? "完成" : "编辑"
         editButton.contentTintColor = editing ? T.ok : T.pri
         editButton.translatesAutoresizingMaskIntoConstraints = false
-        let head = hstack([title, spacer(), countLabel, editButton], spacing: 8)
+        let head = hstack([titleLabel, spacer(), countLabel, editButton], spacing: 8)
         head.translatesAutoresizingMaskIntoConstraints = false
         addSubview(head)
 
@@ -105,16 +121,19 @@ final class CardRail: NSView {
     /// 这列以前永远挂着当前板的 17 条 —— 进巡检页还写着「待办 / 记账 / 备忘」，
     /// 等于告诉用户这一页有这些东西（2026-12-03 用户：「要根据实际情况来」）。
     /// 插件页的卡是固定的，所以没有「编辑」也没有 ✕，就是一张目录。
-    func render(plugin: PluginPage) {
+    /// `about` 来自插件清单的 `note`（一句「这个插件是干嘛的」），
+    /// 原生页读不到网页那份 JSON，只能走这里 —— 右栏顶上那栏不能只有网页页有。
+    func render(plugin: PluginPage, about: String = "") {
         self.store = nil
         editing = false
         editButton.isHidden = true
         editButton.title = "编辑"
         let ids = plugin.cardKeys
+        titleLabel.stringValue = Self.pageName(plugin)
         countLabel.stringValue = "\(ids.count) 张"
         clearStack()
 
-        append(cap("这一页 · \(Self.pageName(plugin))"))
+        if !about.isEmpty { append(para(about)) }
         for id in ids { append(row(id: id, added: true, title: plugin.label(id))) }
         fadeIn()
     }
@@ -137,24 +156,42 @@ final class CardRail: NSView {
         fadeIn()
     }
 
-    /// 网页页（插件页 / dash 的 `?v=` 页）：清单由**页面自己**给。
+    /// 网页页（插件页 / dash 的 `?v=` 页）：**自我介绍 + 清单**都由页面自己给。
     ///
-    /// 页面里每块内容照网页版那套写 `data-card="id" data-title="名字"`，
-    /// 宿主注入一段 JS 扫出来喂进来（见 `InHubWebView.onCards`）。
-    /// 为什么不让宿主猜：插件页的板块天天变，猜出来的名字和实际对不上，
-    /// 点一下还滚不到地方 —— 只有页面自己知道「这一页有哪几块、各叫什么」。
-    func render(web name: String, ids: [(id: String, title: String)],
+    /// 三样东西都是页面自述，宿主不猜（2026-12-09）：
+    ///   · `about`  这个插件是干嘛的，一段话，摆在右栏最上面；
+    ///   · `panels` 只读信息面板（设备与连接 / 显示设置…），键值行；
+    ///   · `ids`    这一页有哪几块，点一行滚过去（`data-card`/`data-title`）。
+    ///
+    /// 为什么信息面板也搬进右栏：插件页左中右三栏挤在一格里，右栏反而是空的。
+    /// 「设备在线 / 拉图帧数」这种看一眼就走的量，留在页面里只是占地。
+    /// 页面写 `<script type="application/json" id="moshan-rail">` 就能有
+    /// （见 `InHubWebView.railJS`），两个插件共用同一套，加第三个插件不用改宿主。
+    func render(web name: String, about: String = "", panels: [RailPanel] = [],
+                ids: [(id: String, title: String)],
                 onPick: ((String) -> Void)?, loading: Bool = false) {
         self.store = nil
         editing = false
         editButton.isHidden = true
         editButton.title = "编辑"
-        countLabel.stringValue = "\(ids.count) 张"
+        titleLabel.stringValue = name
+        countLabel.stringValue = ids.isEmpty ? (panels.isEmpty ? "" : "\(panels.count) 组")
+                                            : "\(ids.count) 张"
         clearStack()
 
-        append(cap("这一页 · \(name)"))
-        if ids.isEmpty {
-            append(pad(tx(loading ? "正在读这一页的卡片…" : "这一页没有自述卡片",
+        // ① 插件是干嘛的：一段就够，别写说明书。
+        if !about.isEmpty { append(para(about)) }
+
+        // ② 只读面板：一组标题 + 若干键值行。
+        for p in panels {
+            append(cap(p.title))
+            for (k, v) in p.rows { append(kv(k, v)) }
+        }
+
+        // ③ 本页卡片（能滚过去的那种）。没有就整段不出现 —— 空标题最碍眼。
+        if !ids.isEmpty { append(cap("本页卡片 · \(ids.count)")) }
+        if ids.isEmpty && panels.isEmpty {
+            append(pad(tx(loading ? "正在读这一页…" : "这一页没有自述卡片",
                           size: 11.5, color: T.text3, lines: 2)))
         }
         for it in ids {
@@ -164,8 +201,66 @@ final class CardRail: NSView {
         fadeIn()
     }
 
+    /// 一段说明文字（右栏最上面那栏）。左内边距跟 `cap` 对齐，行距给 2。
+    private func para(_ text: String) -> NSView {
+        let l = tx(text, size: 11.5, color: T.text2, lines: 0)
+        l.preferredMaxLayoutWidth = 168
+        let box = NSView()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(l)
+        NSLayoutConstraint.activate([
+            l.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
+            l.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8),
+            l.topAnchor.constraint(equalTo: box.topAnchor, constant: 0),
+            l.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8)
+        ])
+        return box
+    }
+
+    /// 键值行：左边灰标签、右边深值。值太长（IP、URL）时折成上下两行，
+    /// 右栏只有 200pt 宽，硬挤一行会把键也挤没。
+    private func kv(_ k: String, _ v: String) -> NSView {
+        let value = v.isEmpty ? "—" : v
+        let box = NSView()
+        let kl = tx(k, size: 11.5, color: T.text3)
+        let vl = tx(value, size: 11.5, color: T.text2)
+        vl.alignment = .right
+        vl.toolTip = value
+        vl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        kl.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        kl.translatesAutoresizingMaskIntoConstraints = false
+        vl.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(kl)
+        box.addSubview(vl)
+
+        let stacked = value.count > 17      // 长了就上下排，别把键挤成「Kind…」
+        var cs: [NSLayoutConstraint] = [
+            kl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
+            kl.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
+            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
+        ]
+        if stacked {
+            cs += [
+                vl.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16),
+                vl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -6),
+                vl.topAnchor.constraint(equalTo: kl.bottomAnchor, constant: 0),
+                vl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -3),
+            ]
+        } else {
+            cs += [
+                vl.leadingAnchor.constraint(greaterThanOrEqualTo: kl.trailingAnchor, constant: 8),
+                vl.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -6),
+                vl.centerYAnchor.constraint(equalTo: kl.centerYAnchor),
+                vl.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
+            ]
+        }
+        NSLayoutConstraint.activate(cs)
+        return box
+    }
+
     func render(store: BoardStore) {
         self.store = store
+        titleLabel.stringValue = "本页卡片"
         editButton.isHidden = false
         let board = store.active
         let cards = store.cards(of: board)

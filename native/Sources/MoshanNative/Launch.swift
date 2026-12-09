@@ -79,7 +79,8 @@ enum AppLauncher {
             InHubWeb.shared.showNative(
                 page, title: app.name, subtitle: nativeSubtitle(app),
                 webFallback: back,
-                reload: { [weak page] in page?.reload() })
+                reload: { [weak page] in page?.reload() },
+                about: app.note ?? "")
             page.reload()
             return
         }
@@ -102,7 +103,8 @@ enum AppLauncher {
                 // 否则外面一层原生左栏、里面又一条网页左栏，看着像开了两个 App。
                 let cfg = MoshanConfig.load()
                 let hubPage = url.host == "127.0.0.1" && url.port == cfg.localPort
-                InHubWeb.shared.show(hubPage ? withEmbed(url) : url, title: app.name)
+                InHubWeb.shared.show(hubPage ? withEmbed(url) : url, title: app.name,
+                                     note: app.note)
             }
             return
         }

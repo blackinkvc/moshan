@@ -25,8 +25,11 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
     private var nativeReload: (() -> Void)?
     /// 页面自述的卡片清单（见 `cardsJS`）：变了才回调一次
     var onCards: ((String, [(id: String, title: String)]) -> Void)?
+    /// 页面自述的右栏内容（见 `railJS`）：关于这个插件 + 只读信息面板
+    var onRail: ((String, String, [RailPanel]) -> Void)?
     private var curTitle = ""
     private var cardsSig = ""
+    private var railSig = ""
 
     /// 扫页面里「这一页有哪几块、各叫什么」。
     ///
@@ -53,6 +56,25 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
       out.sort(function(a,b){return a[2]-b[2];});
       var res=[]; for(var j=0;j<out.length;j++) res.push([out[j][0],out[j][1]]);
       return JSON.stringify(res);
+    })()
+    """
+
+    /// 扫页面自述的右栏内容。
+    ///
+    /// 约定：`<script type="application/json" id="moshan-rail">` 里放
+    /// `{"about":"…","panels":[{"title":"…","rows":[["键","值"],…]}]}`。
+    /// 直接把原文交回 Swift 解析 —— 在 JS 里拼结构反而更容易出错，而且
+    /// 页面写 JSON 时不用担心引号转义（`textContent` 拿到的就是原文）。
+    ///
+    /// 为什么用 JSON 块而不是 `data-*` 属性：右栏要的是「一组键值 + 一段说明」，
+    /// 塞进属性会变成一长串难读的东西，插件作者也不好写。
+    private static let railJS = """
+    (function(){
+      var el=document.getElementById('moshan-rail');
+      if(!el) return '';
+      var s=(el.textContent||'').trim();
+      if(!s) return '';
+      try{ JSON.parse(s); return s; }catch(e){ return ''; }
     })()
     """
 
@@ -215,9 +237,11 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
         spin.stopAnimation(nil)
         // 新的一页：上一页的清单作废，重新扫
         cardsSig = ""
+        railSig = ""
         for d in [0.35, 1.4, 3.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + d) { [weak self] in self?.scanCards() }
         }
+        scheduleRailScan()
         if let u = webView.url, u.absoluteString != url?.absoluteString {
             var s = u.absoluteString
             if let r = s.range(of: "?k=") { s = String(s[..<r.lowerBound]) }
@@ -261,6 +285,54 @@ final class InHubWebView: NSView, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// 右栏的「关于 + 面板」是活的（设备在线、帧数、模板名都在变），
+    /// 一次 `didFinish` 扫一遍不够。4 秒轮一次；self 释放后自动停，不额外持有 timer。
+    private var railTicking = false
+
+    private func scheduleRailScan() {
+        guard !railTicking else { return }
+        railTicking = true
+        tickRail()
+    }
+
+    private func tickRail() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self else { return }
+            self.scanRail()
+            self.tickRail()
+        }
+    }
+
+    /// 扫一次右栏自述；内容没变就不打扰右栏（不然每 4 秒重建一次，滚动位置会跳）。
+    private func scanRail() {
+        guard nativeView == nil else { return }
+        web.evaluateJavaScript(Self.railJS) { [weak self] v, _ in
+            guard let self, let s = v as? String, !s.isEmpty,
+                  let d = s.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+            else { return }
+
+            let about = (obj["about"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var panels: [RailPanel] = []
+            for p in (obj["panels"] as? [[String: Any]] ?? []) {
+                let title = (p["title"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                guard !title.isEmpty else { continue }
+                let rows: [(String, String)] = (p["rows"] as? [[String]] ?? []).compactMap {
+                    $0.count >= 2 ? ($0[0], $0[1]) : nil
+                }
+                panels.append(RailPanel(title: title, rows: rows))
+            }
+
+            let sig = self.curTitle + "|" + about + "|"
+                + panels.map { $0.title + ":" + $0.rows.map { "\($0.0)=\($0.1)" }.joined(separator: ";") }
+                        .joined(separator: "//")
+            guard sig != self.railSig else { return }
+            self.railSig = sig
+            self.onRail?(self.curTitle, about, panels)
+        }
+    }
+
     /// 右栏点一行：让页面上那块滚到眼前、闪一下边框。id 只允许这几种字符，别拼进 JS 里冒险。
     func focusCard(_ id: String) {
         guard !id.isEmpty, id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return }
@@ -301,13 +373,14 @@ final class InHubWeb {
 
     var available: Bool { host != nil }
 
-    func show(_ url: URL, title: String) {
-        host?.presentWeb(url: url, title: title)
+    func show(_ url: URL, title: String, note: String? = nil) {
+        host?.presentWeb(url: url, title: title, note: note)
     }
 
     func showNative(_ view: NSView, title: String, subtitle: String,
-                    webFallback: URL?, reload: @escaping () -> Void) {
+                    webFallback: URL?, reload: @escaping () -> Void,
+                    about: String = "") {
         host?.presentNative(view, title: title, subtitle: subtitle,
-                            webFallback: webFallback, reload: reload)
+                            webFallback: webFallback, reload: reload, about: about)
     }
 }
