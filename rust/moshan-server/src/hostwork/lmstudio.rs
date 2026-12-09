@@ -13,9 +13,14 @@
 //   流式   → 不打 usage，只能拿 llama.cpp 的 `n_gen = N` 当输出 token，
 //            输入多少无从得知，记 0。
 //
-// 记账粒度是「文件」：日志按天切成 `2026-12-09.1.log`，一份文件里的大小是当天
-// 累计的，所以每个文件解析一次、按天相加就对了，不需要做增量差分；文件变了
-// （还在写）就重解析那一个文件，覆盖掉旧结果。
+// 记账粒度是「文件」：一份文件里的大小是累计的，所以每个文件解析一次、按天相加就
+// 对了，不需要做增量差分；文件变了（还在写）就重解析那一个文件，覆盖掉旧结果。
+//
+// 目录形状有两种，都得认：
+//   macOS：server-logs/2026-12-09.1.log（日志文件直接躺在根下）
+//   Windows/EVO：server-logs/2026-12/2026-12-09.1.log（按月分目录，虫巢那边也是
+//     这么扫的）。而且 EVO 的中台是 SYSTEM + 计划任务起的，HOME/USERPROFILE 指向
+//     systemprofile，真日志在 C:\Users\pamphile 下 —— 必须走 paths::user_homes()。
 
 use super::util::{fnum, round_n};
 use crate::paths;
@@ -41,6 +46,10 @@ struct Parsed {
 
 /// LM Studio 的日志根。Windows 在 `%USERPROFILE%\.lmstudio\server-logs`，
 /// macOS 除了 `~/.lmstudio` 也见过放进 Application Support 的版本，都排上。
+///
+/// 用 `user_homes()` 而不是 `home_dir()`：EVO 上中台是 SYSTEM 起的，当前 HOME
+/// 里一家客户端都没有，必须去 `C:\Users\*` 找真用户 —— 那是 paths.rs 里已有的
+/// 公认做法（Cherry / Trae 的账源也走它）。
 pub fn log_roots() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut push = |p: PathBuf| {
@@ -48,25 +57,21 @@ pub fn log_roots() -> Vec<PathBuf> {
             out.push(p);
         }
     };
-    let home = paths::home_dir();
-    push(home.join(".lmstudio").join("server-logs"));
-    #[cfg(target_os = "macos")]
-    {
-        push(paths::app_data_dir().join("LM Studio").join("server-logs"));
+    for home in paths::user_homes() {
+        push(home.join(".lmstudio").join("server-logs"));
+        #[cfg(target_os = "macos")]
+        {
+            push(home.join("Library").join("Application Support")
+                    .join("LM Studio").join("server-logs"));
+        }
     }
     #[cfg(windows)]
     {
         if let Some(app) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
             push(PathBuf::from(app).join("LM Studio").join("server-logs"));
         }
-        push(PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default())
-            .join(".lmstudio").join("server-logs"));
     }
     out
-}
-
-fn log_root() -> Option<PathBuf> {
-    log_roots().into_iter().find(|p| p.is_dir())
 }
 
 /// 从 `"prompt_tokens": 1234` 这种片段里把数字都加起来（键名前面带引号，
@@ -148,6 +153,71 @@ fn day_of(name: &str) -> String {
     if ok { head } else { String::new() }
 }
 
+/// 目录名是不是 `YYYY-MM`（EVO 上 LM Studio 按月分目录）。
+fn month_dir(name: &str) -> bool {
+    if name.chars().count() != 7 {
+        return false;
+    }
+    let b = name.as_bytes();
+    b[4] == b'-'
+        && b.iter().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit())
+}
+
+/// 把一个目录里的 *.log 收进来（只看这一层，不递归）。
+fn scan_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() {
+                continue;
+            }
+            let n = p
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if n.ends_with(".log") && !n.starts_with('.') {
+                out.push(p);
+            }
+        }
+    }
+}
+
+/// 所有候选根下的日志文件。每个根扫「根本身」+「YYYY-MM 子目录」。
+/// 用完整路径做缓存 key，避免不同根下同名文件串账。
+fn all_log_files() -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for root in log_roots() {
+        let mut here: Vec<PathBuf> = Vec::new();
+        scan_dir(&root, &mut here);
+        if let Ok(rd) = std::fs::read_dir(&root) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let n = p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if month_dir(&n) {
+                    scan_dir(&p, &mut here);
+                }
+            }
+        }
+        files.extend(here);
+    }
+    files.sort_by(|a, b| {
+        let na = a.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let nb = b.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        nb.cmp(&na)
+    });
+    files
+}
+
+fn file_name_of(p: &Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
 // (文件签名) → 解析结果。日志一天十几份、单份十几 MB，缓存必须按文件粒度。
 static CACHE: Mutex<Option<Instant>> = Mutex::new(None);
 static FILES: Mutex<Option<HashMap<String, ((u64, i64), Parsed)>>> = Mutex::new(None);
@@ -170,36 +240,27 @@ fn touch_cache() {
 
 /// `view(days)`：days=0 表示全部。跟 `/api/overview` 的其它段一样按 range 出。
 pub fn view(days: i64) -> Value {
-    let root = match log_root() {
-        Some(r) => r,
-        None => {
-            return json!({
-                "found": false,
-                "root": log_roots().first().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
-                "files": 0, "calls": 0,
-                "tokens": {"in": 0, "out": 0},
-                "by_day": [],
-                "all": {"calls": 0, "in": 0, "out": 0, "since": "", "until": ""},
-                "stream_calls": 0,
-                "note": "没有 ~/.lmstudio/server-logs（LM Studio 没开日志，或这台机器没装）",
-            });
-        }
-    };
-
-    // 1) 列文件：只要 *.log，按名字倒序（名字带日期，等价于按天倒序）
-    let mut names: Vec<String> = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&root) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if name.ends_with(".log") && !name.starts_with('.') {
-                names.push(name);
-            }
-        }
+    let mut files = all_log_files();
+    if files.is_empty() {
+        return json!({
+            "found": false,
+            "root": log_roots().first().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+            "files": 0, "calls": 0,
+            "tokens": {"in": 0, "out": 0, "total": 0},
+            "by_day": [],
+            "all": {"calls": 0, "in": 0, "out": 0, "since": "", "until": ""},
+            "stream_calls": 0,
+            "note": "没有 server-logs 日志文件（LM Studio 没开日志，或这台机器没装）",
+        });
     }
-    names.sort_by(|a, b| b.cmp(a));
-    names.truncate(MAX_FILES);
+    files.truncate(MAX_FILES);
+    let shown_root = files
+        .iter()
+        .find_map(|p| p.parent())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
 
-    // 2) 逐个解析（命中缓存就不读盘）
+    // 逐个解析（命中缓存就不读盘）。缓存 key 用完整路径。
     let mut cache = {
         let g = match FILES.lock() {
             Ok(g) => g,
@@ -207,24 +268,25 @@ pub fn view(days: i64) -> Value {
         };
         g.clone().unwrap_or_default()
     };
-    let mut parsed_files: Vec<(String, Parsed)> = Vec::new();
+    // (缓存key, 文件名, 解析结果)
+    let mut parsed_files: Vec<(String, String, Parsed)> = Vec::new();
     let mut read_bytes: u64 = 0;
-    for name in &names {
-        let path = root.join(name);
-        let sig = sig_of(&path);
+    for path in &files {
+        let key = path.to_string_lossy().to_string();
+        let sig = sig_of(path);
         if sig.0 == 0 {
             continue;
         }
-        if let Some((s, pv)) = cache.get(name) {
+        if let Some((s, pv)) = cache.get(&key) {
             if *s == sig {
-                parsed_files.push((name.clone(), *pv));
+                parsed_files.push((key, file_name_of(path), *pv));
                 continue;
             }
         }
         if read_bytes + sig.0 > MAX_BYTES && !parsed_files.is_empty() {
             continue; // 冷启动别为了旧日志把页面拖死
         }
-        let data = match std::fs::read(&path) {
+        let data = match std::fs::read(path) {
             Ok(d) => d,
             Err(_) => continue,
         };
@@ -232,11 +294,11 @@ pub fn view(days: i64) -> Value {
         let text = String::from_utf8_lossy(&data);
         let (calls, stream, p, c) = parse_log(&text);
         let pv = Parsed { calls, stream, p, c };
-        cache.insert(name.clone(), (sig, pv));
-        parsed_files.push((name.clone(), pv));
+        cache.insert(key.clone(), (sig, pv));
+        parsed_files.push((key, file_name_of(path), pv));
     }
     // 只留还在盘上的文件，别让缓存无限长（日志会按天轮转）
-    let live: Vec<&String> = names.iter().collect();
+    let live: Vec<&String> = parsed_files.iter().map(|(k, _, _)| k).collect();
     cache.retain(|k, _| live.iter().any(|n| *n == k));
     {
         let mut g = match FILES.lock() {
@@ -247,7 +309,7 @@ pub fn view(days: i64) -> Value {
     }
     touch_cache();
 
-    // 3) 按天汇总
+    // 按天汇总
     let today = crate::hostwork::util::now_local().format("%Y-%m-%d").to_string();
     let cutoff: Option<String> = if days > 0 {
         Some(
@@ -263,7 +325,7 @@ pub fn view(days: i64) -> Value {
     let mut stream_calls = 0i64;
     let mut since = String::new();
     let mut until = String::new();
-    for (name, pv) in &parsed_files {
+    for (_, name, pv) in &parsed_files {
         let d = day_of(name);
         if d.is_empty() {
             continue;
@@ -305,7 +367,7 @@ pub fn view(days: i64) -> Value {
 
     let mut out = Map::new();
     out.insert("found".into(), json!(true));
-    out.insert("root".into(), Value::String(root.to_string_lossy().to_string()));
+    out.insert("root".into(), Value::String(shown_root));
     out.insert("files".into(), json!(parsed_files.len()));
     out.insert("calls".into(), json!(win_calls));
     out.insert(
@@ -378,5 +440,53 @@ n_gen = 41
         assert_eq!(day_of("2026-12-09.1.log"), "2026-12-09");
         assert_eq!(day_of("2026-12-09.log"), "2026-12-09");
         assert_eq!(day_of("random.log"), "");
+    }
+
+    #[test]
+    fn month_dirs() {
+        assert!(month_dir("2026-12"));
+        assert!(month_dir("2026-01"));
+        assert!(!month_dir("2026-12-09"));
+        assert!(!month_dir("logs"));
+        assert!(!month_dir("2026/12"));
+    }
+
+    /// 把一份日志同时放进「根目录」和「YYYY-MM 子目录」，两者都得被收进来。
+    #[test]
+    fn scans_root_and_month_subdir() {
+        let base = std::env::temp_dir().join(format!(
+            "moshan-lmtest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let month = base.join("2026-12");
+        std::fs::create_dir_all(&month).unwrap();
+        std::fs::write(base.join("2026-12-01.1.log"), "POST to /v1/chat/completions\n\"prompt_tokens\":10\n").unwrap();
+        std::fs::write(month.join("2026-12-09.1.log"), "POST to /v1/chat/completions\n\"prompt_tokens\":20\n").unwrap();
+        // 非月份目录不该被扫
+        let other = base.join("random");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("2026-12-08.1.log"), "POST to /v1/chat/completions\n\"prompt_tokens\":999\n").unwrap();
+
+        let mut got: Vec<PathBuf> = Vec::new();
+        scan_dir(&base, &mut got);
+        if let Ok(rd) = std::fs::read_dir(&base) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    let n = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    if month_dir(&n) {
+                        scan_dir(&p, &mut got);
+                    }
+                }
+            }
+        }
+        assert_eq!(got.len(), 2, "根目录 + 月份目录各一份，随机目录不算");
+        assert!(got.iter().any(|p| p.file_name().unwrap() == "2026-12-01.1.log"));
+        assert!(got.iter().any(|p| p.file_name().unwrap() == "2026-12-09.1.log"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
