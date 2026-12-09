@@ -10,6 +10,7 @@ use super::billing;
 use super::cherry;
 use super::clients;
 use super::hourly;
+use super::lmstudio;
 use super::machine;
 use super::pocket;
 use super::price;
@@ -362,6 +363,14 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
                          "calls": 0, "models": [], "by_day": [], "unpriced": []}),
     };
 
+    // 本机 LM Studio 的 server-log 账（本地推理，钱恒为 0）。跟 cherry 不是一套：
+    // cherry 数的是它自己库里的调用，这里数的是 LM Studio 收到的每一次请求 ——
+    // 客户端直连 127.0.0.1:1234 时只有它知道。
+    let lm_v = match std::panic::catch_unwind(|| lmstudio::view(days)) {
+        Ok(v) => v,
+        Err(_) => lmstudio::empty(),
+    };
+
     let est = cherry::billing_est(&cherry_v);
     let bill = match std::panic::catch_unwind(|| billing::view(ctx, &est)) {
         Ok(v) => v,
@@ -655,6 +664,7 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
     o.insert("tokens".into(), Value::Object(tokens));
     o.insert("quota".into(), quota_v);
     o.insert("cherry".into(), cherry_v);
+    o.insert("lmstudio".into(), lm_v);
     o.insert("billing".into(), bill);
     o.insert("money".into(), Value::Object(money));
     o.insert("pocket".into(), pocket::pocket_events(days));

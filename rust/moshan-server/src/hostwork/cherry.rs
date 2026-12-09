@@ -228,7 +228,19 @@ fn not_found(db: &Path) -> Value {
     m.insert("models".into(), json!([]));
     m.insert("by_day".into(), json!([]));
     m.insert("unpriced".into(), json!([]));
+    m.insert("local".into(), empty_local());
     Value::Object(m)
+}
+
+/// 空壳 `local`（没装 / 读失败时前端照样能渲染）。
+fn empty_local() -> Value {
+    json!({
+        "calls": 0,
+        "tokens": {"in": 0, "out": 0, "cache": 0, "uncached": 0},
+        "models": [],
+        "by_day": [],
+        "all": {"in": 0, "out": 0, "cache": 0, "calls": 0},
+    })
 }
 
 struct ModelRow {
@@ -287,9 +299,85 @@ fn load(days: i64, db: &Path) -> Value {
     let mut first_ts = 0i64;
     let mut last_ts = 0i64;
 
+    // 本地模型（LM Studio / Ollama / Cherry 的 Local Gateway）：不花钱，但 token
+    // 是实打实烧掉的。以前这里一句 `continue` 把整段丢掉，页面上就只剩一句
+    // 「本地不计费」——用了几天 LM Studio 一条账都看不到。现在单独记一份 `local`：
+    // 只数次数和 token，不进人民币合计，也不进 unpriced（没价不是缺价）。
+    let mut local_calls = 0i64;
+    let mut local_in = 0i64;
+    let mut local_out = 0i64;
+    let mut local_cache = 0i64;
+    let mut local_all_calls = 0i64;
+    let mut local_all_in = 0i64;
+    let mut local_all_out = 0i64;
+    let mut local_all_cache = 0i64;
+    let mut local_models: Vec<ModelRow> = Vec::new();
+    // (日, 次数, token)
+    let mut local_by_day: Vec<(String, i64, i64)> = Vec::new();
+
     for r in &rows {
         let pid = r.get("provider_id").map(|v| super::util::str_or(Some(v))).unwrap_or_default();
         if is_local(&pid) {
+            let pname = r.get("provider_name").map(|v| super::util::str_or(Some(v))).unwrap_or_default();
+            let mid = r.get("model_id").map(|v| super::util::str_or(Some(v))).unwrap_or_default();
+            let mname = r.get("model_name").map(|v| super::util::str_or(Some(v))).unwrap_or_default();
+            let ti = py_int(r.get("input_tokens").unwrap_or(&Value::Null));
+            let to = py_int(r.get("output_tokens").unwrap_or(&Value::Null));
+            let tc = py_int(r.get("cache_read_tokens").unwrap_or(&Value::Null));
+            let ts = py_int(r.get("created_at").unwrap_or(&Value::Null));
+            // Cherry 对本地 provider 不一定记 token（Local Gateway 的
+            // input/output_tokens 常年是 NULL）。**次数照数**：请求真发生了，
+            // token 缺是它没记，不能把这次调用也一起抹掉。
+            local_all_calls += 1;
+            local_all_in += ti;
+            local_all_out += to;
+            local_all_cache += tc;
+            if lo != 0 && (ts == 0 || ts < lo) {
+                continue; // 窗口外：只进全期合计
+            }
+            local_calls += 1;
+            local_in += ti;
+            local_out += to;
+            local_cache += tc;
+            let mkey = (
+                pid.clone(),
+                if mid.is_empty() { if mname.is_empty() { "?".into() } else { mname.clone() } } else { mid.clone() },
+            );
+            let idx = match local_models.iter().position(|m| m.key == mkey) {
+                Some(i) => i,
+                None => {
+                    local_models.push(ModelRow {
+                        key: mkey,
+                        provider: if pname.is_empty() { pid.clone() } else { pname.clone() },
+                        vendor_id: pid.clone(),
+                        model: if mname.is_empty() { if mid.is_empty() { "?".into() } else { mid.clone() } } else { mname.clone() },
+                        model_id: mid.clone(),
+                        n: 0,
+                        ti: 0,
+                        to: 0,
+                        tc: 0,
+                        cny: 0.0,
+                        cny_cherry: 0.0,
+                        priced: true,
+                        busy_n: 0,
+                        hit: None,
+                    });
+                    local_models.len() - 1
+                }
+            };
+            let m = &mut local_models[idx];
+            m.n += 1;
+            m.ti += ti;
+            m.to += to;
+            m.tc += tc;
+            let d = ymd_of_ms(ts);
+            match local_by_day.iter_mut().find(|(k, _, _)| *k == d) {
+                Some((_, c, t)) => {
+                    *c += 1;
+                    *t += ti + to;
+                }
+                None => local_by_day.push((d, 1, ti + to)),
+            }
             continue;
         }
         let pname = r.get("provider_name").map(|v| super::util::str_or(Some(v))).unwrap_or_default();
@@ -481,6 +569,27 @@ fn load(days: i64, db: &Path) -> Value {
         v.len()
     };
 
+    // `local`：本地模型那段（钱恒为 0，token 照实记）。跟 `models`/`by_day`
+    // 同一套形状，前端可以直接照着渲染，只是没有金额列。
+    local_by_day.sort_by(|a, b| a.0.cmp(&b.0));
+    local_models.sort_by(|a, b| (b.ti + b.to).cmp(&(a.ti + a.to)));
+    let local_models_out: Vec<Value> = local_models
+        .iter()
+        .map(|m| {
+            json!({
+                "provider": m.provider,
+                "vendor_id": m.vendor_id,
+                "model": m.model,
+                "model_id": m.model_id,
+                "n": m.n,
+                "in": m.ti,
+                "out": m.to,
+                "cache": m.tc,
+                "hit": if m.ti != 0 { fnum(round_n(m.tc as f64 / m.ti as f64, 3)) } else { Value::Null },
+            })
+        })
+        .collect();
+
     let mut out = Map::new();
     out.insert("found".into(), json!(true));
     out.insert("db".into(), Value::String(db.to_string_lossy().to_string()));
@@ -501,6 +610,26 @@ fn load(days: i64, db: &Path) -> Value {
     out.insert("busy_from".into(), json!(BUSY_FROM));
     out.insert("busy_to".into(), json!(BUSY_TO));
     out.insert("vendor_n".into(), json!(vendor_n));
+    let mut lk = Map::new();
+    lk.insert("in".into(), json!(local_in));
+    lk.insert("out".into(), json!(local_out));
+    lk.insert("cache".into(), json!(local_cache));
+    lk.insert("uncached".into(), json!((local_in - local_cache).max(0)));
+    let mut la = Map::new();
+    la.insert("in".into(), json!(local_all_in));
+    la.insert("out".into(), json!(local_all_out));
+    la.insert("cache".into(), json!(local_all_cache));
+    la.insert("calls".into(), json!(local_all_calls));
+    out.insert(
+        "local".into(),
+        json!({
+            "calls": local_calls,
+            "tokens": Value::Object(lk),
+            "models": Value::Array(local_models_out),
+            "by_day": local_by_day.iter().map(|(d, c, t)| json!({"d": d, "n": c, "tokens": t})).collect::<Vec<Value>>(),
+            "all": Value::Object(la),
+        }),
+    );
     let mut all = Map::new();
     all.insert("cny".into(), fnum(round_n(all_cny, 2)));
     all.insert("calls".into(), json!(all_calls));
@@ -559,6 +688,7 @@ pub fn view(days: i64) -> Value {
             m.insert("models".into(), json!([]));
             m.insert("by_day".into(), json!([]));
             m.insert("unpriced".into(), json!([]));
+            m.insert("local".into(), empty_local());
             Value::Object(m)
         }
     };

@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-06a">
+<meta name="moshan-page" content="2026-12-09a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -12126,6 +12126,33 @@ function hwTbl(rows) {
    钱按**官方人民币价**重算的原因写在 cherry_usage.py 里：Cherry 自己存的 cost
    是美元单价（deepseek-v4-flash 记 $0.14/百万输入），跟百炼现在的价（忙时 ¥3、
    闲时 ¥1.5）差一倍以上，直接采信会少算八成。cny_cherry 留着当对照，不参与合计。 */
+/* 本地模型那段（LM Studio / Ollama / Local Gateway）：钱恒为 0，但 token 是真烧的。
+   2026-12-09 之前后端把 provider 在 LOCAL 名单里的一律 `continue` 掉，页面上只剩
+   一句「本地不计费」——用户在 EVO 上连跑几天 LM Studio，账上一片空白。
+   现在后端单出一份 `local`，这里只负责把它摆出来，不参与上面的金额合计。 */
+function hwCherryLocal(lo) {
+  if (!lo || !(lo.calls || (lo.all || {}).calls)) return '';
+  const cur = '¥';
+  const t = lo.tokens || {};
+  const all = lo.all || {};
+  const ms = (lo.models || []).filter(m => m && m.model);
+  const names = ms.slice(0, 3).map(m => esc(String(m.model).split('/').pop())).join('、');
+  const more = ms.length > 3 ? ' 等 ' + ms.length + ' 个模型' : '';
+  const noTok = !(t.in || 0) && !(t.out || 0);
+  const win = lo.calls ? ('<b>本地 ' + lo.calls + ' 次</b>'
+    + (noTok
+      ? '，Cherry 只记了调用没记 token'
+      : ' · ' + hrN(t.in || 0) + ' 输入 / ' + hrN(t.out || 0) + ' 输出'
+        + '（缓存 ' + Math.round(((t.cache || 0) / Math.max(t.in || 1, 1)) * 100) + '%）')
+    + '，<b>' + cur + '0</b>') : '';
+  const allLine = all.calls > (lo.calls || 0)
+    ? '全期 ' + all.calls + ' 次 · ' + hrN(all.in || 0) + ' 输入 / ' + hrN(all.out || 0) + ' 输出。'
+    : '';
+  return '<div class="hw-ext-n">' + win + (win && allLine ? '；' : '') + allLine
+    + (names ? '<br>模型：' + names + more + '。' : '')
+    + '本地推理不花钱，所以只计 token、不计金额。</div>';
+}
+
 function hwCherryBlock(ch) {
   if (!ch) return '';
   const cur = '¥';
@@ -12136,14 +12163,15 @@ function hwCherryBlock(ch) {
       + '所以没有可统计的实付金额。</div></div>';
   }
   const ms = ch.models || [];
+  const loBlock = hwCherryLocal(ch.local);
   if (!ms.length) {
     const al = ch.all || {};
     return '<div class="hw-ext"><div class="hw-ext-h"><b>Cherry Studio</b>'
       + '<i>阿里百炼 / 硅基流动</i><span>' + cur + '0.00</span></div>'
-      + '<div class="hw-ext-n">这段范围里没有外部 API 调用（本地 LM Studio / 网关不计费）。'
+      + '<div class="hw-ext-n">这段范围里没有<b>花钱的</b>外部 API 调用。'
       + (al.cny ? '全期 <b>' + cur + Number(al.cny).toFixed(2) + '</b>（' + al.calls + ' 次'
         + (al.since ? ' · ' + esc(al.since) + ' 起' : '') + '）。' : '')
-      + '</div></div>';
+      + '</div>' + loBlock + '</div>';
   }
   // 两条口径的差额：只在本机价表算出来比 Cherry 自算高时提示，免得反向时误导。
   const diff = (ch.cny_cherry > 0 && ch.cny > ch.cny_cherry * 1.2)
@@ -12180,7 +12208,44 @@ function hwCherryBlock(ch) {
     + (diff ? ' ' + diff + '。' : '')
     + (hasSF ? '' : '<br>硅基流动在这个库里 <b>0 条</b>调用记录（provider 里有配置，但没走过量）。')
     + '数据源：<code>' + esc(String(ch.db || '').replace(/^.*\/CherryStudio\//, '~/…/CherryStudio/')) + '</code>'
-    + '</div></div>';
+    + '</div>' + loBlock + '</div>';
+}
+
+/* LM Studio（本地）的 token 账。
+   跟 Cherry 那块是两套：Cherry 数的是它自己库里的调用（provider=lmstudio 的那部分
+   我们记在 local），这里数的是 LM Studio 收到的每一次 /v1/chat/completions ——
+   客户端直连 127.0.0.1:1234 时只有它的 server-log 知道。本地模型没有账单，
+   所以只有 token、没有钱；找不到日志就整块不显示，免得每台机器都挂一句「没装」。 */
+function hwLmStudioBlock(lm) {
+  if (!lm || !lm.found) return '';
+  const t = lm.tokens || {}, all = lm.all || {}, td = lm.today || {};
+  if (!(lm.calls || all.calls)) {
+    return '<div class="hw-ext"><div class="hw-ext-h"><b>LM Studio</b><i>本地推理 · ¥0</i>'
+      + '<span>0</span></div>'
+      + '<div class="hw-ext-n">日志目录在，但这段时间没有请求记录。</div></div>';
+  }
+  const rows = (lm.by_day || []).slice(-7);
+  const max = Math.max.apply(null, rows.map(r => (r.in || 0) + (r.out || 0)).concat([1]));
+  return '<div class="hw-ext">'
+    + '<div class="hw-ext-h"><b>LM Studio</b><i>本地推理 · ¥0</i>'
+    + '<span>' + hrN(lm.calls || 0) + ' 次</span></div>'
+    + '<div class="hw-ext-n">'
+    + '<b>' + hrN(t.in || 0) + ' 输入 / ' + hrN(t.out || 0) + ' 输出</b>'
+    + (td.calls ? '，今天 ' + td.calls + ' 次（' + hrN((td.in || 0) + (td.out || 0)) + ' token）' : '')
+    + (all.calls > (lm.calls || 0) ? '；全期 ' + all.calls + ' 次 · ' + hrN(all.in || 0)
+      + ' 输入 / ' + hrN(all.out || 0) + ' 输出（' + esc(all.since || '') + ' 起）' : '')
+    + (lm.stream_calls ? '。流式 ' + lm.stream_calls + ' 次没打 usage，输出按 llama.cpp 的 n_gen 记，输入记 0' : '')
+    + '</div>'
+    + (rows.length ? '<div class="hw-ext-n" style="display:flex;gap:6px;align-items:flex-end;height:34px">'
+      + rows.map(r => {
+        const v = (r.in || 0) + (r.out || 0);
+        return '<span title="' + esc(r.d) + '：' + hrN(r.in || 0) + ' 输入 / ' + hrN(r.out || 0) + ' 输出"'
+          + ' style="flex:1;background:var(--line,#8884);border-radius:2px;height:'
+          + Math.max(2, Math.round((v / max) * 32)) + 'px"></span>';
+      }).join('')
+      + '</div>' : '')
+    + '<div class="hw-ext-n">数据源：<code>' + esc(String(lm.root || '').replace(/^.*\//, '~/…/'))
+    + '</code>（' + (lm.files || 0) + ' 份日志）</div></div>';
 }
 
 /* ---- 计费账号（2026-11-21）----
@@ -13163,6 +13228,8 @@ function renderHWTol() {
       + '点「30 天」或「全部」看更早的账</span></div>';
   // Cherry 的实付账：另一套货币（人民币原价），单独一块，不并进上面的积分表
   html += hwCherryBlock(d.cherry);
+  // 本机 LM Studio：本地推理，¥0，但 token 是真的（server-log 里抠出来的）
+  html += hwLmStudioBlock(d.lmstudio);
   html += '<div class="hw-price">'
     + '<span>单价：' + esc(mo.formula || '未配置') + '</span>'
     + (mo.priced_ratio != null && mo.priced_ratio < 1
