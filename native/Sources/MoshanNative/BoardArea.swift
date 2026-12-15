@@ -188,6 +188,12 @@ final class BoardArea: NSView {
             content.trailingAnchor.constraint(equalTo: doc.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: doc.bottomAnchor)
         ])
+        // 列宽一变（拖窗口 / 开关右栏）网格会重排；借这个口子把简报这类
+        // 「高度跟换行数有关」的卡重新量一遍
+        grid.rowsProvider = { [weak self] in
+            guard let self, let store = self.storeRef else { return nil }
+            return self.rowsMap(store)
+        }
     }
 
     // MARK: - 顶栏小件
@@ -381,9 +387,23 @@ final class BoardArea: NSView {
             if id == "ops", !store.hasSize(id, in: store.active), let hub = hubRef {
                 r = hub.opsRows
             }
+            // 每日简报：内层每段能展开，展开就把外卡撑够（原文按当前列宽量行数）。
+            // 存档里的高度当地板 —— 收起后回到用户定的高度，只涨不缩。
+            if id == "brief", let hub = hubRef {
+                let g = store.geom(id, in: store.active)
+                r = max(r, hub.briefNeededRows(cardWidth: cardPixelWidth(g.w)))
+            }
             out[id] = r
         }
         return out
+    }
+
+    /// 这张卡当前实际占多少像素宽（`rowsMap` 量简报正文换行用；网格还没布局时按窗口宽度兜底）
+    private func cardPixelWidth(_ cols: Int) -> CGFloat {
+        let gw = grid.bounds.width > 1 ? grid.bounds.width : max(0, bounds.width - 36)
+        let cw = max(CardGridSpec.minColW,
+                     (gw - CGFloat(CardGridSpec.cols - 1) * T.gap) / CGFloat(CardGridSpec.cols))
+        return CGFloat(cols) * cw + CGFloat(max(0, cols - 1)) * T.gap
     }
 
     private func makeBox(id: String, hub: Hub, store: BoardStore) -> CardBox {

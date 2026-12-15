@@ -436,6 +436,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 let mode5 = parts.count > 4 ? parts[4] : ""
                 let wantAdjust = mode5 == "adjust" || mode5 == "pindemo"
                 let pinDemo = mode5 == "pindemo"
+                // 第六行（可选）= 先展开这些段（逗号分隔的键，如 "brief|middle,brief|nest"），
+                // 验「展开内层段把外卡撑高」这类版面用。
+                if parts.count > 5 {
+                    for k in parts[5].split(separator: ",") where !k.isEmpty {
+                        Hub.expanded.insert(String(k))
+                    }
+                }
                 let wait = Double(parts.count > 1 ? parts[1] : "") ?? 18
                 let end = Date().addingTimeInterval(wait)
                 while Date() < end {
