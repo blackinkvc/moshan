@@ -23,6 +23,9 @@ final class CardGrid: NSView {
     /// 整块网格应有的高度（外面那个纵向栈按它排版）
     private var contentHeight: CGFloat = 0
     private var lastLaidWidth: CGFloat = 0
+    /// 宽度变了以后重算行数的口子（BoardArea 接上：简报展开段的换行数跟列宽有关，
+    /// 窗口拉宽/收窄后要重新算卡高）。返回 nil 就沿用上一份 rowsOf。
+    var rowsProvider: (() -> [String: Int]?)?
 
     /// 调整模式下的方格纸：点阵常显，导轨线一上手拖才淡进来
     private let paper = GridPaper()
@@ -276,6 +279,7 @@ final class CardGrid: NSView {
         layoutPaper()
         guard !ids.isEmpty, abs(bounds.width - lastLaidWidth) > 0.5 else { return }
         lastLaidWidth = bounds.width
+        if let fresh = rowsProvider?() { rowsOf = fresh }
         _ = apply(ids: ids, geoms: geoms, rows: rowsOf)
     }
 }

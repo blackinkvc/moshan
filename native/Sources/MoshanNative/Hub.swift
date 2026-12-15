@@ -572,6 +572,40 @@ final class Hub {
         onChange?()
     }
 
+    /// 简报卡要几行才装得下当前内容（含展开的段）。
+    ///
+    /// 卡高是网格给的整格（行高 56 + 间距 14），内容比卡高就会被 NSStackView 压扁、
+    /// 裁在卡外 —— 展开一段正文而外卡不长，等于点了没反应（2026-12-15：开两段就切在第三段）。
+    /// 跟系统巡检 `opsRows` 同一思路，只是简报每段正文行数不定，按实际文字量出来。
+    func briefNeededRows(cardWidth: CGFloat) -> Int {
+        let secs = brief?.sections ?? []
+        guard !secs.isEmpty else { return 0 }
+        let textW = max(80, cardWidth - 75)   // 卡内左右各 15 + 正文缩进 35 / 右边 10
+        var listH: CGFloat = 0
+        for (i, s) in secs.enumerated() {
+            var h: CGFloat = 34               // 段头行高
+            let lines = (s.lines ?? []).filter { !$0.isEmpty }
+            if !lines.isEmpty, Self.expanded.contains("brief|\(s.id)") {
+                let para = NSMutableParagraphStyle()
+                para.lineSpacing = 4
+                para.lineBreakMode = .byWordWrapping
+                let attr = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [
+                    .font: T.font(12), .paragraphStyle: para,
+                ])
+                let r = attr.boundingRect(with: NSSize(width: textW, height: .greatestFiniteMagnitude),
+                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+                h += 1 + 8 + ceil(r.height) + 9   // 分隔线 + 上间距 + 正文 + 下间距
+            }
+            if i > 0 { listH += 6 }           // 段与段之间的间距
+            listH += h
+        }
+        // 固定件：卡头 64（12 上边距 + 26 图标 + 12 + 1 线 + 13）、底 13、
+        // 工具行 26、分隔线 1、底栏 22、三处间距 3×6
+        let fixed: CGFloat = 64 + 13 + 26 + 1 + 22 + 18
+        let need = fixed + listH + 4            // 留 4pt 余量，免得取整差一截
+        return max(1, Int(ceil((need + T.gap) / (CardGridSpec.rowH + T.gap))))
+    }
+
     // MARK: - 文件传输助手（发给自己）
 
     /// 在卡里发一条：`POST /api/transfer/add`，`src: "web"` 就是「本机发的」——
