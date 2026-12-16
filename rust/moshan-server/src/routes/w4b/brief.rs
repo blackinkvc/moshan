@@ -104,6 +104,125 @@ pub fn apply_sel(ctx: &Ctx, data: &Value) -> Value {
     d
 }
 
+// ---------------------------------------------------------------- 手改文字（2026-12-16）
+
+/// 手改的播报文字，单独存 `<日期>.edit.json`，不动当天那份自动产物。
+///
+/// 为什么不直接改 `<日期>.json`：那份每天 00:00 自动生成一次，重建（`/api/brief/run`）
+/// 也会整份重写。覆盖件单独放，重建自动账不会把手改的字冲掉；要恢复自动，删掉这份就行。
+/// 存在中台本体而不是虫巢：网页 / 工作台 / 微信播报读的是同一份，改一处三处都变。
+fn edit_file(ctx: &Ctx, day: &str) -> PathBuf {
+    brief_dir(&ctx.runtime_dir).join(format!("{}.edit.json", day))
+}
+
+fn load_edit(ctx: &Ctx, day: &str) -> Value {
+    util::load_json(&edit_file(ctx, day)).unwrap_or(json!({}))
+}
+
+/// 把这份日期的手改叠在刚算好的播报上。只按段 id 覆盖 title/head/lines，`text`
+/// 仍由 `apply_sel` 按覆盖后的段重新拼（微信发出去的就是手改后的字）。
+fn apply_edits(ctx: &Ctx, day: &str, data: &Value) -> Value {
+    let ed = load_edit(ctx, day);
+    let Some(secs) = ed.get("sections").and_then(|x| x.as_object()) else {
+        return data.clone();
+    };
+    if secs.is_empty() {
+        return data.clone();
+    }
+    let mut d = data.clone();
+    if let Some(list) = d.get_mut("sections").and_then(|x| x.as_array_mut()) {
+        for s in list.iter_mut() {
+            let id = s_or(get(s, "id"));
+            let Some(e) = secs.get(&id).and_then(|x| x.as_object()) else {
+                continue;
+            };
+            let Some(obj) = s.as_object_mut() else { continue };
+            if let Some(t) = e.get("title").and_then(|x| x.as_str()) {
+                obj.insert("title".to_string(), json!(t));
+            }
+            if let Some(h) = e.get("head").and_then(|x| x.as_str()) {
+                obj.insert("head".to_string(), json!(h));
+            }
+            if let Some(l) = e.get("lines").and_then(|x| x.as_array()) {
+                obj.insert("lines".to_string(), json!(l));
+            }
+            obj.insert("edited".to_string(), json!(true));
+        }
+    }
+    d
+}
+
+/// 存手改：`{day, sections:[{id,title,head,lines}], reset_ids:[...], reset:true}`。
+/// 纯文本替换，不重新算账 —— 改个字不该再扫一遍会话流水。
+pub fn set_edit(ctx: &Ctx, b: &Value) -> Value {
+    let day = s_or(get(b, "day"));
+    if day.is_empty() || day.len() != 10 {
+        return json!({"ok": false, "error": "没给有效日期（YYYY-MM-DD）"});
+    }
+    let p = edit_file(ctx, &day);
+    if truthy(get(b, "reset")) {
+        let _ = std::fs::remove_file(&p);
+        return json!({"ok": true, "day": day, "reset": true, "edited": []});
+    }
+    let cur = load_edit(ctx, &day);
+    let mut map: serde_json::Map<String, Value> = cur
+        .get("sections")
+        .and_then(|x| x.as_object())
+        .cloned()
+        .unwrap_or_default();
+    if let Some(ids) = b.get("reset_ids").and_then(|x| x.as_array()) {
+        for id in ids {
+            map.remove(&s_or(id));
+        }
+    }
+    for s in b.get("sections").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+        let id = s_or(get(&s, "id"));
+        if id.is_empty() {
+            continue;
+        }
+        let mut e = serde_json::Map::new();
+        if let Some(t) = s.get("title") {
+            e.insert("title".to_string(), json!(util::cut(&s_or(t), 32)));
+        }
+        if let Some(h) = s.get("head") {
+            e.insert("head".to_string(), json!(util::cut(&s_or(h), 120)));
+        }
+        if let Some(l) = s.get("lines").and_then(|x| x.as_array()) {
+            // 保留段内的空行（工作那段拿空行隔开「昨天」「今天」），只去首尾空行
+            let mut lines: Vec<String> = l
+                .iter()
+                .map(|x| {
+                    let v = s_or(x);
+                    util::cut(v.trim_end(), 500)
+                })
+                .collect();
+            while lines.first().map(|x| x.is_empty()).unwrap_or(false) {
+                lines.remove(0);
+            }
+            while lines.last().map(|x| x.is_empty()).unwrap_or(false) {
+                lines.pop();
+            }
+            lines.truncate(16);
+            e.insert("lines".to_string(), json!(lines));
+        }
+        if !e.is_empty() {
+            map.insert(id, Value::Object(e));
+        }
+    }
+    if map.is_empty() {
+        let _ = std::fs::remove_file(&p);
+        return json!({"ok": true, "day": day, "edited": []});
+    }
+    let out = json!({
+        "day": day,
+        "at": util::now_stamp(),
+        "sections": Value::Object(map.clone()),
+    });
+    let ok = util::write_json(&p, &out, 1).is_ok();
+    let ids: Vec<String> = map.keys().cloned().collect();
+    json!({"ok": ok, "day": day, "edited": ids})
+}
+
 // ---------------------------------------------------------------- 小工具
 
 fn wan(n: i64) -> String {
@@ -409,6 +528,28 @@ fn works(root: &Path, yest: &str, today: &str, t: &Value) -> Value {
     })
 }
 
+/// `days/` 里日期最新的一份（YYYY-MM-DD.json）。空目录 / 没有 → 空串。
+fn latest_news_day(base: &Path) -> String {
+    let mut best = String::new();
+    if let Ok(rd) = std::fs::read_dir(base) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if let Some(stem) = name.strip_suffix(".json") {
+                let b = stem.as_bytes();
+                if b.len() == 10
+                    && b[4] == b'-'
+                    && b[7] == b'-'
+                    && stem.bytes().all(|c| c == b'-' || c.is_ascii_digit())
+                    && stem > best.as_str()
+                {
+                    best = stem.to_string();
+                }
+            }
+        }
+    }
+    best
+}
+
 fn news(root: &Path, day: &str) -> Value {
     let base = root.join("10-系统记录").join("新闻").join("days");
     let mut items: Vec<Value> = Vec::new();
@@ -424,7 +565,8 @@ fn news(root: &Path, day: &str) -> Value {
         }
     }
     if items.is_empty() {
-        return json!({"items": [], "n": 0, "ai": 0, "day": ""});
+        return json!({"items": [], "n": 0, "ai": 0, "day": "",
+                      "last": latest_news_day(&base)});
     }
     let total = items.len() as i64;
     let ai = items.iter().filter(|x| truthy(get(x, "ai_related"))).count() as i64;
@@ -729,17 +871,27 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
         lines.push(format!("按需服务没开 {} 个：{}", lazy.len(), names.join("、")));
     }
 
-    let head = format!(
-        "{}/{} 服务在线 · 存图 {} 张",
-        up.len(),
-        svcs.len(),
-        int0(get(gal, "images"))
-    );
     let pct_high = pct_v
         .as_ref()
         .and_then(util::as_f64)
         .map(|p| p >= 92.0)
         .unwrap_or(false);
+    // 摘要改成「一句话结论」：原来把第一行的「服务 X/Y 在线」又说了一遍。
+    let pct_txt = pct_v
+        .as_ref()
+        .map(|v| format!("磁盘 {}%", util::pystr(v)))
+        .unwrap_or_default();
+    let head = if down.is_empty() {
+        if pct_txt.is_empty() {
+            format!("{} 项服务都在线", svcs.len())
+        } else {
+            format!("全部在线 · {}", pct_txt)
+        }
+    } else if pct_txt.is_empty() {
+        format!("{} 个服务离线", down.len())
+    } else {
+        format!("{} 个离线 · {}", down.len(), pct_txt)
+    };
     let badge = if !down.is_empty() || pct_high { "warn" } else { "ok" };
     json!({
         "id": "middle", "title": "中台运行", "glyph": "server",
@@ -786,7 +938,7 @@ fn sec_token(t: &Value, _yest: &str) -> Value {
             wan(int0(get(t, "out")))
         ),
         format!("{} 次请求 · 缓存命中 {}", int0(get(t, "calls")), hit),
-        format!("折算 {}", money),
+        format!("约合 {}", money),
     ];
     for r in t.get("models").and_then(|x| x.as_array()).cloned().unwrap_or_default().iter().take(3) {
         let mut l = format!(
@@ -802,7 +954,7 @@ fn sec_token(t: &Value, _yest: &str) -> Value {
     let unpriced = t.get("unpriced").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     if !unpriced.is_empty() {
         let names: Vec<String> = unpriced.iter().map(|x| cut(&util::pystr(x), 18)).collect();
-        lines.push(format!("未配单价：{}", names.join("、")));
+        lines.push(format!("未配单价（未计金额）：{}", names.join("、")));
     }
     let head = format!("{} token · {}", wan(int0(get(t, "total"))), money);
     json!({
@@ -816,22 +968,22 @@ fn sec_work(w: &Value, _yest: &str, _today: &str) -> Value {
     let done = w.get("done").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let plan = w.get("plan").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     if !done.is_empty() {
-        lines.push(format!("昨天做了 {} 件：", done.len()));
+        lines.push(format!("昨天完成 {} 件：", done.len()));
         for x in &done {
             lines.push(format!("· {}", util::pystr(x)));
         }
     } else {
-        lines.push("昨天没有记录到明确的活（工作流水、会话标题都空着）".to_string());
+        lines.push("昨天没有记录到完成的事".to_string());
     }
     if !plan.is_empty() {
         lines.push(String::new());
-        lines.push(format!("今天 {} 项：", plan.len()));
+        lines.push(format!("今天待办 {} 项：", plan.len()));
         for x in &plan {
             lines.push(format!("· {}", util::pystr(x)));
         }
     } else {
         lines.push(String::new());
-        lines.push("今天待办和行程都是空的".to_string());
+        lines.push("今天没有待办或行程".to_string());
     }
     let head = format!("昨 {} 件 · 今 {} 项", done.len(), plan.len());
     json!({
@@ -842,10 +994,19 @@ fn sec_work(w: &Value, _yest: &str, _today: &str) -> Value {
 
 fn sec_news(n: &Value) -> Value {
     if int0(get(n, "n")) == 0 {
+        let last = s_or(get(n, "last"));
+        let (head, lines) = if last.is_empty() {
+            ("新闻源还没出过稿".to_string(),
+             vec!["新闻抓取还没产出过文件".to_string()])
+        } else {
+            let d: String = last.chars().skip(5).collect();
+            ("今天没抓到新闻".to_string(),
+             vec![format!("新闻源最近一份停在 {}，之后没再更新", d)])
+        };
         return json!({
             "id": "news", "title": "新闻热点", "glyph": "news",
-            "head": "没有抓取产物", "badge": "warn",
-            "lines": ["10-系统记录/新闻/days 里没有可用的文件"],
+            "head": head, "badge": "warn",
+            "lines": lines,
         });
     }
     let mut lines: Vec<String> = Vec::new();
@@ -1401,7 +1562,8 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
     // 所以三个出口都在返回前过一遍 apply_sel。
     if !force {
         if let Some(hit) = mem_get(&day) {
-            return apply_sel(ctx, &hit);
+            // 手改件不存进缓存：改一个字立刻生效，不用等 120 秒缓存过期。
+            return apply_sel(ctx, &apply_edits(ctx, &day, &hit));
         }
     }
     let root = brief_root(ctx);
@@ -1410,7 +1572,7 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
         if let Some(cached) = util::load_json(&out_path) {
             if cached.is_object() && truthy(get(&cached, "sections")) {
                 mem_set(&day, &cached);
-                return apply_sel(ctx, &cached);
+                return apply_sel(ctx, &apply_edits(ctx, &day, &cached));
             }
         }
     }
@@ -1470,7 +1632,7 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
     let _ = util::write_json(&out_path, &data, 1);
     let _ = write_md(&ctx.runtime_dir, &data);
     mem_set(&day, &data);
-    apply_sel(ctx, &data)
+    apply_sel(ctx, &apply_edits(ctx, &day, &data))
 }
 
 fn write_md(root: &Path, data: &Value) -> std::io::Result<()> {
@@ -1511,7 +1673,14 @@ pub fn days(root: &Path, limit: usize) -> Vec<String> {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if let Some(stem) = name.strip_suffix(".json") {
-                out.push(stem.to_string());
+                let b = stem.as_bytes();
+                if b.len() == 10
+                    && b[4] == b'-'
+                    && b[7] == b'-'
+                    && stem.bytes().all(|c| c == b'-' || c.is_ascii_digit())
+                {
+                    out.push(stem.to_string());
+                }
             }
         }
     }

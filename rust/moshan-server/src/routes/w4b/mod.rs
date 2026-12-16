@@ -38,6 +38,7 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/brief/run", post(brief_run))
         .route("/api/brief/push", post(brief_push))
         .route("/api/brief/pushsel", post(brief_pushsel))
+        .route("/api/brief/edit", post(brief_edit))
         // ---- 个人工作台笔记
         .route("/api/notes", get(notes_read).post(notes_write))
         .route("/api/notes/add", post(notes_add))
@@ -443,6 +444,28 @@ async fn brief_pushsel(
     })
     .await
     .unwrap_or_else(|_| json!({"ok": false, "error": "RuntimeError: 保存播报选卡失败"}));
+    Json(out).into_response()
+}
+
+/// 手改每日播报的文字（分板块）。存 `<日期>.edit.json`，不改当天自动生成的那份；
+/// 之后 `/api/brief`（网页 / 工作台 / 微信）读到的都是手改后的字。
+async fn brief_edit(
+    State(ctx): CtxState,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let b = match parse_body(&body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let ctx2 = ctx.clone();
+    let out = tokio::task::spawn_blocking(move || brief::set_edit(&ctx2, &b))
+        .await
+        .unwrap_or_else(|_| json!({"ok": false, "error": "RuntimeError: 保存播报文字失败"}));
     Json(out).into_response()
 }
 
