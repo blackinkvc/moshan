@@ -119,8 +119,141 @@ fn load_edit(ctx: &Ctx, day: &str) -> Value {
     util::load_json(&edit_file(ctx, day)).unwrap_or(json!({}))
 }
 
-/// 把这份日期的手改叠在刚算好的播报上。只按段 id 覆盖 title/head/lines，`text`
-/// 仍由 `apply_sel` 按覆盖后的段重新拼（微信发出去的就是手改后的字）。
+// ---- 文案 / 数据分段（2026-12-16 二改）----
+// 用户定的口径：**数值类数据锁定不可改，文字文案可改**。
+// 每段的 title / head / lines 拆成片段：c=文案（可改）、d=数据（自动算，锁定）、s=分隔符（锁定）。
+// 自动产物同时带纯文本（老前端 / 微信）和 parts（工作台编辑模式按片段渲染）。
+
+fn seg(k: &str, v: impl Into<String>) -> Value {
+    json!({"k": k, "v": v.into()})
+}
+fn sc(v: impl Into<String>) -> Value {
+    seg("c", v)
+}
+fn sd(v: impl Into<String>) -> Value {
+    seg("d", v)
+}
+fn ss(v: impl Into<String>) -> Value {
+    seg("s", v)
+}
+
+fn segs_join(segs: &[Value]) -> String {
+    let mut out = String::new();
+    for s in segs {
+        out.push_str(&s_or(get(s, "v")));
+    }
+    out
+}
+
+/// 一段的三件套：纯文本 + 分段。
+fn mk_parts(title: Vec<Value>, head: Vec<Value>, lines: Vec<Vec<Value>>) -> Value {
+    let t = segs_join(&title);
+    let h = segs_join(&head);
+    let ls: Vec<String> = lines.iter().map(|l| segs_join(l)).collect();
+    let lp: Vec<Value> = lines.iter().map(|l| json!(l)).collect();
+    json!({
+        "title": t,
+        "head": h,
+        "lines": ls,
+        "parts": {
+            "title": json!(title),
+            "head": json!(head),
+            "lines": Value::Array(lp),
+        }
+    })
+}
+
+fn with_parts(mut base: Value, p: &Value) -> Value {
+    if let Some(o) = base.as_object_mut() {
+        for k in ["title", "head", "lines"] {
+            if let Some(v) = p.get(k) {
+                o.insert(k.to_string(), v.clone());
+            }
+        }
+        if let Some(v) = p.get("parts") {
+            o.insert("parts".to_string(), v.clone());
+        }
+    }
+    base
+}
+
+fn clip_seg(s: &str, n: usize) -> String {
+    let clean = s.replace(['\r', '\n'], " ");
+    clean.chars().take(n).collect()
+}
+
+fn norm_segs(v: &Value, max_chars: usize) -> Option<Vec<Value>> {
+    let a = v.as_array()?;
+    let mut out: Vec<Value> = Vec::new();
+    for sg in a.iter().take(32) {
+        let k = match s_or(get(sg, "k")).as_str() {
+            "d" => "d",
+            "s" => "s",
+            _ => "c",
+        };
+        let txt = s_or(get(sg, "v"));
+        out.push(json!({"k": k, "v": clip_seg(&txt, max_chars)}));
+    }
+    Some(out)
+}
+
+fn field_segs(v: &Value, max_chars: usize) -> Option<Vec<Value>> {
+    // 老调用方直接发字符串：整段当文案
+    if let Some(s) = v.as_str() {
+        return Some(vec![sc(clip_seg(s, max_chars))]);
+    }
+    norm_segs(v, max_chars)
+}
+
+fn line_segs(v: &Value) -> Option<Vec<Vec<Value>>> {
+    let a = v.as_array()?;
+    let mut out: Vec<Vec<Value>> = Vec::new();
+    for ln in a.iter() {
+        let segs = if ln.is_array() {
+            norm_segs(ln, 500)?
+        } else {
+            // 老格式：一行一个字符串，整行算文案
+            let s = s_or(ln);
+            vec![sc(clip_seg(s.trim_end(), 500))]
+        };
+        out.push(segs);
+    }
+    while out.first().map(|x| x.is_empty()).unwrap_or(false) {
+        out.remove(0);
+    }
+    while out.last().map(|x| x.is_empty()).unwrap_or(false) {
+        out.pop();
+    }
+    out.truncate(16);
+    Some(out)
+}
+
+/// 叠一个字段：片段种类对得上就按位合并（文案取手改、数据/分隔符取最新自动值）；
+/// 对不上（模板改了或老格式整段覆盖）就用存件原样，别把手改的字丢了。
+fn merge_segs(auto: &[Value], stored: &[Value]) -> Vec<Value> {
+    let same = auto.len() == stored.len()
+        && auto
+            .iter()
+            .zip(stored.iter())
+            .all(|(a, b)| s_or(get(a, "k")) == s_or(get(b, "k")));
+    if same {
+        auto.iter()
+            .zip(stored.iter())
+            .map(|(a, b)| {
+                if s_or(get(a, "k")) == "c" {
+                    b.clone()
+                } else {
+                    a.clone()
+                }
+            })
+            .collect()
+    } else {
+        stored.to_vec()
+    }
+}
+
+/// 把这份日期的手改叠在刚算好的播报上，`text` 仍由 `apply_sel` 按覆盖后的段重新拼
+/// （微信发出去的就是手改后的字）。
 fn apply_edits(ctx: &Ctx, day: &str, data: &Value) -> Value {
     let ed = load_edit(ctx, day);
     let Some(secs) = ed.get("sections").and_then(|x| x.as_object()) else {
@@ -137,23 +270,69 @@ fn apply_edits(ctx: &Ctx, day: &str, data: &Value) -> Value {
                 continue;
             };
             let Some(obj) = s.as_object_mut() else { continue };
-            if let Some(t) = e.get("title").and_then(|x| x.as_str()) {
-                obj.insert("title".to_string(), json!(t));
+            let mut parts = obj.get("parts").cloned().unwrap_or(json!({}));
+            let mut touched = false;
+            for field in ["title", "head"] {
+                let Some(ev) = e.get(field) else { continue };
+                let maxc = if field == "title" { 32 } else { 120 };
+                let Some(stored) = field_segs(ev, maxc) else { continue };
+                let auto: Vec<Value> = parts
+                    .get(field)
+                    .and_then(|x| x.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let merged = if auto.is_empty() {
+                    stored
+                } else {
+                    merge_segs(&auto, &stored)
+                };
+                obj.insert(field.to_string(), json!(segs_join(&merged)));
+                if let Some(po) = parts.as_object_mut() {
+                    po.insert(field.to_string(), json!(merged));
+                }
+                touched = true;
             }
-            if let Some(h) = e.get("head").and_then(|x| x.as_str()) {
-                obj.insert("head".to_string(), json!(h));
+            if let Some(ev) = e.get("lines") {
+                if let Some(stored_lines) = line_segs(ev) {
+                    let auto_lines: Vec<Vec<Value>> = parts
+                        .get("lines")
+                        .and_then(|x| x.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .map(|l| l.as_array().cloned().unwrap_or_default())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let merged_lines: Vec<Vec<Value>> = if auto_lines.len() == stored_lines.len() {
+                        auto_lines
+                            .iter()
+                            .zip(stored_lines.iter())
+                            .map(|(a, b)| merge_segs(a, b))
+                            .collect()
+                    } else {
+                        stored_lines
+                    };
+                    let txt: Vec<String> = merged_lines.iter().map(|l| segs_join(l)).collect();
+                    obj.insert("lines".to_string(), json!(txt));
+                    if let Some(po) = parts.as_object_mut() {
+                        let lp: Vec<Value> = merged_lines.iter().map(|l| json!(l)).collect();
+                        po.insert("lines".to_string(), Value::Array(lp));
+                    }
+                    touched = true;
+                }
             }
-            if let Some(l) = e.get("lines").and_then(|x| x.as_array()) {
-                obj.insert("lines".to_string(), json!(l));
+            if touched {
+                obj.insert("parts".to_string(), parts);
+                obj.insert("edited".to_string(), json!(true));
             }
-            obj.insert("edited".to_string(), json!(true));
         }
     }
     d
 }
 
-/// 存手改：`{day, sections:[{id,title,head,lines}], reset_ids:[...], reset:true}`。
-/// 纯文本替换，不重新算账 —— 改个字不该再扫一遍会话流水。
+/// 存手改（新格式）：`{day, sections:[{id, parts:{title:[seg],head:[seg],lines:[[seg]]}}], reset_ids?, reset?}`。
+/// 也兼容老格式 `{id,title:'…',head:'…',lines:['…']}`（虫巢弹窗整段覆盖）。
+/// 存的是片段表，纯文本替换，不重新算账。
 pub fn set_edit(ctx: &Ctx, b: &Value) -> Value {
     let day = s_or(get(b, "day"));
     if day.is_empty() || day.len() != 10 {
@@ -180,30 +359,23 @@ pub fn set_edit(ctx: &Ctx, b: &Value) -> Value {
         if id.is_empty() {
             continue;
         }
+        // 新格式把字段放在 parts 里；老格式直接放在段上
+        let src = s.get("parts").unwrap_or(&s);
         let mut e = serde_json::Map::new();
-        if let Some(t) = s.get("title") {
-            e.insert("title".to_string(), json!(util::cut(&s_or(t), 32)));
-        }
-        if let Some(h) = s.get("head") {
-            e.insert("head".to_string(), json!(util::cut(&s_or(h), 120)));
-        }
-        if let Some(l) = s.get("lines").and_then(|x| x.as_array()) {
-            // 保留段内的空行（工作那段拿空行隔开「昨天」「今天」），只去首尾空行
-            let mut lines: Vec<String> = l
-                .iter()
-                .map(|x| {
-                    let v = s_or(x);
-                    util::cut(v.trim_end(), 500)
-                })
-                .collect();
-            while lines.first().map(|x| x.is_empty()).unwrap_or(false) {
-                lines.remove(0);
+        if let Some(t) = src.get("title") {
+            if let Some(v) = field_segs(t, 32) {
+                e.insert("title".to_string(), json!(v));
             }
-            while lines.last().map(|x| x.is_empty()).unwrap_or(false) {
-                lines.pop();
+        }
+        if let Some(h) = src.get("head") {
+            if let Some(v) = field_segs(h, 120) {
+                e.insert("head".to_string(), json!(v));
             }
-            lines.truncate(16);
-            e.insert("lines".to_string(), json!(lines));
+        }
+        if let Some(l) = src.get("lines") {
+            if let Some(v) = line_segs(l) {
+                e.insert("lines".to_string(), json!(v));
+            }
         }
         if !e.is_empty() {
             map.insert(id, Value::Object(e));
@@ -216,6 +388,7 @@ pub fn set_edit(ctx: &Ctx, b: &Value) -> Value {
     let out = json!({
         "day": day,
         "at": util::now_stamp(),
+        "v": 2,
         "sections": Value::Object(map.clone()),
     });
     let ok = util::write_json(&p, &out, 1).is_ok();
@@ -780,7 +953,8 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
         if truthy(a) { Some(a.clone()) } else { None }
     };
     let free = s_or(get(disk, "free_h"));
-    let mut lines: Vec<String> = Vec::new();
+    // 正文全是系统算出来的数据：整行锁定（d），不可改
+    let mut lp: Vec<Vec<Value>> = Vec::new();
 
     // 第一行：日期星期 · 服务 · 磁盘
     let day_tail: String = day.chars().skip(5).collect();
@@ -801,7 +975,7 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
             l1.push_str(&format!("，剩 {}", free));
         }
     }
-    lines.push(l1);
+    lp.push(vec![sd(l1)]);
 
     // 第二行：存图 / 存文章 —— 都没有就不写这行
     let mut keep: Vec<String> = Vec::new();
@@ -827,7 +1001,7 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
         ));
     }
     if !keep.is_empty() {
-        lines.push(keep.join(" · "));
+        lp.push(vec![sd(keep.join(" · "))]);
     }
 
     // 第三行：电脑运行时间 / 软件运行时间
@@ -836,7 +1010,7 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
     if p_h > 0.0 {
         l3.push_str(&format!(" · 中台已跑 {}", span_h(p_h)));
     }
-    lines.push(l3);
+    lp.push(vec![sd(l3)]);
 
     // 心跳：只在异常时占一行
     if truthy(hb) {
@@ -863,12 +1037,12 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
                     .collect();
                 l.push_str(&format!("，待修 {} 项：{}", bad.len(), names.join("、")));
             }
-            lines.push(l);
+            lp.push(vec![sd(l)]);
         }
     }
     if !lazy.is_empty() {
         let names: Vec<String> = lazy.iter().take(5).map(|s| s_or(get(s, "name"))).collect();
-        lines.push(format!("按需服务没开 {} 个：{}", lazy.len(), names.join("、")));
+        lp.push(vec![sd(format!("按需服务没开 {} 个：{}", lazy.len(), names.join("、")))]);
     }
 
     let pct_high = pct_v
@@ -876,43 +1050,48 @@ fn sec_middle(m: &Middle, day: &str) -> Value {
         .and_then(util::as_f64)
         .map(|p| p >= 92.0)
         .unwrap_or(false);
-    // 摘要改成「一句话结论」：原来把第一行的「服务 X/Y 在线」又说了一遍。
+    // 摘要：文字部分（「全部在线」/「服务都在线」）可改；数量、磁盘百分比是数据锁定
     let pct_txt = pct_v
         .as_ref()
         .map(|v| format!("磁盘 {}%", util::pystr(v)))
         .unwrap_or_default();
-    let head = if down.is_empty() {
+    let head_segs: Vec<Value> = if down.is_empty() {
         if pct_txt.is_empty() {
-            format!("{} 项服务都在线", svcs.len())
+            vec![sd(format!("{} 项", svcs.len())), sc("服务都在线")]
         } else {
-            format!("全部在线 · {}", pct_txt)
+            vec![sc("全部在线"), ss(" · "), sd(pct_txt.clone())]
         }
     } else if pct_txt.is_empty() {
-        format!("{} 个服务离线", down.len())
+        vec![sd(format!("{} 个", down.len())), sc("服务离线")]
     } else {
-        format!("{} 个离线 · {}", down.len(), pct_txt)
+        vec![
+            sd(format!("{} 个", down.len())),
+            sc("离线"),
+            ss(" · "),
+            sd(pct_txt.clone()),
+        ]
     };
     let badge = if !down.is_empty() || pct_high { "warn" } else { "ok" };
-    json!({
-        "id": "middle", "title": "中台运行", "glyph": "server",
-        "head": head, "badge": badge, "lines": lines,
-    })
+    let p = mk_parts(vec![sc("中台运行")], head_segs, lp);
+    with_parts(json!({"id": "middle", "glyph": "server", "badge": badge}), &p)
 }
 
 fn sec_token(t: &Value, _yest: &str) -> Value {
     if !truthy(get(t, "ok")) {
-        return json!({
-            "id": "token", "title": "昨日消耗", "glyph": "coin",
-            "head": "采集层不可用", "badge": "warn",
-            "lines": ["Agent 监控的采集层没读到（hostwork 模块不在或报错）"],
-        });
+        let p = mk_parts(
+            vec![sc("昨日消耗")],
+            vec![sc("采集层不可用")],
+            vec![vec![sc("Agent 监控的采集层没读到（hostwork 模块不在或报错）")]],
+        );
+        return with_parts(json!({"id": "token", "glyph": "coin", "badge": "warn"}), &p);
     }
     if int0(get(t, "total")) == 0 {
-        return json!({
-            "id": "token", "title": "昨日消耗", "glyph": "coin",
-            "head": "昨天没有 AI 会话", "badge": "ok",
-            "lines": ["昨天这台机器上没有 AI 客户端的用量记录"],
-        });
+        let p = mk_parts(
+            vec![sc("昨日消耗")],
+            vec![sc("昨天没有 AI 会话")],
+            vec![vec![sc("昨天这台机器上没有 AI 客户端的用量记录")]],
+        );
+        return with_parts(json!({"id": "token", "glyph": "coin", "badge": "ok"}), &p);
     }
     let cost = get(t, "cost");
     let points = get(t, "points");
@@ -930,15 +1109,20 @@ fn sec_token(t: &Value, _yest: &str) -> Value {
     } else {
         format!("{}%", util::f0(util::as_f64(cache_hit).unwrap_or(0.0) * 100.0))
     };
-    let mut lines = vec![
-        format!(
+    // 明细行全是数据锁定；只有「约合」「未配单价（未计金额）：」这类句式文案可改
+    let mut lp: Vec<Vec<Value>> = vec![
+        vec![sd(format!(
             "合计 {} token（入 {} / 出 {}）",
             wan(int0(get(t, "total"))),
             wan(int0(get(t, "in"))),
             wan(int0(get(t, "out")))
-        ),
-        format!("{} 次请求 · 缓存命中 {}", int0(get(t, "calls")), hit),
-        format!("约合 {}", money),
+        ))],
+        vec![sd(format!(
+            "{} 次请求 · 缓存命中 {}",
+            int0(get(t, "calls")),
+            hit
+        ))],
+        vec![sc("约合"), ss(" "), sd(money.clone())],
     ];
     for r in t.get("models").and_then(|x| x.as_array()).cloned().unwrap_or_default().iter().take(3) {
         let mut l = format!(
@@ -949,69 +1133,88 @@ fn sec_token(t: &Value, _yest: &str) -> Value {
         if !get(r, "cost").is_null() {
             l.push_str(&format!(" ≈ {}{}", cur, util::f2(util::as_f64(get(r, "cost")).unwrap_or(0.0))));
         }
-        lines.push(l);
+        lp.push(vec![sd(l)]);
     }
     let unpriced = t.get("unpriced").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     if !unpriced.is_empty() {
         let names: Vec<String> = unpriced.iter().map(|x| cut(&util::pystr(x), 18)).collect();
-        lines.push(format!("未配单价（未计金额）：{}", names.join("、")));
+        lp.push(vec![
+            sc("未配单价（未计金额）："),
+            sd(names.join("、")),
+        ]);
     }
     let head = format!("{} token · {}", wan(int0(get(t, "total"))), money);
-    json!({
-        "id": "token", "title": "昨日消耗", "glyph": "coin",
-        "head": head, "badge": "ok", "lines": lines,
-    })
+    let p = mk_parts(vec![sc("昨日消耗")], vec![sd(head)], lp);
+    with_parts(json!({"id": "token", "glyph": "coin", "badge": "ok"}), &p)
 }
 
 fn sec_work(w: &Value, _yest: &str, _today: &str) -> Value {
-    let mut lines: Vec<String> = Vec::new();
+    let mut lp: Vec<Vec<Value>> = Vec::new();
     let done = w.get("done").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let plan = w.get("plan").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    // 句子骨架（昨天完成 / 件：/ 今天待办 / 项：）是文案可改；件数、任务清单是数据锁定
     if !done.is_empty() {
-        lines.push(format!("昨天完成 {} 件：", done.len()));
+        lp.push(vec![
+            sc("昨天完成"),
+            ss(" "),
+            sd(done.len().to_string()),
+            ss(" "),
+            sc("件："),
+        ]);
         for x in &done {
-            lines.push(format!("· {}", util::pystr(x)));
+            lp.push(vec![sd(format!("· {}", util::pystr(x)))]);
         }
     } else {
-        lines.push("昨天没有记录到完成的事".to_string());
+        lp.push(vec![sc("昨天没有记录到完成的事")]);
     }
     if !plan.is_empty() {
-        lines.push(String::new());
-        lines.push(format!("今天待办 {} 项：", plan.len()));
+        lp.push(Vec::new());
+        lp.push(vec![
+            sc("今天待办"),
+            ss(" "),
+            sd(plan.len().to_string()),
+            ss(" "),
+            sc("项："),
+        ]);
         for x in &plan {
-            lines.push(format!("· {}", util::pystr(x)));
+            lp.push(vec![sd(format!("· {}", util::pystr(x)))]);
         }
     } else {
-        lines.push(String::new());
-        lines.push("今天没有待办或行程".to_string());
+        lp.push(Vec::new());
+        lp.push(vec![sc("今天没有待办或行程")]);
     }
     let head = format!("昨 {} 件 · 今 {} 项", done.len(), plan.len());
-    json!({
-        "id": "work", "title": "工作与计划", "glyph": "list",
-        "head": head, "badge": "ok", "lines": lines,
-    })
+    let p = mk_parts(vec![sc("工作与计划")], vec![sd(head)], lp);
+    with_parts(json!({"id": "work", "glyph": "list", "badge": "ok"}), &p)
 }
 
 fn sec_news(n: &Value) -> Value {
     if int0(get(n, "n")) == 0 {
         let last = s_or(get(n, "last"));
-        let (head, lines) = if last.is_empty() {
-            ("新闻源还没出过稿".to_string(),
-             vec!["新闻抓取还没产出过文件".to_string()])
-        } else {
-            let d: String = last.chars().skip(5).collect();
-            ("今天没抓到新闻".to_string(),
-             vec![format!("新闻源最近一份停在 {}，之后没再更新", d)])
-        };
-        return json!({
-            "id": "news", "title": "新闻热点", "glyph": "news",
-            "head": head, "badge": "warn",
-            "lines": lines,
-        });
+        if last.is_empty() {
+            let p = mk_parts(
+                vec![sc("新闻热点")],
+                vec![sc("新闻源还没出过稿")],
+                vec![vec![sc("新闻抓取还没产出过文件")]],
+            );
+            return with_parts(json!({"id": "news", "glyph": "news", "badge": "warn"}), &p);
+        }
+        let d: String = last.chars().skip(5).collect();
+        let p = mk_parts(
+            vec![sc("新闻热点")],
+            vec![sc("今天没抓到新闻")],
+            vec![vec![
+                sc("新闻源最近一份停在 "),
+                sd(d),
+                sc("，之后没再更新"),
+            ]],
+        );
+        return with_parts(json!({"id": "news", "glyph": "news", "badge": "warn"}), &p);
     }
-    let mut lines: Vec<String> = Vec::new();
+    // 新闻条目是抓来的数据，整行锁定
+    let mut lp: Vec<Vec<Value>> = Vec::new();
     for (i, x) in n.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default().iter().enumerate() {
-        lines.push(format!("{}. {}", i + 1, s_or(get(x, "name"))));
+        lp.push(vec![sd(format!("{}. {}", i + 1, s_or(get(x, "name"))))]);
         let mut bits: Vec<String> = Vec::new();
         for k in ["what", "heat"] {
             let v = s_or(get(x, k));
@@ -1024,14 +1227,16 @@ fn sec_news(n: &Value) -> Value {
             bits.push(format!("档 {}", tier));
         }
         if !bits.is_empty() {
-            lines.push(format!("   {}", bits.join(" · ")));
+            lp.push(vec![sd(format!("   {}", bits.join(" · ")))]);
         }
     }
-    let head = format!("{} 条 · AI 相关 {}", int0(get(n, "n")), int0(get(n, "ai")));
-    json!({
-        "id": "news", "title": "新闻热点", "glyph": "news",
-        "head": head, "badge": "ok", "lines": lines,
-    })
+    let head_segs = vec![
+        sd(format!("{} 条", int0(get(n, "n")))),
+        sc(" · AI 相关 "),
+        sd(int0(get(n, "ai")).to_string()),
+    ];
+    let p = mk_parts(vec![sc("新闻热点")], head_segs, lp);
+    with_parts(json!({"id": "news", "glyph": "news", "badge": "ok"}), &p)
 }
 
 /// 简报里的「关注更新」段 —— **已退役**（2026-12-02），不再进 sections。
@@ -1216,16 +1421,19 @@ fn sec_nest(ctx: &Ctx, yest: &str) -> Value {
     });
 
     if list.is_empty() {
-        return json!({
-            "id": "nest", "title": "虫巢思维", "glyph": "nest",
-            "head": "还没接别的机器", "badge": "ok",
-            "lines": ["虫巢里只有本机；在别的电脑上装 agent 就会出现在这里"],
-            "items": [],
-        });
+        let p = mk_parts(
+            vec![sc("虫巢思维")],
+            vec![sc("还没接别的机器")],
+            vec![vec![sc("虫巢里只有本机；在别的电脑上装 agent 就会出现在这里")]],
+        );
+        return with_parts(json!({
+            "id": "nest", "glyph": "nest", "badge": "ok", "items": [],
+        }), &p);
     }
 
     let online_n = list.iter().filter(|d| d.online).count();
-    let mut lines: Vec<String> = Vec::new();
+    // 设备状态 / 台数全是数据锁定；这个段没有可改的文案（段名除外）
+    let mut lp: Vec<Vec<Value>> = Vec::new();
     let mut items: Vec<Value> = Vec::new();
     for d in &list {
         let run = nest_run_text(d);
@@ -1236,20 +1444,19 @@ fn sec_nest(ctx: &Ctx, yest: &str) -> Value {
         } else {
             format!("虫巢思维·{}：中台运行：{}；昨日消耗：{}", d.name, run, cost)
         };
-        lines.push(line);
+        lp.push(vec![sd(line)]);
         items.push(json!({
             "name": d.name, "online": d.online, "run": run, "cost": cost,
             "age": d.age, "last_seen": d.last_seen,
         }));
     }
 
-    json!({
-        "id": "nest", "title": "虫巢思维", "glyph": "nest",
-        "head": format!("{} 台 · {} 在线", list.len(), online_n),
-        "badge": "ok",
-        "lines": lines,
-        "items": items,
-    })
+    let p = mk_parts(
+        vec![sc("虫巢思维")],
+        vec![sd(format!("{} 台 · {} 在线", list.len(), online_n))],
+        lp,
+    );
+    with_parts(json!({"id": "nest", "glyph": "nest", "badge": "ok", "items": items}), &p)
 }
 
 struct NestOne {
@@ -1570,7 +1777,13 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
     let out_path = brief_dir(&ctx.runtime_dir).join(format!("{}.json", day));
     if !force {
         if let Some(cached) = util::load_json(&out_path) {
-            if cached.is_object() && truthy(get(&cached, "sections")) {
+            // 旧产物没有文案/数据分段（parts）：当作需要重算，别拿它撑编辑模式
+            let has_parts = cached
+                .get("sections")
+                .and_then(|x| x.as_array())
+                .map(|a| !a.is_empty() && a.iter().all(|s| s.get("parts").is_some()))
+                .unwrap_or(false);
+            if cached.is_object() && truthy(get(&cached, "sections")) && has_parts {
                 mem_set(&day, &cached);
                 return apply_sel(ctx, &apply_edits(ctx, &day, &cached));
             }
@@ -1605,11 +1818,12 @@ pub fn build(ctx: &Ctx, day: &str, force: bool) -> Value {
             Ok(v) => sections.push(v),
             Err(e) => {
                 errs.push(format!("{}: {}", sid, e));
-                sections.push(json!({
-                    "id": sid, "title": sid, "glyph": "pocket",
-                    "head": "这一段取数失败", "badge": "warn",
-                    "lines": [util::cut(&e, 160)],
-                }));
+                let p = mk_parts(
+                    vec![sc(sid)],
+                    vec![sc("这一段取数失败")],
+                    vec![vec![sd(util::cut(&e, 160))]],
+                );
+                sections.push(with_parts(json!({"id": sid, "glyph": "pocket", "badge": "warn"}), &p));
             }
         }
     }
