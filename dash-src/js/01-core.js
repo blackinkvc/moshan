@@ -363,8 +363,9 @@ function renderBrief() {
     const on = s.push !== false;
     if (on) pn++;
     // 虫巢思维：一台设备一张小卡（微信那边是一整条播报，页面上分开更好扫）。
-    // 其余段落还是一段一段的文本。
-    const body = (Array.isArray(s.items) && s.items.length)
+    // 其余段落还是一段一段的文本。手改过（edited）的段一律按改后的文字显示 ——
+    // 虫巢那段改完正文也走文字，不再拿自动拼的小卡盖掉用户手改的字。
+    const body = (!s.edited && Array.isArray(s.items) && s.items.length)
       ? '<div class="bf-nest">' + s.items.map(it =>
           '<div class="bf-nc">'
           + '<div class="bf-nc-top">'
@@ -379,6 +380,7 @@ function renderBrief() {
       + '<div class="bf-h">'
       + '<span class="bf-n">' + (on ? pn : '·') + '</span>'
       + '<span class="bf-t">' + esc(s.title) + '</span>'
+      + (s.edited ? '<i class="bf-ed" title="这段是手改过的（点「编辑」可查看或恢复自动）">已改</i>' : '')
       + '<span class="bf-s">' + esc(s.head || '') + '</span>'
       + '<button type="button" class="bf-push' + (on ? '' : ' off') + '"'
       + ' data-push="' + esc(s.id) + '" aria-pressed="' + on + '"'
@@ -484,6 +486,135 @@ function bindBrief() {
     }
   });
 }
+
+/* ---- 编辑每日简报（2026-12-16）：分板块改 标题 / 摘要 / 正文 ----
+   跟虫巢页「每日播报」卡同一份覆盖层：POST /api/brief/edit
+   {day, sections:[{id,title,head,lines}], reset_ids}。只交真正动过的段 ——
+   没碰的段不写覆盖件，自动数据变了它还跟着走；「恢复自动」删掉那段覆盖。
+   改完 /api/brief 读到的（工作台 / 虫巢页播报卡 / 微信播报）都是手改后的字。 */
+const BFE = { open: false, day: '', secs: [] };
+
+function bfeClose() {
+  const m = $('bfeModal');
+  if (!m) return;
+  BFE.open = false;
+  m.classList.remove('on');
+  setTimeout(function () { m.hidden = true; }, 180);   // 让淡出跑完再藏
+}
+
+function bfeOpen() {
+  const d = BF.data;
+  if (!d || !Array.isArray(d.sections) || !d.sections.length) { toast('还没有简报，先点「重建」'); return; }
+  const m = $('bfeModal');
+  BFE.day = d.day || '';
+  BFE.secs = d.sections.map(function (s) {
+    const lines = (s.lines || []).join('\n');
+    return {
+      id: s.id, title: s.title || '', head: s.head || '', lines: lines,
+      edited: !!s.edited,
+      orig: { title: s.title || '', head: s.head || '', lines: lines }
+    };
+  });
+  $('bfeSub').textContent = (d.day || '') + ' ' + (d.weekday || '')
+    + ' · 只改这一天的文字；没动过的段仍跟着自动数据走';
+  $('bfeSt').textContent = '保存后：工作台 / 虫巢页播报卡 / 微信播报都用改后的字';
+  $('bfeList').innerHTML = BFE.secs.map(function (s, i) {
+    return '<div class="bfe-sec" data-i="' + i + '">'
+      + '<div class="bfe-sh"><b>' + esc(s.title || s.id) + '</b><small>第 ' + (i + 1) + ' 段'
+      + (s.edited ? ' · 已手改' : '') + '</small>'
+      + (s.edited ? '<button type="button" class="bfe-rst" data-bfe-rst="' + i + '" title="丢掉这段的手改，恢复自动生成的文字">恢复自动</button>' : '')
+      + '</div>'
+      + '<div class="bfe-i"><label>标题</label><input data-f="title" value="' + esc(s.title) + '"></div>'
+      + '<div class="bfe-i"><label>摘要</label><input data-f="head" value="' + esc(s.head) + '"></div>'
+      + '<div class="bfe-i"><label>正文</label><textarea data-f="lines" rows="'
+      + Math.max(2, Math.min(7, s.lines.split('\n').length)) + '">' + esc(s.lines) + '</textarea></div>'
+      + '</div>';
+  }).join('');
+  m.hidden = false;
+  BFE.open = true;
+  m.classList.add('on');
+  $('bfeSave').disabled = false;
+}
+
+function bfeCollect() {
+  const out = [];
+  if (!BFE.open) return out;
+  $('bfeList').querySelectorAll('.bfe-sec').forEach(function (box) {
+    const i = +box.dataset.i, s = BFE.secs[i];
+    if (!s) return;
+    const title = box.querySelector('[data-f="title"]').value.trim();
+    const head = box.querySelector('[data-f="head"]').value.trim();
+    const raw = box.querySelector('[data-f="lines"]').value.replace(/\r/g, '')
+      .split('\n').map(function (x) { return x.replace(/\s+$/, ''); });
+    while (raw.length && !raw[0]) raw.shift();
+    while (raw.length && !raw[raw.length - 1]) raw.pop();
+    const lines = raw.join('\n');
+    if (title === s.orig.title && head === s.orig.head && lines === s.orig.lines) return;
+    out.push({ id: s.id, title: title, head: head, lines: raw });
+  });
+  return out;
+}
+
+async function bfeSave() {
+  if (!BFE.open) return;
+  const btn = $('bfeSave'), st = $('bfeSt');
+  const changed = bfeCollect();
+  if (!changed.length) { st.textContent = '没有改动'; return; }
+  btn.disabled = true; st.textContent = '保存中…';
+  try {
+    const r = await api('/api/brief/edit', {
+      method: 'POST', body: JSON.stringify({ day: BFE.day, sections: changed }), timeout: 60000
+    });
+    if (!r || r.ok === false) {
+      st.textContent = '保存失败：' + ((r && r.error) || '未知错误');
+      btn.disabled = false;
+      return;
+    }
+    const n = changed.length;
+    bfeClose();
+    BF.at = 0;
+    await loadBrief(false, BFE.day);
+    toast('已保存，共改 ' + n + ' 段');
+  } catch (e) {
+    st.textContent = '保存失败：' + e.message;
+    btn.disabled = false;
+  }
+}
+
+async function bfeReset(i) {
+  const s = BFE.secs[i];
+  if (!s) return;
+  const st = $('bfeSt');
+  st.textContent = '恢复中…';
+  try {
+    const r = await api('/api/brief/edit', {
+      method: 'POST', body: JSON.stringify({ day: BFE.day, reset_ids: [s.id] }), timeout: 60000
+    });
+    if (!r || r.ok === false) { st.textContent = '恢复失败：' + ((r && r.error) || '未知错误'); return; }
+    bfeClose();
+    BF.at = 0;
+    await loadBrief(false, BFE.day);
+    toast('已恢复自动文字');
+  } catch (e) {
+    st.textContent = '恢复失败：' + e.message;
+  }
+}
+
+(function bindBriefEdit() {
+  const eb = $('bfEdit');
+  if (eb) eb.addEventListener('click', bfeOpen);
+  const x = $('bfeX'), c = $('bfeCancel'), s = $('bfeSave'), l = $('bfeList');
+  if (x) x.addEventListener('click', bfeClose);
+  if (c) c.addEventListener('click', bfeClose);
+  if (s) s.addEventListener('click', bfeSave);
+  if (l) l.addEventListener('click', function (e) {
+    const b = e.target.closest('[data-bfe-rst]');
+    if (b) bfeReset(+b.dataset.bfeRst);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && BFE.open) bfeClose();
+  });
+})();
 
 /* 右边那颗日期胶囊：只报「11-19 周四」，**不带时分** ——
    时刻归旁边「已同步 15:44」，两处都写时间就又变成一天说两遍。

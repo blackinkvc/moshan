@@ -499,6 +499,38 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 .bf-nc-cost b{color:var(--pri);font-weight:600}
 .bf-empty{padding:16px 10px;text-align:center;color:var(--tx3);font-size:12px;line-height:1.8}
 
+/* ---- 编辑每日简报（2026-12-16）：分板块改 标题 / 摘要 / 正文 ----
+   跟虫巢页播报卡的编辑弹窗同一种结构；这里跟着 dash 的弹窗底座（.modal / .md-*）。 */
+.bf-ed{
+  flex:0 0 auto;font-style:normal;font-size:9.5px;line-height:1.5;padding:0 3px;
+  border-radius:3px;color:var(--pri);background:var(--pri-soft);border:1px solid var(--pri-line);
+}
+.bfe-modal{width:min(620px,calc(100vw - 24px))}
+.bfe-sub{font-size:10.5px;color:var(--tx3);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bfe-list{display:flex;flex-direction:column;gap:9px;max-height:60vh;overflow:auto;padding:2px 2px 2px 0}
+.bfe-sec{border:1px solid var(--line);border-radius:10px;background:var(--card2);padding:8px 10px}
+.bfe-sh{display:flex;align-items:center;gap:6px;margin-bottom:5px}
+.bfe-sh b{font-size:12px;font-weight:600;color:var(--tx)}
+.bfe-sh small{font-size:10px;color:var(--tx3)}
+.bfe-rst{
+  margin-left:auto;height:22px;padding:0 7px;border-radius:6px;border:1px solid var(--line);
+  background:var(--card);color:var(--tx3);font:inherit;font-size:10.5px;cursor:pointer;flex:none;
+}
+.bfe-rst:hover{color:var(--bad);border-color:var(--bad)}
+.bfe-i{display:flex;align-items:center;gap:6px;margin:4px 0}
+.bfe-i label{font-size:10.5px;color:var(--tx3);width:30px;flex:none}
+.bfe-i input,.bfe-i textarea{
+  flex:1;min-width:0;padding:4px 7px;border:1px solid var(--line);border-radius:6px;
+  background:var(--card);color:var(--tx);font-family:inherit;font-size:11.5px;line-height:1.55;
+  outline:none;
+}
+.bfe-i textarea{min-height:52px;resize:vertical;display:block}
+.bfe-i input:focus,.bfe-i textarea:focus{border-color:var(--pri)}
+.bfe-st{
+  margin-right:auto;font-size:10.5px;color:var(--tx3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+
 /* ============ 节奏卡组（2026-11-22）============
    月相 / 时间投入 / 活跃时段 / 知识地层 / 知识指数，五张卡同一套语言：
    只用 --pri 一族 + 灰阶，不引第二套配色；数据全部来自 /api/pulse。
