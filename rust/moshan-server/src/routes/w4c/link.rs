@@ -313,7 +313,8 @@ fn do_job(ctx: Arc<Ctx>, jid: String, text: String, hint: String, push: bool) {
                 ],
                 jobs::LINK_TERMINAL,
             );
-            say_if(push, &jid);
+            // 问句由 pending::flush（2 秒一跳的后台线程）统一发，这里不能再 say 一次，
+            // 否则同一条问句会连着到两次。Python 侧 linkbox._do 这里也是直接 return。
             return;
         }
         if v.mode == "article" {
