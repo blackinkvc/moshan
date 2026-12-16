@@ -329,6 +329,21 @@ async function loadBrief(force, day) {
   }
 }
 
+/* 简报编辑模式：把分段渲染成 span —— c=文案（带框可改）、d=数据（灰底锁定）、s=分隔符 */
+function segsHtml(segs) {
+  return (segs || []).map(function (sg) {
+    const k = (sg && sg.k) ? sg.k : 'c';
+    const v = (sg && sg.v != null) ? String(sg.v) : '';
+    if (k === 'c') {
+      return '<span class="bfc" contenteditable="true" spellcheck="false" data-k="c">' + esc(v) + '</span>';
+    }
+    if (k === 'd') {
+      return '<span class="bfd" title="数据：自动生成，不可改" data-k="d">' + esc(v) + '</span>';
+    }
+    return '<span class="bfs" data-k="s">' + esc(v) + '</span>';
+  }).join('');
+}
+
 function renderBrief() {
   const box = $('bfBody');
   if (!box) return;
@@ -352,8 +367,11 @@ function renderBrief() {
     if (sel.value !== d.day) sel.value = d.day;
   }
 
-  // 展开状态跟着卡片的 id 走：重建一次不要把用户刚展开的那段收回去
+  // 展开状态跟着卡片的 id 走：重建一次不要把用户刚展开的那段收回去。
+  // 编辑模式：所有段落全展开，文案片段可改，数据片段锁定。
+  const editing = BFE.open;
   const open = new Set((window.__bfOpen || []).concat(['middle']));
+  if (editing) d.sections.forEach(s => open.add(s.id));
   // 播报选卡（2026-12-02）：每段头右侧一只小喇叭。关掉的那段**不发微信**，
   // 但页面上照样留着 —— 看见「今天不播这条」比看不见更好判断要不要开回来。
   // 序号跟着「实际会发第几条」走，不然关掉中间一段后页面编号和手机上的对不上。
@@ -362,33 +380,44 @@ function renderBrief() {
     const cls = open.has(s.id) ? ' on' : '';
     const on = s.push !== false;
     if (on) pn++;
+    const pt = s.parts || null;
+    const canEdit = editing && pt && Array.isArray(pt.lines);
     // 虫巢思维：一台设备一张小卡（微信那边是一整条播报，页面上分开更好扫）。
     // 其余段落还是一段一段的文本。手改过（edited）的段一律按改后的文字显示 ——
     // 虫巢那段改完正文也走文字，不再拿自动拼的小卡盖掉用户手改的字。
-    const body = (!s.edited && Array.isArray(s.items) && s.items.length)
-      ? '<div class="bf-nest">' + s.items.map(it =>
-          '<div class="bf-nc">'
-          + '<div class="bf-nc-top">'
-          + '<span class="bf-nc-dot' + (it.online ? ' on' : '') + '"></span>'
-          + '<span class="bf-nc-name">' + esc(it.name || '') + '</span>'
-          + '</div>'
-          + '<div class="bf-nc-run">' + esc(it.run || '') + '</div>'
-          + (it.cost ? '<div class="bf-nc-cost">昨日 <b>' + esc(it.cost) + '</b></div>' : '')
-          + '</div>').join('') + '</div>'
-      : '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>';
+    const body = canEdit
+      ? '<div class="bf-l bf-le">' + pt.lines.map(segs => {
+          const inner = (Array.isArray(segs) && segs.length) ? segsHtml(segs) : '';
+          return '<div class="bfln">' + inner + '</div>';
+        }).join('') + '</div>'
+      : (!s.edited && Array.isArray(s.items) && s.items.length)
+        ? '<div class="bf-nest">' + s.items.map(it =>
+            '<div class="bf-nc">'
+            + '<div class="bf-nc-top">'
+            + '<span class="bf-nc-dot' + (it.online ? ' on' : '') + '"></span>'
+            + '<span class="bf-nc-name">' + esc(it.name || '') + '</span>'
+            + '</div>'
+            + '<div class="bf-nc-run">' + esc(it.run || '') + '</div>'
+            + (it.cost ? '<div class="bf-nc-cost">昨日 <b>' + esc(it.cost) + '</b></div>' : '')
+            + '</div>').join('') + '</div>'
+        : '<div class="bf-l">' + esc((s.lines || []).join('\n')) + '</div>';
     return '<div class="bf-sec' + cls + (on ? '' : ' mute') + '" data-sid="' + esc(s.id) + '">'
       + '<div class="bf-h">'
       + '<span class="bf-n">' + (on ? pn : '·') + '</span>'
-      + '<span class="bf-t">' + esc(s.title) + '</span>'
-      + (s.edited ? '<i class="bf-ed" title="这段是手改过的（点「编辑」可查看或恢复自动）">已改</i>' : '')
-      + '<span class="bf-s">' + esc(s.head || '') + '</span>'
-      + '<button type="button" class="bf-push' + (on ? '' : ' off') + '"'
-      + ' data-push="' + esc(s.id) + '" aria-pressed="' + on + '"'
-      + ' title="' + (on ? '这条会发到微信，点一下不播' : '这条不发微信，点一下播') + '">'
-      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
-      + ' stroke-linecap="round" stroke-linejoin="round">'
-      + '<path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>'
-      + '</button>'
+      + '<span class="bf-t">' + (canEdit ? segsHtml(pt.title) : esc(s.title)) + '</span>'
+      + (s.edited ? '<i class="bf-ed" title="这段是手改过的（点右上角铅笔可查看或恢复自动）">已改</i>' : '')
+      + (editing && s.edited
+          ? '<button type="button" class="bf-rst" data-bf-rst="' + esc(s.id) + '"'
+            + ' title="丢掉这段手改，恢复自动文字">恢复自动</button>'
+          : '')
+      + '<span class="bf-s">' + (canEdit ? segsHtml(pt.head) : esc(s.head || '')) + '</span>'
+      + (editing ? '' : '<button type="button" class="bf-push' + (on ? '' : ' off') + '"'
+          + ' data-push="' + esc(s.id) + '" aria-pressed="' + on + '"'
+          + ' title="' + (on ? '这条会发到微信，点一下不播' : '这条不发微信，点一下播') + '">'
+          + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+          + ' stroke-linecap="round" stroke-linejoin="round">'
+          + '<path d="M4 9.5h3l5-4v13l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>'
+          + '</button>')
       + '<span class="bf-dot' + (s.badge === 'warn' ? ' warn' : '') + '"></span>'
       + '</div>'
       + body
@@ -436,6 +465,8 @@ function bindBrief() {
   box.dataset.bound = '1';
   // 事件委托：段落是每次重绘出来的，绑在容器上才不会绑丢
   box.addEventListener('click', ev => {
+    // 编辑模式：点段头/文案不折叠（文案片段要先 focus 进去改字）
+    if (BFE.open) return;
     // 小喇叭在段头里面，先拦它 —— 否则点播报会顺带把这段折叠/展开
     const p = ev.target.closest('.bf-push');
     if (p) { ev.stopPropagation(); togglePushSel(p.dataset.push); return; }
@@ -487,132 +518,170 @@ function bindBrief() {
   });
 }
 
-/* ---- 编辑每日简报（2026-12-16）：分板块改 标题 / 摘要 / 正文 ----
-   跟虫巢页「每日播报」卡同一份覆盖层：POST /api/brief/edit
-   {day, sections:[{id,title,head,lines}], reset_ids}。只交真正动过的段 ——
-   没碰的段不写覆盖件，自动数据变了它还跟着走；「恢复自动」删掉那段覆盖。
-   改完 /api/brief 读到的（工作台 / 虫巢页播报卡 / 微信播报）都是手改后的字。 */
-const BFE = { open: false, day: '', secs: [] };
+/* ---- 编辑每日简报（2026-12-16 二改）：卡片内联编辑模式 ----
+   卡片右上角铅笔进编辑模式：只放开「文案」片段（.bfc 带框可改）；数字/金额/名单/状态
+   等数据片段（.bfd 灰底）和分隔符锁定不可改。保存走 POST /api/brief/edit：
+   {day, sections:[{id, parts:{title,head,lines}}], reset_ids}，只交真正动过的段；
+   存 <日期>.edit.json 覆盖层，工作台 / 虫巢播报卡 / 微信播报读同一份。 */
+const BFE = { open: false, day: '' };
 
-function bfeClose() {
-  const m = $('bfeModal');
-  if (!m) return;
-  BFE.open = false;
-  m.classList.remove('on');
-  setTimeout(function () { m.hidden = true; }, 180);   // 让淡出跑完再藏
+function bfeCard() { return document.querySelector('[data-card="brief"]'); }
+
+function bfePaintBar() {
+  const c = bfeCard();
+  if (c) c.classList.toggle('bf-editing', BFE.open);
+  ['bfRebuild', 'bfPush'].forEach(function (id) {
+    const b = $(id); if (b) b.hidden = BFE.open;
+  });
+  ['bfeCancel', 'bfeSave'].forEach(function (id) {
+    const b = $(id); if (b) b.hidden = !BFE.open;
+  });
+  const tip = $('bfTip'); if (tip) tip.hidden = !BFE.open;
+  const day = $('bfDay'); if (day) day.disabled = BFE.open;
+  const eb = $('bfEdit'); if (eb) eb.classList.toggle('on', BFE.open);
 }
 
-function bfeOpen() {
-  const d = BF.data;
-  if (!d || !Array.isArray(d.sections) || !d.sections.length) { toast('还没有简报，先点「重建」'); return; }
-  const m = $('bfeModal');
-  BFE.day = d.day || '';
-  BFE.secs = d.sections.map(function (s) {
-    const lines = (s.lines || []).join('\n');
-    return {
-      id: s.id, title: s.title || '', head: s.head || '', lines: lines,
-      edited: !!s.edited,
-      orig: { title: s.title || '', head: s.head || '', lines: lines }
-    };
-  });
-  $('bfeSub').textContent = (d.day || '') + ' ' + (d.weekday || '')
-    + ' · 只改这一天的文字；没动过的段仍跟着自动数据走';
-  $('bfeSt').textContent = '保存后：工作台 / 虫巢页播报卡 / 微信播报都用改后的字';
-  $('bfeList').innerHTML = BFE.secs.map(function (s, i) {
-    return '<div class="bfe-sec" data-i="' + i + '">'
-      + '<div class="bfe-sh"><b>' + esc(s.title || s.id) + '</b><small>第 ' + (i + 1) + ' 段'
-      + (s.edited ? ' · 已手改' : '') + '</small>'
-      + (s.edited ? '<button type="button" class="bfe-rst" data-bfe-rst="' + i + '" title="丢掉这段的手改，恢复自动生成的文字">恢复自动</button>' : '')
-      + '</div>'
-      + '<div class="bfe-i"><label>标题</label><input data-f="title" value="' + esc(s.title) + '"></div>'
-      + '<div class="bfe-i"><label>摘要</label><input data-f="head" value="' + esc(s.head) + '"></div>'
-      + '<div class="bfe-i"><label>正文</label><textarea data-f="lines" rows="'
-      + Math.max(2, Math.min(7, s.lines.split('\n').length)) + '">' + esc(s.lines) + '</textarea></div>'
-      + '</div>';
-  }).join('');
-  m.hidden = false;
+function bfeEnter() {
+  if (!BF.data || !Array.isArray(BF.data.sections) || !BF.data.sections.length) {
+    toast('还没有简报，先点「重建」');
+    return;
+  }
   BFE.open = true;
-  m.classList.add('on');
-  $('bfeSave').disabled = false;
+  BFE.day = BF.data.day || '';
+  bfePaintBar();
+  renderBrief();
+  const box = $('bfBody'); if (box) box.scrollTop = 0;
 }
 
-function bfeCollect() {
-  const out = [];
-  if (!BFE.open) return out;
-  $('bfeList').querySelectorAll('.bfe-sec').forEach(function (box) {
-    const i = +box.dataset.i, s = BFE.secs[i];
-    if (!s) return;
-    const title = box.querySelector('[data-f="title"]').value.trim();
-    const head = box.querySelector('[data-f="head"]').value.trim();
-    const raw = box.querySelector('[data-f="lines"]').value.replace(/\r/g, '')
-      .split('\n').map(function (x) { return x.replace(/\s+$/, ''); });
-    while (raw.length && !raw[0]) raw.shift();
-    while (raw.length && !raw[raw.length - 1]) raw.pop();
-    const lines = raw.join('\n');
-    if (title === s.orig.title && head === s.orig.head && lines === s.orig.lines) return;
-    out.push({ id: s.id, title: title, head: head, lines: raw });
+function bfeExit() {
+  BFE.open = false;
+  bfePaintBar();
+  renderBrief();   // 丢掉没保存的改动，按 BF.data 重画
+}
+
+function bfeSegText(el) {
+  return (el.textContent || '').replace(/\u00a0/g, ' ');
+}
+
+/* 从卡片的编辑 DOM 里按段还原片段表：title / head / lines 各是一组 {k,v} */
+function bfeReadParts(sid) {
+  const card = bfeCard();
+  if (!card) return null;
+  const root = card.querySelector('.bf-sec[data-sid="' + sid + '"]');
+  if (!root) return null;
+  const field = function (sel) {
+    const nodes = root.querySelectorAll(sel + ' [data-k]');
+    if (!nodes.length) return null;
+    const out = [];
+    nodes.forEach(function (n) { out.push({ k: n.dataset.k, v: bfeSegText(n) }); });
+    return out;
+  };
+  const lines = [];
+  root.querySelectorAll('.bf-le .bfln').forEach(function (ln) {
+    const segs = [];
+    ln.querySelectorAll('[data-k]').forEach(function (n) {
+      segs.push({ k: n.dataset.k, v: bfeSegText(n) });
+    });
+    lines.push(segs);
   });
-  return out;
+  return {
+    title: field('.bf-t'),
+    head: field('.bf-s'),
+    lines: lines.length ? lines : null
+  };
+}
+
+function bfeSameParts(a, b) {
+  const norm = function (p) {
+    return JSON.stringify({
+      title: (p && p.title) || null,
+      head: (p && p.head) || null,
+      lines: (p && p.lines) || null
+    });
+  };
+  return norm(a) === norm(b);
 }
 
 async function bfeSave() {
-  if (!BFE.open) return;
-  const btn = $('bfeSave'), st = $('bfeSt');
-  const changed = bfeCollect();
-  if (!changed.length) { st.textContent = '没有改动'; return; }
-  btn.disabled = true; st.textContent = '保存中…';
+  if (!BFE.open || !BF.data) return;
+  const d = BF.data;
+  const changed = [];
+  (d.sections || []).forEach(function (s) {
+    const now = bfeReadParts(s.id);
+    if (!now) return;
+    if (!s.parts || !bfeSameParts(now, s.parts)) {
+      changed.push({ id: s.id, parts: now });
+    }
+  });
+  if (!changed.length) { toast('没有改动'); return; }
+  const btn = $('bfeSave');
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
   try {
     const r = await api('/api/brief/edit', {
-      method: 'POST', body: JSON.stringify({ day: BFE.day, sections: changed }), timeout: 60000
+      method: 'POST',
+      body: JSON.stringify({ day: BFE.day, sections: changed }),
+      timeout: 60000
     });
     if (!r || r.ok === false) {
-      st.textContent = '保存失败：' + ((r && r.error) || '未知错误');
-      btn.disabled = false;
+      toast('保存失败：' + ((r && r.error) || '未知错误'));
       return;
     }
-    const n = changed.length;
-    bfeClose();
+    BFE.open = false;
+    bfePaintBar();
     BF.at = 0;
     await loadBrief(false, BFE.day);
-    toast('已保存，共改 ' + n + ' 段');
+    toast('已保存，共改 ' + changed.length + ' 段');
   } catch (e) {
-    st.textContent = '保存失败：' + e.message;
-    btn.disabled = false;
+    toast('保存失败：' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
   }
 }
 
-async function bfeReset(i) {
-  const s = BFE.secs[i];
-  if (!s) return;
-  const st = $('bfeSt');
-  st.textContent = '恢复中…';
+async function bfeReset(sid) {
+  if (!sid) return;
   try {
     const r = await api('/api/brief/edit', {
-      method: 'POST', body: JSON.stringify({ day: BFE.day, reset_ids: [s.id] }), timeout: 60000
+      method: 'POST',
+      body: JSON.stringify({ day: BFE.day, reset_ids: [sid] }),
+      timeout: 60000
     });
-    if (!r || r.ok === false) { st.textContent = '恢复失败：' + ((r && r.error) || '未知错误'); return; }
-    bfeClose();
+    if (!r || r.ok === false) {
+      toast('恢复失败：' + ((r && r.error) || '未知错误'));
+      return;
+    }
     BF.at = 0;
     await loadBrief(false, BFE.day);
+    renderBrief();   // 还留在编辑模式里
     toast('已恢复自动文字');
   } catch (e) {
-    st.textContent = '恢复失败：' + e.message;
+    toast('恢复失败：' + e.message);
   }
 }
 
 (function bindBriefEdit() {
   const eb = $('bfEdit');
-  if (eb) eb.addEventListener('click', bfeOpen);
-  const x = $('bfeX'), c = $('bfeCancel'), s = $('bfeSave'), l = $('bfeList');
-  if (x) x.addEventListener('click', bfeClose);
-  if (c) c.addEventListener('click', bfeClose);
-  if (s) s.addEventListener('click', bfeSave);
-  if (l) l.addEventListener('click', function (e) {
-    const b = e.target.closest('[data-bfe-rst]');
-    if (b) bfeReset(+b.dataset.bfeRst);
+  if (eb) eb.addEventListener('click', function () {
+    if (BFE.open) bfeExit(); else bfeEnter();
   });
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && BFE.open) bfeClose();
+  const x = $('bfeCancel');
+  if (x) x.addEventListener('click', bfeExit);
+  const s = $('bfeSave');
+  if (s) s.addEventListener('click', bfeSave);
+  const box = $('bfBody');
+  if (box) box.addEventListener('click', function (ev) {
+    if (!BFE.open) return;
+    const rb = ev.target.closest('[data-bf-rst]');
+    if (rb) { ev.preventDefault(); bfeReset(rb.dataset.bfRst); }
+  });
+  if (box) box.addEventListener('keydown', function (ev) {
+    // 文案片段都是单行的小段，回车不要往 span 里塞换行（会把片段结构撑乱）
+    if (!BFE.open || ev.key !== 'Enter') return;
+    if (ev.target.closest && ev.target.closest('.bfc')) {
+      ev.preventDefault();
+      if (ev.target.blur) ev.target.blur();
+    }
   });
 })();
 
