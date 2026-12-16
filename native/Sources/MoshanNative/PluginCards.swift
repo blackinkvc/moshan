@@ -2793,6 +2793,138 @@ func makeLifecycCard(_ hub: Hub) -> NSView {
     return panel
 }
 
+// MARK: - 中台使用（2026-12-17）
+
+/// 跟网页版 `lcDur` 同一口径：<1 分说秒、<1 时说明、<1 天说「N 时 M 分」、再往上「N 天 M 时」。
+/// nil（宿主机还没样本 / 没读到）→ 「—」。
+func usDur(_ sec: Double?) -> String {
+    guard let sec else { return "—" }
+    let n = Int(max(0, sec.rounded()))
+    if n < 60 { return "\(n) 秒" }
+    if n < 3600 { return "\(Int((Double(n) / 60).rounded())) 分" }
+    if n < 86400 {
+        let h = n / 3600, m = Int((Double(n % 3600) / 60).rounded())
+        return "\(h) 时" + (m > 0 ? " \(m) 分" : "")
+    }
+    let d = n / 86400, h = Int((Double(n % 86400) / 3600).rounded())
+    return "\(d) 天" + (h > 0 ? " \(h) 时" : "")
+}
+
+/// 可选数值：`null` / 缺字段 / 字符串数字都接住，别让 `cjN` 把 null 当 0。
+private func usOpt(_ d: [String: Any], _ k: String) -> Double? {
+    if let n = d[k] as? NSNumber { return n.doubleValue }
+    if let s = d[k] as? String { return Double(s) }
+    return nil
+}
+
+/// 右对齐、定宽的等宽列 —— 表头与每行共用同一组宽度，列才对得齐。
+@MainActor
+private func usCol(_ s: String, _ w: CGFloat, color: NSColor = T.text3,
+                   size: CGFloat = 10.5) -> NSTextField {
+    let l = tx(s, size: size, color: color, mono: true)
+    l.alignment = .right
+    l.widthAnchor.constraint(equalToConstant: w).isActive = true
+    l.setContentHuggingPriority(.required, for: .horizontal)
+    l.setContentCompressionResistancePriority(.required, for: .horizontal)
+    return l
+}
+
+@MainActor
+func makeUptimeCard(_ hub: Hub) -> NSView {
+    let D = hub.uptimeRaw
+    let H = D["host"] as? [String: Any]
+    let hostOnline = H.map { cjB($0, "online") } ?? false
+
+    let cap: NSView = {
+        guard H != nil, let h = H else { return tx("—", size: 10.5, color: T.text3, mono: true) }
+        if hostOnline { return tx("本机在线", size: 10.5, color: T.ok, mono: true) }
+        return tx("本机离线 " + usDur(usOpt(h, "off_secs")), size: 10.5, color: T.text3, mono: true)
+    }()
+    let (panel, body) = cardShell("中台使用", icon: "clock", trailing: cap)
+
+    if D.isEmpty {
+        body.addArrangedSubview(mEmpty("读取中…"))
+        return panel
+    }
+    if let ok = D["ok"] as? Bool, !ok {
+        body.addArrangedSubview(mEmpty("读取失败：" + (cjS(D, "error", "接口报错"))))
+        return panel
+    }
+    let devs = (D["devices"] as? [[String: Any]]) ?? []
+    if devs.isEmpty {
+        body.addArrangedSubview(mEmpty("还没有任何设备上报过快照（虫巢 agent 报一次才会有账）"))
+        return panel
+    }
+
+    // 开始使用：第一台设备的第一条实测快照
+    let start = cjS(D, "start")
+    let sDay = start.count >= 10 ? String(start.prefix(10)) : "—"
+    let sTime = start.count >= 16 ? String(start.dropFirst(11).prefix(5)) : ""
+    let firstDev = devs.first { ($0["first"] as? String) == start } ?? devs[0]
+    let firstNm = cjS(firstDev, "name", cjS(firstDev, "id", ""))
+
+    // 2×2：四列在半宽卡里装不下「26 天 6 时」这种带单位的时长（跟网页版同一处取舍）
+    let kA = mKpiRow([
+        mKpi("开始", sDay, hint: (sTime.isEmpty ? "开始使用" : sTime + " 起") + " · \(firstNm) 最早"),
+        mKpi("已用", usDur(usOpt(D, "elapsed_secs")), hint: "从第一台接入到现在"),
+    ])
+    let kB: NSView
+    if let h = H, usOpt(h, "online_secs") != nil {
+        kB = mKpiRow([
+            mKpi("在线", usDur(usOpt(h, "online_secs")), tone: T.ok,
+                 hint: "\(cjS(h, "name", "本机")) 累计"),
+            mKpi("断开", usDur(usOpt(h, "offline_secs")), tone: T.warn,
+                 hint: "\(Int(cjN(h, "outages"))) 次，最长 \(usDur(usOpt(h, "longest_secs")))"),
+        ])
+    } else {
+        kB = mKpiRow([
+            mKpi("在线", "—", hint: "宿主还没快照"),
+            mKpi("断开", "—", hint: "宿主还没快照"),
+        ])
+    }
+    body.addArrangedSubview(kA)
+    body.addArrangedSubview(kB)
+
+    // 设备表：表头与每行同一组定宽（62 / 64 / 64），名字弹性吃余量
+    let cStart: CGFloat = 62, cOn: CGFloat = 64, cOff: CGFloat = 64
+    body.addArrangedSubview(hstack([
+        tx("设备", size: 10, color: T.text3),
+        spacer(),
+        usCol("开始", cStart, size: 10),
+        usCol("用了", cOn, size: 10),
+        usCol("断了", cOff, size: 10),
+    ], spacing: 6))
+    body.addArrangedSubview(hairline(T.lineSoft))
+
+    for d in devs {
+        let samples = Int(cjN(d, "samples"))
+        let has = samples > 0 && usOpt(d, "online_secs") != nil
+        let online = has && cjB(d, "online")
+        let nm = tx(cjS(d, "name", cjS(d, "id", "—")), size: 11.5, weight: .semibold, color: T.text)
+        nm.setContentHuggingPriority(.init(1), for: .horizontal)
+        nm.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+        var left: [NSView] = [DotView(on: online), nm]
+        if cjB(d, "self") { left.append(tx("本机", size: 9, color: T.text3)) }
+        let first = cjS(d, "first")
+        let tt = first.count >= 16 ? String(first.dropFirst(5).prefix(11)) : "—"
+        let row = hstack(left + [
+            spacer(),
+            usCol(tt, cStart, color: T.text3),
+            usCol(has ? usDur(usOpt(d, "online_secs")) : "—", cOn,
+                  color: has ? T.ok : T.text3),
+            usCol(has ? usDur(usOpt(d, "offline_secs")) : "—", cOff,
+                  color: has ? T.text2 : T.text3),
+        ], spacing: 6)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 20).isActive = true
+        body.addArrangedSubview(row)
+    }
+
+    let gapMin = Int((cjN(D, "gap_secs") > 0 ? cjN(D, "gap_secs") : 120) / 60)
+    body.addArrangedSubview(tx("口径：相邻快照间隔 > \(gapMin) 分钟记一次断开 · 源 16-虫巢思维/history 与 fleet.db",
+                               size: 9.5, color: T.text3, lines: 0))
+    return panel
+}
+
 // MARK: - Agent 监控页（2026-12-03 重画）
 //
 // 这一版把两样丢了的东西补回来：

@@ -1047,7 +1047,7 @@ const SZ_DEF = {
   // 磁盘文件（2026-11-24）：三层 tab + 一列行，8 行够看到主要内容。
   sysmap: [3, 6], inspLog: [3, 6], diskbrowse: [3, 8], storm: [3, 5],  // 节奏卡组（2026-11-22）：applyLayout() 对每张卡都写 defSize，不登记在这儿
   // 就等于 data-h 白写 —— 一律被 [3,5] 顶掉。
-  moon: [3, 5], hwtime: [3, 5], hwhour: [3, 5], hwstrat: [3, 5], hwindex: [3, 5],
+  moon: [3, 5], uptime: [3, 6], hwtime: [3, 5], hwhour: [3, 5], hwstrat: [3, 5], hwindex: [3, 5],
   // 提示词（2026-11-25）：三格 KPI + 一条按天柱，5 行够。
   hwprm: [3, 5],
   // 母任务（2026-11-25）：视角条 + 十几行，挑到首页时给 8 行。

@@ -3504,6 +3504,7 @@ private func makeCardInner(id: String, hub: Hub) -> NSView {
     case "moon": return makeMoonCard(hub)
     case "brief": return makeBriefCard(hub)
     case "aiplan": return makePlanCard(hub)
+    case "uptime": return makeUptimeCard(hub)
 
     // 巡检页剩下的九张（网页版 `?v=ops` 一共 12 张）
     case "hwkpi": return makeHwKpiCard(hub)

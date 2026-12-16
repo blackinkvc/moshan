@@ -173,6 +173,8 @@ async function loadAll(manual) {
     // 节奏五张卡（月相 / 时间投入 / 活跃时段 / 知识地层 / 知识指数）吃的另一份账：
     // 自己带 3 分钟节流，1 分钟轮询进来基本不会重复算。
     loadPulse();
+    // 中台使用（分设备首末时刻 / 在线 / 断开）：前端 2 分钟节流，服务端缓存 5 分钟
+    loadUptime();
     // 首屏占位退场：拿到第一份数据就不再闪流光条（失败时也退，别让整页一直灰着）
     document.body.classList.remove('booting');
   } catch (e) {

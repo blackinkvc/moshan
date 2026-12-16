@@ -36,6 +36,7 @@ pub mod platform;
 pub mod procs;
 pub mod sessions;
 pub mod util;
+pub mod uptime;
 pub mod worklog;
 
 use crate::paths::Ctx;
@@ -60,6 +61,8 @@ pub fn router() -> Router<Arc<Ctx>> {
             "/api/lifecycle",
             get(lifecycle::state).post(lifecycle::note),
         )
+        // —— 中台使用（每台设备开始用的时间 / 用多久 / 断多久）
+        .route("/api/uptime", get(uptime::state))
         .route("/api/pulse", get(hostwork::pulse_api))
         .route("/api/tasks", get(hostwork::tasks_api))
         // —— AI 新闻
