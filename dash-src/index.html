@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-09a">
+<meta name="moshan-page" content="2026-12-16a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -856,6 +856,7 @@
         <div class="bf-bar">
           <select class="bf-sel" id="bfDay" aria-label="选择日期"></select>
           <button type="button" class="bf-btn" id="bfRebuild" title="重新算一遍（会重扫会话流水）">重建</button>
+          <button type="button" class="bf-btn" id="bfEdit" title="分板块改播报文字（虫巢页播报卡 / 工作台 / 微信播报都用改后的字）">编辑</button>
           <button type="button" class="bf-btn pri" id="bfPush" title="一段一条发到微信">发微信</button>
         </div>
         <div class="bf-body" id="bfBody"><div class="bf-empty">读取中…</div></div>
@@ -1704,6 +1705,25 @@
     <span class="cfg-at" id="cfgAt"></span>
     <button class="md-b2" id="cfgRefresh">重新扫一遍</button>
     <button class="md-b2 pri" id="cfgClose">关闭</button>
+  </div>
+</div>
+
+<!-- 编辑每日简报文字（2026-12-16）：分板块改 标题 / 摘要 / 正文。
+     只改这一天的这份 —— 存中台 <runtime>/10-系统记录/简报/<日期>.edit.json 覆盖层，
+     不动自动生成的 <日期>.json；工作台 / 虫巢页播报卡 / 微信播报读同一份，改完全都变。
+     跟虫巢页「每日播报」卡上的编辑弹窗共用 POST /api/brief/edit。 -->
+<div class="modal bfe-modal" id="bfeModal" role="dialog" aria-modal="true" aria-label="编辑每日简报" hidden>
+  <div class="md-h">
+    编辑每日简报 <span class="bfe-sub" id="bfeSub"></span>
+    <button class="icon" id="bfeX" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="md-b"><div class="bfe-list" id="bfeList"></div></div>
+  <div class="md-f">
+    <span class="bfe-st" id="bfeSt">保存后：工作台 / 虫巢页播报卡 / 微信播报都用改后的字</span>
+    <button class="md-b2" id="bfeCancel">取消</button>
+    <button class="md-b2 pri" id="bfeSave">保存</button>
   </div>
 </div>
 
