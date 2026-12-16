@@ -293,14 +293,14 @@ fn call(ctx: &Ctx, cmd: &[&str]) -> Value {
         return json!({"ok": false, "error": if err.trim().is_empty() {
             "无输出".to_string()
         } else {
-            py::trunc(err.trim().split('\n').last().unwrap_or(""), 200)
+            py::trunc(&py::stderr_brief(&err), 200)
         }});
     };
     if j <= i {
         return json!({"ok": false, "error": if err.trim().is_empty() {
             "无输出".to_string()
         } else {
-            py::trunc(err.trim().split('\n').last().unwrap_or(""), 200)
+            py::trunc(&py::stderr_brief(&err), 200)
         }});
     }
     match serde_json::from_str::<Value>(&s[i..=j]) {
@@ -522,6 +522,44 @@ pub fn start(ctx: &Arc<Ctx>, text: &str, hint: &str) -> Value {
     std::thread::spawn(move || run_job(ctx2, jid2, text2, hint2));
     store.settle(&jid);
     store.get(&jid).map(Value::Object).unwrap_or_else(|| json!({"error": "任务创建失败"}))
+}
+
+/// `ArticleBox.resolve`：挂起单（kind=article）答了「存文章」/「存图」之后的去处。
+///
+/// 「文章」：同一个任务按写死的 hint 再跑一遍（不会再问第二次）；
+/// 「图集」：改走存图（`link::start`），抓完照常念回微信。
+pub fn resolve_pending(ctx: &Arc<Ctx>, e: &Value, mode: &str) -> Value {
+    let jid = py::s_of(e.get("job"));
+    let url = py::s_of(e.get("url"));
+    if mode == "article" {
+        if !jid.is_empty() && jobs::articles().get(&jid).is_some() {
+            let ctx2 = ctx.clone();
+            let jid2 = jid.clone();
+            let url2 = url.clone();
+            std::thread::spawn(move || run_job(ctx2, jid2, url2, "存文章".to_string()));
+            return json!({"ok": true, "job": {"id": jid, "kind": "article"},
+                          "message": "好，按文章存，抓完发你。"});
+        }
+        let j = start(ctx, &url, "存文章");
+        let err = py::s_of(j.get("error"));
+        if !err.is_empty() {
+            return json!({"ok": false, "message": format!("按文章存失败：{err}")});
+        }
+        return json!({"ok": true,
+                      "job": {"id": j.get("id").cloned().unwrap_or(json!("")), "kind": "article"},
+                      "message": "好，按文章存，抓完发你。"});
+    }
+    if url.is_empty() {
+        return json!({"ok": false, "message": "改存图失败：这条没有链接"});
+    }
+    let j = link::start(ctx, &url, "存图", true);
+    let err = py::s_of(j.get("error"));
+    if !err.is_empty() {
+        return json!({"ok": false, "message": format!("改存图失败：{err}")});
+    }
+    json!({"ok": true,
+          "job": {"id": j.get("id").cloned().unwrap_or(json!("")), "kind": "link"},
+          "message": "好，按图集存，抓完发你。"})
 }
 
 pub fn start_classify(ctx: &Arc<Ctx>, rel: &str) -> Value {

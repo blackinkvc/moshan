@@ -212,7 +212,9 @@ fn do_job(ctx: Arc<Ctx>, jid: String, text: String, hint: String, push: bool) {
     let data = parse_array(&out);
     if data.is_empty() {
         let detail = {
-            let f = py::first_line(&err);
+            // cuntu 崩了时 stderr 首行是 "Traceback (most recent call last):"，
+            // 要发回微信的是最后那行真正的异常，不是这句壳（2026-12-15）。
+            let f = py::stderr_brief(&err);
             if f.is_empty() { "cuntu 没有返回结果".to_string() } else { f }
         };
         store.set(
@@ -392,7 +394,7 @@ fn fetch_article(ctx: &Ctx, url: &str) -> Value {
     };
     let out = out.trim().to_string();
     let Some(i) = out.find('{') else {
-        let f = py::first_line(&err);
+        let f = py::stderr_brief(&err);
         return json!({"ok": false, "error": if f.is_empty() { "没有返回结果".to_string() } else { f }});
     };
     match serde_json::from_str::<Value>(&out[i..]) {
@@ -713,6 +715,102 @@ fn promote(ctx: &Ctx, jid: &str, url: &str, dir_name: &str, platform: &str, why:
         ],
         jobs::LINK_TERMINAL,
     );
+}
+
+/// `LinkBox._stub_job`：挂起记录补一条占位任务（服务重启过，内存里的任务早没了）。
+fn stub_job(jid: &str, e: &Value) -> String {
+    let jid = if jid.is_empty() { py::rand_hex(12) } else { jid.to_string() };
+    let url = py::s_of(e.get("url"));
+    let mut job = Map::new();
+    job.insert("id".into(), json!(jid));
+    job.insert("state".into(), json!("ask"));
+    job.insert("platform".into(), json!(py::s_of(e.get("platform"))));
+    job.insert("dir_name".into(), json!(py::s_of(e.get("dir_name"))));
+    job.insert("dir".into(), json!(""));
+    job.insert("images".into(), json!(py::i64_of(e.get("n_img"))));
+    job.insert("bytes".into(), json!(0));
+    job.insert("size".into(), json!(""));
+    job.insert("message".into(), json!(""));
+    job.insert("text".into(), json!(url));
+    job.insert("started".into(), json!(now_f()));
+    job.insert("hint".into(), json!(""));
+    job.insert("url".into(), json!(url));
+    job.insert("url_key".into(), json!(""));
+    job.insert("finished".into(), json!(0.0));
+    job.insert("routed".into(), json!(""));
+    job.insert("title".into(), json!(py::s_of(e.get("title"))));
+    job.insert("text_len".into(), json!(py::i64_of(e.get("text_len"))));
+    jobs::links().insert(&jid, job);
+    jid
+}
+
+/// `LinkBox.resolve`：挂起单答了「图集」/「文章」之后收尾。
+///
+/// 图集那条其实早就落盘了（挂起时只是没定归属），「存图」只把任务标成完成；
+/// 「文章」用已经抓到手的图和正文就地转存（`promote`），不再请求一次网页。
+/// 返回 `{"ok", "message"}`；调用方（pending::dispatch）把 `message` 发回聊天窗。
+pub fn resolve_pending(ctx: &Ctx, e: &Value, mode: &str) -> Value {
+    let jid0 = py::s_of(e.get("job"));
+    let store = jobs::links();
+    let jid = if !jid0.is_empty() && store.get(&jid0).is_some() {
+        jid0
+    } else {
+        stub_job(&jid0, e)
+    };
+    let job = store.get(&jid).unwrap_or_default();
+    let dir_name = {
+        let a = py::s_of(job.get("dir_name"));
+        if a.is_empty() { py::s_of(e.get("dir_name")) } else { a }
+    };
+    if dir_name.is_empty() || !archive_root(ctx).join(&dir_name).exists() {
+        store.set(
+            &jid,
+            &[
+                ("state", json!("error")),
+                ("ambiguous", json!(false)),
+                ("pid", json!("")),
+                ("message", json!("这条的图集目录不见了（可能被清理过）")),
+            ],
+            jobs::LINK_TERMINAL,
+        );
+        return json!({"ok": false, "job": store.get(&jid),
+                      "message": "这条的图集目录不见了，只能按原链接重存一次"});
+    }
+    if mode == "gallery" {
+        let n = {
+            let a = py::i64_of(job.get("images"));
+            if a == 0 { py::i64_of(e.get("n_img")) } else { a }
+        };
+        store.set(
+            &jid,
+            &[
+                ("state", json!("done")),
+                ("routed", json!("gallery")),
+                ("ambiguous", json!(false)),
+                ("pid", json!("")),
+                ("message", json!(format!("{n} 张已存入 {dir_name}"))),
+            ],
+            jobs::LINK_TERMINAL,
+        );
+        return json!({"ok": true, "job": store.get(&jid),
+                      "message": format!("已按图集存好《{dir_name}》，{n} 张图。")});
+    }
+    let url = {
+        let a = py::s_of(job.get("url"));
+        if a.is_empty() { py::s_of(e.get("url")) } else { a }
+    };
+    let platform = {
+        let a = py::s_of(job.get("platform"));
+        if a.is_empty() { py::s_of(e.get("platform")) } else { a }
+    };
+    promote(ctx, &jid, &url, &dir_name, &platform, "你说的");
+    let snap = store.get(&jid).unwrap_or_default();
+    let done = py::s_of(snap.get("state")) == "done";
+    let mut msg = py::s_of(snap.get("message"));
+    if msg.trim().is_empty() {
+        msg = "已转存".to_string();
+    }
+    json!({"ok": done, "job": snap, "message": msg})
 }
 
 /// `LinkBox.start`：返回任务快照（或 `{"error": ...}`）。
