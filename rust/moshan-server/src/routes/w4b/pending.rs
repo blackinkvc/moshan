@@ -14,7 +14,7 @@ use crate::paths::Ctx;
 use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const MAX_AGE: f64 = 7.0 * 86400.0;
 const SHORT_AGE: f64 = 6.0 * 3600.0;
@@ -414,7 +414,7 @@ fn mode_word(mode: &str) -> &'static str {
 }
 
 /// 用户回了一句话：认出来就处理，认不出来就老实说没认出。
-pub fn answer(ctx: &Ctx, text: &str, by: &str) -> Value {
+pub fn answer(ctx: &Arc<Ctx>, text: &str, by: &str) -> Value {
     let (mode, scope) = parse_answer(text);
     if mode.is_empty() {
         return json!({"matched": false, "reason": "not_an_answer"});
@@ -466,7 +466,7 @@ pub fn answer(ctx: &Ctx, text: &str, by: &str) -> Value {
 }
 
 /// 点名处理某一条（手机页上点按钮走这里）。
-pub fn resolve(ctx: &Ctx, pid: &str, mode: &str, by: &str) -> Value {
+pub fn resolve(ctx: &Arc<Ctx>, pid: &str, mode: &str, by: &str) -> Value {
     if !["gallery", "article", "drop"].contains(&mode) {
         return json!({"ok": false, "error": "mode 只能是 gallery / article / drop"});
     }
@@ -487,7 +487,7 @@ pub fn resolve(ctx: &Ctx, pid: &str, mode: &str, by: &str) -> Value {
     })
 }
 
-fn dispatch(ctx: &Ctx, e: &Value, mode: &str, by: &str) {
+fn dispatch(ctx: &Arc<Ctx>, e: &Value, mode: &str, by: &str) {
     // 先标一下「已经在办了」：处理要几秒，这期间别让同一个问题再被问/再被答
     let pid = s_or(get(e, "id"));
     {
@@ -502,12 +502,22 @@ fn dispatch(ctx: &Ctx, e: &Value, mode: &str, by: &str) {
         }
         save(ctx, &items);
     }
-    // Python 这里是后台线程 + linkbox/articlebox 的处理函数；Rust 侧没有那两个盒子，
-    // drop 直接落定，另外两种如实记成失败（不假装存成功）。
+    // drop 直接落定；gallery/article 交给链接/文章任务各自的收尾函数落库
+    // （`pending.set_resolvers` 的 Rust 版：按挂起单的 kind 分派）。
     let res = if mode == "drop" {
         json!({"ok": true, "message": "这条不存了（已经落盘的留在原处）"})
     } else {
-        json!({"ok": false, "message": "处理失败：Rust 侧未接入 linkbox/articlebox"})
+        #[cfg(feature = "lane_w4c")]
+        match s_or(get(e, "kind")).as_str() {
+            "link" => crate::routes::w4c::link::resolve_pending(ctx, e, mode),
+            "article" => crate::routes::w4c::article::resolve_pending(ctx, e, mode),
+            _ => json!({"ok": false, "message": "没有对应的处理函数"}),
+        }
+        #[cfg(not(feature = "lane_w4c"))]
+        {
+            let _ = (ctx, mode);
+            json!({"ok": false, "message": "处理失败：Rust 侧未接入 linkbox/articlebox"})
+        }
     };
     close(ctx, &pid, mode, by, &res);
 

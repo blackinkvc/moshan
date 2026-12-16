@@ -162,6 +162,31 @@ pub fn first_line(s: &str) -> String {
     t.split('\n').next().unwrap_or("").trim().to_string()
 }
 
+/// 子进程失败时能发给人看的那一句。
+///
+/// Python 崩溃时 stderr 首行永远是 `Traceback (most recent call last):`，
+/// 直接拿它发给微信等于「出错了，但没说错在哪」（2026-12-15 实测：公众号
+/// 风控连不上，用户收到两遍这句空话）。真正的异常在最后一行，这里跳过
+/// traceback 的壳、栈帧行与解释器附加说明，取最后一条像样的行。
+pub fn stderr_brief(s: &str) -> String {
+    let mut best = String::new();
+    for raw in s.lines() {
+        let l = raw.trim();
+        if l.is_empty()
+            || l.starts_with("Traceback (most recent call last)")
+            || l.starts_with("File \"")
+            || l.starts_with('^')
+            || l.starts_with('~')
+            || l.starts_with("During handling of the above exception")
+            || l.starts_with("The above exception was the direct cause")
+        {
+            continue;
+        }
+        best = l.to_string();
+    }
+    best
+}
+
 /// `str(x)[:n]`：按字符截断（Rust 的切片是字节，直接切会 panic）。
 pub fn trunc(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
