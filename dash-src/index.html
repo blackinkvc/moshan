@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-16c">
+<meta name="moshan-page" content="2026-12-17a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -831,6 +831,18 @@
       </span>
     </div>
     <div class="mn-body" id="mnBody"><div class="mn-empty">读取中…</div></div>
+  </section>
+
+  <!-- 中台使用（2026-12-17）：开始用中台是什么时候、用了多久、断了多久，分设备一行一台。
+       数据 /api/uptime —— 把 16-虫巢思维/history 的永久归档与 fleet.db 近 7 天快照并起来，
+       相邻快照间隔超过 2 分钟记一次断开（口径写在卡底）。不依赖 /api/dash，单独拉。 -->
+  <section class="card" data-card="uptime" data-title="中台使用" data-w="3" data-h="6">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+      中台使用
+      <span class="r"><span id="usStat">—</span></span>
+    </div>
+    <div class="us-body" id="usBody"><div class="us-empty">读取中…</div></div>
   </section>
   </div>
 
@@ -1729,6 +1741,7 @@
 //@js:js/15-entries.js
 //@js:js/16-modals.js
 //@js:js/17-pages.js
+//@js:js/19-uptime.js
 </script>
 <!-- 时间窗菜单：挂 body，fixed 按视口定位（卡片上的 rise 动画会把它算成本地包含块） -->
 <div id="pzPop" role="dialog" aria-label="选统计窗口"></div>

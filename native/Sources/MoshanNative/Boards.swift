@@ -58,7 +58,7 @@ enum CardRows {
         // pocketwork 7 格：四排筛选 + 按天分组（两三组头）+ 六行，6 格塞不下 ——
         // 少一格 NSStackView 不会滚动，而是把最后一组头压扁成 0 高（2026-12-04 实测）。
         "pocketwork": 7, "hostwork": 7, "flowlog": 7,
-        "moon": 6, "brief": 6, "aiplan": 8,
+        "moon": 6, "uptime": 6, "brief": 6, "aiplan": 8,
         "transfer": 6, "todo": 4, "event": 4, "diary": 4,
         "ledger": 5, "memo": 5, "collect": 6, "read": 5,
         "ops": 8, "svcgrid": 5, "trends": 5, "media": 4,
@@ -165,6 +165,18 @@ final class BoardStore {
             if (saved.v ?? 1) < 14 {
                 for i in boards.indices { boards[i].sizes?["hwproc"] = nil }
             }
+            // v14 → v15：新增「中台使用」卡（2026-12-17），补到月相后面；
+            // 新卡没有存档高度，一并清掉（防止用户旧存档里恰有同名尺寸）。
+            if (saved.v ?? 1) < 15 {
+                for i in boards.indices {
+                    boards[i].sizes?["uptime"] = nil
+                    var cards = boards[i].cards
+                    guard !cards.contains("uptime") else { continue }
+                    let at = cards.firstIndex(of: "moon").map { $0 + 1 } ?? min(2, cards.count)
+                    cards.insert("uptime", at: min(at, cards.count))
+                    boards[i].cards = cards
+                }
+            }
         }
         if boards.isEmpty {
             boards = [Board(id: "b1", name: "工作台", cards: CardCatalog.defaultBoardCards)]
@@ -221,7 +233,7 @@ final class BoardStore {
     /// `notify: false` = 只落盘、不重画。改高度时用得上：
     /// 一旦触发 onChange，BoardArea 会把卡片整个重建，正在跑的高度动画就被换掉了（看着像直接跳）。
     private func save(notify: Bool = true) {
-        let payload = Saved(boards: boards, active: active, v: 14)
+        let payload = Saved(boards: boards, active: active, v: 15)
         if let data = try? JSONEncoder().encode(payload) {
             UserDefaults.standard.set(data, forKey: Self.key)
         }

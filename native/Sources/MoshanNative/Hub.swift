@@ -36,6 +36,9 @@ final class Hub {
     private(set) var flow: FlowPayload?
     private(set) var overview: OverviewPayload?
     private(set) var notesRaw: [String: Any] = [:]
+    /// `/api/uptime`：中台使用时长（按设备）。服务端扫归档 + 快照后缓存 5 分钟，
+    /// 这一路跟着 60 秒轮询一起拉，几十毫秒。
+    private(set) var uptimeRaw: [String: Any] = [:]
     private(set) var ledger: LedgerPayload?
     private(set) var brief: BriefPayload?
     private(set) var plan: PlanPayload?
@@ -154,9 +157,12 @@ final class Hub {
         // 这一路是读 jsonl 尾巴，几十毫秒，跟上面几路并着拉。
         async let tf: TransferPayload? = load("/api/transfer", TransferPayload.self,
                                               query: ["limit": "60"])
+        // 中台使用时长：冷启动服务端要扫 16-虫巢思维/history 归档（~0.2s），
+        // 跟上面几路并着拉，不挡界面；服务端缓存 5 分钟，平时是毫秒级。
+        async let up: Data? = loadRaw("/api/uptime")
 
-        let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV, tfV) =
-            await (d, a, f, n, l, b, pl, tf)
+        let (dashV, appsV, flowV, notesD, ledgerV, briefV, planV, tfV, upD) =
+            await (d, a, f, n, l, b, pl, tf, up)
 
         if let dashV {
             dashRaw = (try? JSONSerialization.jsonObject(with: dashV)) as? [String: Any] ?? [:]
@@ -166,6 +172,10 @@ final class Hub {
         }
         if let ledgerV { ledger = ledgerV }
         if let tfV { transfer = tfV }
+        if let upD,
+           let upObj = try? JSONSerialization.jsonObject(with: upD) as? [String: Any] {
+            uptimeRaw = upObj
+        }
         if let briefV { adoptBrief(briefV) }
         if let planV { adoptPlan(planV) }
         if let appsV {

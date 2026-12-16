@@ -766,7 +766,7 @@ struct PlanPayload: Decodable {
 enum CardCatalog {
     /// 网页版默认首页的卡片顺序（DEFAULT_COLS 摊平），Swift 版第一块板照它建。
     static let defaultBoardCards = [
-        "pocketwork", "hostwork", "moon", "brief", "aiplan", "flowlog",
+        "pocketwork", "hostwork", "moon", "uptime", "brief", "aiplan", "flowlog",
         "transfer", "todo", "event", "diary", "ledger",
         "memo", "collect", "read",
         "ops", "svcgrid", "trends", "media", "llmcost", "apps"
@@ -778,6 +778,7 @@ enum CardCatalog {
         // 2026-12-02 第二批：板上这一屏不该再有「还在网页版里跑」
         "pocketwork", "transfer", "read", "ops", "trends", "media",
         "llmcost", "apps", "memo", "diary", "ledger", "moon",
+        "uptime",
         "brief", "aiplan",
         // 2026-12-02 第三批：巡检页 / Agent 监控页的那批卡（用户报「很多卡片丢了」）
         "hwkpi", "mspec", "diskbrowse", "inspLog", "sysmap", "fdocs", "storm",
@@ -806,6 +807,7 @@ enum CardCatalog {
         "llmcost": "Token 价格追踪",
         "apps": "外部插件",
         "moon": "月相",
+        "uptime": "中台使用",
         "brief": "每日简报",
         "aiplan": "AI 工作计划",
         // 巡检页
@@ -845,7 +847,7 @@ enum CardCatalog {
         "trends": "chart.line.uptrend.xyaxis", "media": "film", "llmcost": "tag",
         "apps": "square.grid.2x2", "flowlog": "list.bullet.rectangle",
         "hostwork": "cpu", "pocketwork": "shippingbox", "transfer": "arrow.left.arrow.right",
-        "moon": "moon.stars", "brief": "text.redaction", "aiplan": "target",
+        "moon": "moon.stars", "uptime": "clock", "brief": "text.redaction", "aiplan": "target",
         "hwkpi": "desktopcomputer", "mspec": "cpu", "diskbrowse": "internaldrive",
         "inspLog": "doc.text.magnifyingglass", "sysmap": "map", "fdocs": "book",
         "storm": "shield.lefthalf.filled", "hwproc": "chart.bar",

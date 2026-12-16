@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-16c">
+<meta name="moshan-page" content="2026-12-17a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -5581,6 +5581,47 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
   .lc-kpi{grid-template-columns:repeat(2,1fr)}
   .lc-row{grid-template-columns:52px 56px 1fr 46px;gap:6px}
 }
+
+/* ---- 中台使用（2026-12-17）----
+   四格 KPI（开始 / 已用 / 在线 / 断开，后两格按中台宿主机算）+ 每台设备一行。
+   用既有 token：在线点 --ok、离线点 --tx3、断开那一列不用 --bad —— 机器关机是常态，
+   染红看着像故障。 */
+.us-body{padding:12px 15px 10px}
+/* 2×2 而不是 1×4：时长带「天/时」两个单位，一格要 ~110px，半宽卡里 4 列必截字（2026-12-17 实测） */
+.us-kpi{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:0 2px 10px}
+.us-k{background:var(--card2);border:1px solid var(--line2);border-radius:var(--r-sm);
+  padding:8px 10px;min-width:0}
+.us-k b{display:block;font:600 16.5px/1.15 ui-monospace,SFMono-Regular,Menlo,monospace;
+  letter-spacing:-.02em;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.us-k b.date{font-size:14px;letter-spacing:-.03em;line-height:1.35}
+.us-k span{display:block;font-size:10.5px;color:var(--tx3);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.us-k.on b{color:var(--ok)}
+.us-k.off b{color:var(--warn)}
+
+.us-head,.us-row{display:grid;grid-template-columns:minmax(0,1.3fr) 86px 76px 76px;
+  gap:8px;align-items:center}
+.us-head{font-size:10px;color:var(--tx3);padding:0 2px 4px;border-bottom:1px solid var(--line2)}
+.us-head span:nth-child(n+2){text-align:right}
+.us-row{padding:6px 2px;border-bottom:1px solid var(--line2);font-size:11.5px}
+.us-row:last-of-type{border-bottom:0}
+.us-nm{display:flex;align-items:center;gap:6px;min-width:0}
+.us-dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto;background:var(--line)}
+.us-dot.on{background:var(--ok);box-shadow:0 0 0 2px var(--ok-soft)}
+.us-dot.off{background:var(--tx3);opacity:.55}
+.us-nm b{font-weight:600;color:var(--tx);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.us-nm em{font-style:normal;font-size:9.5px;color:var(--tx3);background:var(--chip);
+  border-radius:4px;padding:1px 4px;flex:0 0 auto}
+.us-t,.us-on,.us-off{font:400 10.5px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;
+  white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.us-t{color:var(--tx3)}
+.us-on{color:var(--ok)}
+.us-off{color:var(--tx2)}
+.us-empty{font-size:11.5px;color:var(--tx3);padding:10px 2px;line-height:1.5}
+.us-foot{font-size:10px;color:var(--tx3);padding:6px 2px 0;line-height:1.5}
+@container (max-width:460px){
+  .us-head,.us-row{grid-template-columns:minmax(0,1fr) 76px 64px 64px;gap:6px}
+}
 </style>
 
 
@@ -6378,6 +6419,18 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
       </span>
     </div>
     <div class="mn-body" id="mnBody"><div class="mn-empty">读取中…</div></div>
+  </section>
+
+  <!-- 中台使用（2026-12-17）：开始用中台是什么时候、用了多久、断了多久，分设备一行一台。
+       数据 /api/uptime —— 把 16-虫巢思维/history 的永久归档与 fleet.db 近 7 天快照并起来，
+       相邻快照间隔超过 2 分钟记一次断开（口径写在卡底）。不依赖 /api/dash，单独拉。 -->
+  <section class="card" data-card="uptime" data-title="中台使用" data-w="3" data-h="6">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></span>
+      中台使用
+      <span class="r"><span id="usStat">—</span></span>
+    </div>
+    <div class="us-body" id="usBody"><div class="us-empty">读取中…</div></div>
   </section>
   </div>
 
@@ -7434,6 +7487,8 @@ async function loadAll(manual) {
     // 节奏五张卡（月相 / 时间投入 / 活跃时段 / 知识地层 / 知识指数）吃的另一份账：
     // 自己带 3 分钟节流，1 分钟轮询进来基本不会重复算。
     loadPulse();
+    // 中台使用（分设备首末时刻 / 在线 / 断开）：前端 2 分钟节流，服务端缓存 5 分钟
+    loadUptime();
     // 首屏占位退场：拿到第一份数据就不再闪流光条（失败时也退，别让整页一直灰着）
     document.body.classList.remove('booting');
   } catch (e) {
@@ -19134,7 +19189,7 @@ const SZ_DEF = {
   // 磁盘文件（2026-11-24）：三层 tab + 一列行，8 行够看到主要内容。
   sysmap: [3, 6], inspLog: [3, 6], diskbrowse: [3, 8], storm: [3, 5],  // 节奏卡组（2026-11-22）：applyLayout() 对每张卡都写 defSize，不登记在这儿
   // 就等于 data-h 白写 —— 一律被 [3,5] 顶掉。
-  moon: [3, 5], hwtime: [3, 5], hwhour: [3, 5], hwstrat: [3, 5], hwindex: [3, 5],
+  moon: [3, 5], uptime: [3, 6], hwtime: [3, 5], hwhour: [3, 5], hwstrat: [3, 5], hwindex: [3, 5],
   // 提示词（2026-11-25）：三格 KPI + 一条按天柱，5 行够。
   hwprm: [3, 5],
   // 母任务（2026-11-25）：视角条 + 十几行，挑到首页时给 8 行。
@@ -23304,6 +23359,104 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('beforeunload', e => {
   if (dirty) { e.preventDefault(); e.returnValue = ''; }
 });
+/* ---- 中台使用（2026-12-17）----
+   数据：/api/uptime（服务端把 16-虫巢思维/history 永久归档 + fleet.db 近 7 天快照并起来，
+   相邻快照间隔 > 2 分钟记一次断开；扫完缓存 5 分钟）。
+   卡面：四格 KPI（开始 / 用了 / 在线 / 断开，后两格按中台宿主机算）+ 每台设备一行。
+   口径里的「开始」= 该设备第一条实测快照（win798 这种只登记过、没上报过快照的给 —）。
+   刷新：loadAll 每 60 秒叫一次，这里自己压 2 分钟（这份账本来就按小时才算得动）。 */
+const UPTIME = { data: null, at: 0, loading: false, queued: false, err: '' };
+
+async function loadUptime() {
+  if (UPTIME.loading) { UPTIME.queued = true; return; }
+  if (UPTIME.data && Date.now() - UPTIME.at < 120000) { renderUptime(); return; }
+  UPTIME.loading = true;
+  try {
+    const d = await api('/api/uptime', { timeout: 30000 });
+    if (!d || d.ok === false) throw new Error((d && d.error) || '接口报错');
+    UPTIME.data = d;
+    UPTIME.err = '';
+  } catch (e) {
+    UPTIME.err = (e && e.message) || '读取失败';
+  }
+  UPTIME.loading = false;
+  UPTIME.at = Date.now();
+  renderUptime();
+  if (UPTIME.queued) { UPTIME.queued = false; loadUptime(); }
+}
+
+function renderUptime() {
+  const box = $('usBody'), stat = $('usStat');
+  if (!box) return;
+  const D = UPTIME.data;
+  if (!D) {
+    if (stat) stat.textContent = '—';
+    setHTML(box, '<div class="us-empty">' + esc(UPTIME.err ? '读取失败：' + UPTIME.err : '读取中…') + '</div>');
+    return;
+  }
+  const host = D.host || null;
+  const devs = Array.isArray(D.devices) ? D.devices : [];
+  if (!devs.length) {
+    if (stat) stat.textContent = '—';
+    setHTML(box, '<div class="us-empty">还没有任何设备上报过快照（虫巢 agent 报一次才会有账）</div>');
+    return;
+  }
+  const dur = (s) => (s == null ? '—' : lcDur(s));
+  const hhmm = (t) => String(t || '').slice(5, 16);     // "YYYY-MM-DD HH:MM:SS" → "MM-DD HH:MM"
+
+  // 开始使用：第一台设备的第一条快照
+  const start = String(D.start || '');                  // "YYYY-MM-DD HH:MM:SS"
+  const sDay = start.slice(0, 10) || '—';
+  const sTime = start.slice(11, 16);
+  const firstDev = devs.find(x => x.first === start) || devs[0];
+
+  if (stat) stat.textContent = host
+    ? (host.online ? '本机在线' : '本机离线 ' + lcDur(host.off_secs))
+    : '—';
+
+  const kpi = [];
+  kpi.push('<div class="us-k"><b class="date">' + esc(sDay) + '</b>'
+    + '<span title="' + esc(start + ' · 第一台：' + ((firstDev && firstDev.name) || '')) + '">'
+    + esc((sTime ? sTime + ' 起' : '开始使用') + ' · ' + ((firstDev && firstDev.name) || '') + ' 最早')
+    + '</span></div>');
+  kpi.push('<div class="us-k"><b>' + esc(dur(D.elapsed_secs)) + '</b>'
+    + '<span>已用 · 从第一台接入到现在</span></div>');
+  if (host && host.online_secs != null) {
+    kpi.push('<div class="us-k on"><b>' + esc(dur(host.online_secs)) + '</b>'
+      + '<span title="中台装在 ' + esc(host.name || '') + ' 上 · 累计在线">'
+      + '在线 · ' + esc(host.name || '本机') + ' 累计</span></div>');
+    kpi.push('<div class="us-k off"><b>' + esc(dur(host.offline_secs)) + '</b>'
+      + '<span title="断开 ' + esc(host.outages) + ' 次 · 最长 ' + esc(dur(host.longest_secs)) + '">'
+      + '断开 · ' + esc(host.outages || 0) + ' 次，最长 ' + esc(dur(host.longest_secs)) + '</span></div>');
+  } else {
+    kpi.push('<div class="us-k"><b>—</b><span>在线 · 宿主还没快照</span></div>');
+    kpi.push('<div class="us-k"><b>—</b><span>断开 · 宿主还没快照</span></div>');
+  }
+
+  const rows = devs.map(d => {
+    const has = d.samples > 0 && d.online_secs != null;
+    const dot = has ? (d.online ? 'on' : 'off') : 'off';
+    const tip = has
+      ? '开始 ' + d.first + ' · 最后在线 ' + d.last + ' · 采样 ' + d.samples + ' 条'
+        + ' · 断开 ' + (d.outages || 0) + ' 次（最长 ' + dur(d.longest_secs) + '）'
+        + (d.online ? ' · 现在在线' : ' · 已离线 ' + lcDur(d.off_secs))
+      : '登记过、从未上报过快照（' + (d.first || '未知时间') + ' 接入）';
+    return '<div class="us-row" title="' + esc(tip) + '">'
+      + '<span class="us-nm"><i class="us-dot ' + dot + '"></i><b>' + esc(d.name || d.id) + '</b>'
+      + (d.self ? '<em>本机</em>' : '') + '</span>'
+      + '<span class="us-t">' + esc(hhmm(d.first) || '—') + '</span>'
+      + '<span class="us-on">' + esc(has ? dur(d.online_secs) : '—') + '</span>'
+      + '<span class="us-off">' + esc(has ? dur(d.offline_secs) : '—') + '</span>'
+      + '</div>';
+  }).join('');
+
+  setHTML(box,
+    '<div class="us-kpi">' + kpi.join('') + '</div>'
+    + '<div class="us-head"><span>设备</span><span>开始</span><span>用了</span><span>断了</span></div>'
+    + rows
+    + '<div class="us-foot">口径：相邻快照间隔 &gt; ' + Math.round((D.gap_secs || 120) / 60)
+    + ' 分钟记一次断开 · 源 16-虫巢思维/history 与 fleet.db · 每 2 分钟刷新</div>');
+}
 </script>
 <!-- 时间窗菜单：挂 body，fixed 按视口定位（卡片上的 rise 动画会把它算成本地包含块） -->
 <div id="pzPop" role="dialog" aria-label="选统计窗口"></div>
