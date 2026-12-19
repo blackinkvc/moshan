@@ -496,7 +496,9 @@ fn build_app(ctx: Arc<paths::Ctx>) -> Router {
         .route("/api/ledger/update", post(routes::w4::update))
         .route("/api/ledger/remove", post(routes::w4::remove))
         // ---- 墨录：记账 + 笔记。整页 /molu/，接口 /molu/api/*
-        .merge(routes::molu::router());
+        .merge(routes::molu::router())
+        // ---- 口袋 AI：对话 / 上网（走虫巢转发到 EVO 的无审查模型）
+        .merge(routes::ai::router());
 
     // ---- 泳道：分批施工时各开一个特性，单独编译单独对拍。
     //      全部迁完后把这些 cfg 拆掉、直接 merge 即可。
