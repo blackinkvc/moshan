@@ -1891,20 +1891,31 @@ function paintAiMode(){
   const ta=$('#aiIn');
   if(ta) ta.placeholder=(aiMode==='web')?'问一个需要查最新资料的问题…':'问点什么…';
 }
-async function aiRefreshStatus(){
+async function aiRefreshStatus(quiet){
   const el=$('#aiState'); if(!el) return;
-  el.textContent='正在看 EVO 在不在线…';
+  if(!quiet) el.textContent='正在看 EVO 在不在线…';
   try{
     const s=await api('/api/ai/status');
     if(!s.nest_ok) el.innerHTML='<span class="bad">'+esc(s.note||'连不上虫巢服务')+'</span>';
     else if(!s.online) el.innerHTML='<span class="bad">'+esc(s.note||(s.device_name+' 不在线'))+'</span>';
     else el.textContent='● '+s.device_name+' 在线 · '+s.label;
   }catch(e){
-    el.innerHTML='<span class="bad">读不到 AI 状态：'+esc((e&&e.message)||e)+'</span>';
+    if(!quiet) el.innerHTML='<span class="bad">读不到 AI 状态：'+esc((e&&e.message)||e)+'</span>';
   }
 }
+let aiStatusTimer=null;
 function initAi(){
   aiLoad(); paintAiMode(); renderAi(); aiRefreshStatus();
+  if(!aiStatusTimer){
+    aiStatusTimer=setInterval(function(){
+      const v=$('#v-ai');
+      if(v && v.classList.contains('active') && document.visibilityState==='visible') aiRefreshStatus(true);
+    }, 20000);
+    document.addEventListener('visibilitychange', function(){
+      const v=$('#v-ai');
+      if(document.visibilityState==='visible' && v && v.classList.contains('active')) aiRefreshStatus(true);
+    });
+  }
 }
 async function aiSend(){
   if(aiBusy) return;
