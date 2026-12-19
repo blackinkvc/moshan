@@ -240,6 +240,32 @@ textarea{flex:1;resize:none;border:1px solid var(--line);background:var(--card);
 textarea:focus{border-color:var(--accent)}
 .send{background:var(--accent);color:#fff;padding:0 17px;height:42px;font-weight:500;border-radius:11px}
 
+/* ---------- 2026-12-20 口袋 AI（对话 / 上网） ---------- */
+#v-ai .ai-top{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:10px 12px 0}
+#v-ai .ai-top .seg{margin-top:0}
+#v-ai .ai-top .mini2{margin-left:auto;font-size:12px;font-weight:400;color:var(--accent);
+  background:var(--accent-soft);padding:5px 11px;border-radius:9px}
+#aiState{flex:0 0 auto;font-size:12px;color:var(--muted);padding:6px 14px 4px;line-height:1.5}
+#aiState .bad{color:var(--warn)}
+#aiList{flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px 14px 4px;
+  -webkit-overflow-scrolling:touch;display:flex;flex-direction:column}
+#v-ai .bubble{flex:0 0 auto}
+#v-ai .bubble.bot{align-self:flex-start}
+#v-ai .bubble.me{align-self:flex-end}
+#v-ai .bubble.bot a{color:var(--accent)}
+#v-ai .bubble code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;
+  background:rgba(127,127,127,.16);padding:1px 4px;border-radius:4px}
+#v-ai .bubble pre{margin:6px 0 0;padding:8px 10px;border-radius:8px;
+  background:rgba(127,127,127,.14);overflow-x:auto;font-size:12.5px;line-height:1.5;white-space:pre}
+#v-ai .bubble pre code{background:none;padding:0;font-size:12.5px}
+#v-ai .bubble .ai-note{margin-top:6px;font-size:11.5px;color:var(--warn)}
+#v-ai .ai-src{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+#v-ai .ai-src a{font-size:11.5px;color:var(--accent);text-decoration:none;
+  background:var(--accent-soft);border-radius:7px;padding:3px 8px;max-width:100%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#v-ai .ai-wait{font-size:12.5px;color:var(--muted);padding:2px 2px 8px}
+#v-ai .ai-empty{margin:auto;text-align:center;color:var(--muted);font-size:13px;line-height:1.9;padding:20px}
+
 nav{flex:0 0 auto;display:flex;border-top:1px solid var(--line);background:var(--bg);
   padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;padding:8px 0 7px;font-size:11px;color:var(--muted);
@@ -399,6 +425,23 @@ body.subpage nav{display:none}
     </div>
   </section>
 
+  <!-- ②b AI：对话 / 上网（走中台 /api/ai/* → 虫巢 → EVO 无审查模型） -->
+  <section class="view" id="v-ai">
+    <div class="ai-top">
+      <div class="seg" id="aiSeg">
+        <span class="sg on" data-mode="chat">对话</span>
+        <span class="sg" data-mode="web">上网</span>
+      </div>
+      <button class="mini2" id="aiClear">清空</button>
+    </div>
+    <div id="aiState">正在看 EVO 在不在线…</div>
+    <div id="aiList"></div>
+    <div class="composer">
+      <textarea id="aiIn" rows="1" placeholder="问点什么…" autocomplete="off"></textarea>
+      <button class="send" id="aiSend">发送</button>
+    </div>
+  </section>
+
   <!-- ③ 二级页：存图归整（从「更多」进，底栏隐藏） -->
   <section class="view" id="v-tidy">
     <div class="tidy-head">
@@ -425,13 +468,13 @@ body.subpage nav{display:none}
     <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10.5h18"/><circle cx="17" cy="15" r="1.2"/></svg>
     <span>记账</span>
   </button>
-  <button data-app="molu-clip">
+  <button data-app="save">
     <svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h5"/></svg>
     <span>摘录</span>
   </button>
-  <button data-app="save">
-    <svg viewBox="0 0 24 24"><path d="M12 3v11m0 0l-4-4m4 4l4-4"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-    <span>存</span>
+  <button data-app="ai">
+    <svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.7 7.1L4 20l.9-4.9A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14h4"/></svg>
+    <span>AI</span>
   </button>
   <button data-app="nest">
     <svg viewBox="0 0 24 24"><path d="M12 3l7.5 4.3v8.6L12 20.2 4.5 15.9V7.3z"/><path d="M12 8.6l3.4 2v3.9L12 16.5l-3.4-2v-3.9z"/></svg>
@@ -1510,7 +1553,7 @@ function renderNav(){
 function openApp(id){
   const a=APPS.find(x=>x.id===id)
        || {id:id, name:(document.querySelector('[data-app="'+id+'"] span')||{}).textContent||id,
-           url:{save:'/', nest:'/px/nest/fleet'}[id]||'/molu/', shell:id==='save'?'native':'frame'};
+           url:{save:'/', nest:'/px/nest/fleet'}[id]||'/molu/', shell:(id==='save'||id==='ai')?'native':'frame'};
   curApp=id;
   document.body.classList.remove('subpage');
   $('#btnBack').hidden=true;
@@ -1518,7 +1561,8 @@ function openApp(id){
   document.querySelectorAll('#tabbar button').forEach(b=>b.classList.toggle('on',b.dataset.app===id));
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
 
-  if((a.shell||'frame')==='native'){       // 存：上传/链接/阅读库都在本页，没必要套 iframe
+  if((a.shell||'frame')==='native'){       // 摘录（原「存」）与 AI 都在本页，没必要套 iframe
+    if(id==='ai'){ $('#v-ai').classList.add('active'); initAi(); return; }
     $('#v-save').classList.add('active');
     loadReadTopics(); loadReadList();
     return;
@@ -1793,6 +1837,120 @@ function blockPanel(){
   return true;
 }
 
+/* ---------------- AI：对话 / 上网（POST /api/ai/chat → 虫巢 → EVO 无审查模型） ---------------- */
+let aiMode='chat', aiMsgs=[], aiBusy=false, aiErr='';
+const AI_KEY='pocket_ai_msgs';
+function aiLoad(){
+  try{
+    const a=JSON.parse(localStorage.getItem(AI_KEY)||'[]');
+    if(Array.isArray(a)) aiMsgs=a.slice(-24);
+  }catch(e){}
+}
+function aiSave(){
+  try{ localStorage.setItem(AI_KEY, JSON.stringify(aiMsgs.slice(-24))); }catch(e){}
+}
+function aiFmt(s){
+  let t=esc(s);
+  t=t.replace(/```[^\n]*\n([\s\S]*?)```/g,function(m,c){
+    return '<pre><code>'+c.replace(/\n$/,'')+'</code></pre>';
+  });
+  t=t.replace(/`([^`\n]+)`/g,'<code>$1</code>');
+  t=t.replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
+  t=t.replace(/https?:\/\/[^\s<>"']+/g,function(u){
+    return '<a href="'+u+'" target="_blank" rel="noopener noreferrer">'+u+'</a>';
+  });
+  return t;
+}
+function aiBubble(m){
+  if(m.role==='user') return '<div class="bubble me">'+esc(m.content)+'</div>';
+  let h='<div class="bubble bot">'+(m.content?aiFmt(m.content):'');
+  if(m.reasoning){
+    h+='<details class="trace"><summary>思考过程</summary><pre>'+esc(m.reasoning)+'</pre></details>';
+  }
+  if(m.sources&&m.sources.length){
+    h+='<div class="ai-src">'+m.sources.map(function(s,i){
+      return '<a href="'+esc(s.url)+'" target="_blank" rel="noopener noreferrer">['+(i+1)+'] '+esc(s.title||s.url)+'</a>';
+    }).join('')+'</div>';
+  }
+  if(m.finish_reason==='length') h+='<div class="ai-note">回答达到长度上限，可能被截断</div>';
+  return h+'</div>';
+}
+function renderAi(){
+  const list=$('#aiList'); if(!list) return;
+  let h=aiMsgs.map(aiBubble).join('');
+  if(aiErr) h+='<div class="bubble err">'+esc(aiErr)+'</div>';
+  if(aiBusy) h+='<div class="ai-wait">'+(aiMode==='web'?'在搜网页、读正文，再问 EVO 的模型…':'在问 EVO 的模型…')+'（可能要一两分钟）</div>';
+  if(!h) h='<div class="ai-empty">有什么想问的，直接写下面。<br>切到「上网」会先搜网页再回答，并在答案后附来源。</div>';
+  list.innerHTML=h;
+  list.scrollTop=list.scrollHeight;
+}
+function paintAiMode(){
+  document.querySelectorAll('#aiSeg .sg').forEach(function(x){
+    x.classList.toggle('on', x.dataset.mode===aiMode);
+  });
+  const ta=$('#aiIn');
+  if(ta) ta.placeholder=(aiMode==='web')?'问一个需要查最新资料的问题…':'问点什么…';
+}
+async function aiRefreshStatus(){
+  const el=$('#aiState'); if(!el) return;
+  el.textContent='正在看 EVO 在不在线…';
+  try{
+    const s=await api('/api/ai/status');
+    if(!s.nest_ok) el.innerHTML='<span class="bad">'+esc(s.note||'连不上虫巢服务')+'</span>';
+    else if(!s.online) el.innerHTML='<span class="bad">'+esc(s.note||(s.device_name+' 不在线'))+'</span>';
+    else el.textContent='● '+s.device_name+' 在线 · '+s.label;
+  }catch(e){
+    el.innerHTML='<span class="bad">读不到 AI 状态：'+esc((e&&e.message)||e)+'</span>';
+  }
+}
+function initAi(){
+  aiLoad(); paintAiMode(); renderAi(); aiRefreshStatus();
+}
+async function aiSend(){
+  if(aiBusy) return;
+  const ta=$('#aiIn'); const text=(ta.value||'').trim();
+  if(!text){ ta.focus(); return; }
+  ta.value=''; ta.style.height='auto';
+  aiMsgs.push({role:'user', content:text});
+  if(aiMsgs.length>24) aiMsgs=aiMsgs.slice(-24);
+  aiErr=''; aiBusy=true; aiSave(); renderAi();
+  const btn=$('#aiSend'); btn.disabled=true;
+  try{
+    const d=await api('/api/ai/chat',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({web:aiMode==='web', messages:aiMsgs.map(function(m){
+        return {role:m.role, content:m.content};
+      })})
+    });
+    if(d.ok){
+      aiMsgs.push({role:'assistant', content:d.content||'', reasoning:d.reasoning||'',
+                   sources:d.sources||[], finish_reason:d.finish_reason||''});
+      if(aiMsgs.length>24) aiMsgs=aiMsgs.slice(-24);
+      aiSave();
+    }else{
+      aiErr=d.error||'没答上来';
+      if(d.offline) aiRefreshStatus();
+    }
+  }catch(e){ aiErr='请求失败：'+((e&&e.message)||e); }
+  aiBusy=false; btn.disabled=false; renderAi();
+  const list=$('#aiList'); if(list) list.scrollTop=list.scrollHeight;
+}
+document.querySelectorAll('#aiSeg .sg').forEach(function(x){
+  x.onclick=function(){ aiMode=(x.dataset.mode==='web')?'web':'chat'; paintAiMode(); renderAi(); };
+});
+$('#aiSend').onclick=aiSend;
+$('#aiIn').addEventListener('input',function(){
+  const ta=this; ta.style.height='auto'; ta.style.height=Math.min(ta.scrollHeight,110)+'px';
+});
+$('#aiIn').addEventListener('keydown',function(e){
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); aiSend(); }
+});
+$('#aiClear').onclick=function(){
+  if(!aiMsgs.length) return;
+  if(!confirm('清空这几次对话？')) return;
+  aiMsgs=[]; aiErr=''; aiSave(); renderAi();
+};
 async function boot(){
   if(!TRUSTED && blockPanel()) return;
   if(!token){ needToken(); $('#stat').textContent='待登录'; $('#dot').className='dot bad'; return; }
