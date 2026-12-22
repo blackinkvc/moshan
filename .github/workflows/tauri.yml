@@ -351,7 +351,8 @@ jobs:
           print(s[:2600])
           PY
 
-      # 极致轻量化：只出 arm64-v8a 一个 ABI（现代安卓机都是 arm64），release + 剥符号 +
+      # 极致轻量化：只出 arm64-v8a 一个 ABI（现代安卓机都是 arm64）。Tauri Android 默认就是 release
+      # （--debug 才是调试包），再加剥符号 +
       # LTO + 单 codegen unit。debug 通用包会把 4 个 ABI 的未剥符号一起打进来（441 MB）。
       - name: 构建 APK（release · 仅 arm64）
         working-directory: src-tauri
@@ -359,7 +360,7 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: symbols
           CARGO_PROFILE_RELEASE_LTO: "true"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
-        run: npx tauri android build --apk --release --target aarch64
+        run: npx tauri android build --apk --target aarch64
 
       - name: 上传 APK
         uses: actions/upload-artifact@v4
