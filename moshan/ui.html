@@ -951,8 +951,9 @@ function openSecure(){
 /* ---------------- 更多菜单 ---------------- */
 /* 顶栏那颗 ⋯：全局项常驻，文件页再追加「当前目录」那几项。
    以前这些全挤在文件页的 ⋯ 里，别的页就够不到归整/灰色/关于，于是各自往标签栏塞一格。 */
-/* 安卓 APK 下载地址（发新版后改这一行，资产名见 README 的 Moshan-<版本>-android.apk）。 */
-const APK_URL='https://github.com/blackinkvc/moshan/releases/download/v0.3.27/Moshan-0.3.27-android.apk';
+/* 安卓 APK 走本机中台直发（不走 GitHub）：文件放 <状态目录>/updates/Moshan-android.apk，
+   手机与桌面机在同一局域网或 Tailscale 下，点菜单就从桌面机下载，不再绕外网。 */
+const APK_URL='/api/android/apk';
 $('#btnMore').onclick=()=>{
   const st=$('#stat').textContent||'';
   const fr=$('#free').textContent||'';
@@ -962,8 +963,8 @@ $('#btnMore').onclick=()=>{
   h+='<div class="menu-item" data-act="view" data-view="tidy"><span class="mi-ic">⧉</span>存图归整<span class="mi-s">每天 03:00</span></div>'
     +'<div class="menu-item" data-act="moluSettings"><span class="mi-ic">⚙</span>墨录 · 模型设置<span class="mi-s">本地/线上</span></div>'
     +'<div class="menu-item" data-act="href" data-href="/gray"><span class="mi-ic">灰</span>灰色 · 扫码下载</div>'
-    // 安卓 App：直链到 Release 里的 APK 资产（外链，不带 k 令牌）；版本号见 APK_URL
-    +'<a class="menu-item" href="'+APK_URL+'" target="_blank" rel="noopener"><span class="mi-ic">⬇</span>安卓 App<span class="mi-s">下载 APK</span></a>'
+    // 安卓 App：中台自己的下载接口，带上 k 让浏览器/壳里都能直接下（同源，不跳外站）
+    +'<a class="menu-item" href="'+APK_URL+'?k='+q(token)+'"><span class="mi-ic">⬇</span>安卓 App<span class="mi-s">下载 APK</span></a>'
     +'<div class="menu-item" data-act="href" data-href="/dash"><span class="mi-ic">▦</span>工作台<span class="mi-s">桌面版</span></div>'
     +'<div class="menu-item" data-act="href" data-href="/about"><span class="mi-ic">ⓘ</span>关于与版本</div>'
     +'<div class="menu-item" data-act="trash"><span class="mi-ic">♻</span>回收站</div>'

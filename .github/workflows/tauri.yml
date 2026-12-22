@@ -254,7 +254,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android
 
       - uses: actions/setup-node@v4
         with:
@@ -306,16 +306,71 @@ jobs:
           print(s[:1200])
           PY
 
-      - name: 构建 APK（debug 签名）
+      # Release 签名：keystore 放 GitHub Actions Secrets（ANDROID_KEY_BASE64 / ALIAS / PASSWORD），
+      # 这里解到 runner 临时目录并写 keystore.properties；Tauri 模板的 build.gradle.kts
+      # 没有 release signingConfig，需要按官方文档补一段再挂到 release buildType 上。
+      - name: 配置 Android 签名（Release）
         working-directory: src-tauri
-        run: npx tauri android build --apk --debug
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$ANDROID_KEY_BASE64" || { echo "::error::缺少 secrets.ANDROID_KEY_BASE64"; exit 1; }
+          echo "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/moshan-android.p12"
+          {
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "password=$ANDROID_KEY_PASSWORD"
+            echo "storeFile=$RUNNER_TEMP/moshan-android.p12"
+          } > gen/android/keystore.properties
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("gen/android/app/build.gradle.kts")
+          s = p.read_text(encoding="utf-8")
+          for imp in ("import java.io.FileInputStream", "import java.util.Properties"):
+              if imp not in s:
+                  s = imp + "\n" + s
+          signing = """signingConfigs {
+              create("release") {
+                  val keystorePropertiesFile = rootProject.file("keystore.properties")
+                  val keystoreProperties = Properties()
+                  if (keystorePropertiesFile.exists()) {
+                      keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+                  }
+                  keyAlias = keystoreProperties["keyAlias"] as String
+                  keyPassword = keystoreProperties["password"] as String
+                  storeFile = file(keystoreProperties["storeFile"] as String)
+                  storePassword = keystoreProperties["password"] as String
+              }
+          }
+          """
+          assert "buildTypes {" in s, "build.gradle.kts 里没找到 buildTypes"
+          s = s.replace("buildTypes {", signing + "    buildTypes {", 1)
+          m = re.search(r'getByName\("release"\)\s*\{', s)
+          assert m, "build.gradle.kts 里没找到 release buildType"
+          s = s[:m.end()] + '\n            signingConfig = signingConfigs.getByName("release")' + s[m.end():]
+          p.write_text(s, encoding="utf-8")
+          print(s[:2600])
+          PY
+
+      # 极致轻量化：只出 arm64-v8a 一个 ABI（现代安卓机都是 arm64）。Tauri Android 默认就是 release
+      # （--debug 才是调试包），再加剥符号 +
+      # LTO + 单 codegen unit。debug 通用包会把 4 个 ABI 的未剥符号一起打进来（441 MB）。
+      - name: 构建 APK（release · 仅 arm64）
+        working-directory: src-tauri
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+        run: npx tauri android build --apk --target aarch64
 
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
           name: moshan-android-apk
           path: |
-            src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+            src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
           if-no-files-found: error
 
   # ------------------------------------------------ 打 tag 时附加到已有 Release

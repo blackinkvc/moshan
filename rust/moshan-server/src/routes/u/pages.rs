@@ -4,15 +4,16 @@
 //       gray 根本没人 import，Python 对这两条就是 404。Rust 若自己应答反而制造差异。
 
 use crate::paths::Ctx;
-use crate::routes::common::http_err;
+use crate::routes::common::{http_err, peek};
 use crate::routes::u::appearance;
 use crate::routes::u::util::{html, sec_headers, tailscale_ip, text};
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, Uri};
-use axum::response::Response;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use std::path::{Path as SysPath, PathBuf};
 use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 type CtxState = State<Arc<Ctx>>;
 
@@ -234,6 +235,182 @@ pub async fn pair(State(ctx): CtxState) -> Response {
         );
     }
     html(200, body, &[("cache-control", "no-store")])
+}
+
+// ---------------------------------------------------------------- 安卓 APK 直发
+
+/// 安卓安装包与桌面更新包同放在 `<状态目录>/updates/`。
+/// 优先固定名 `Moshan-android.apk`；没有就取目录里最新的 `*.apk`（方便直接丢 CI 产物）。
+/// `updater.cleanup` 只清 `dmg/exe/zip/gz`，不会误删 `.apk`。
+fn find_android_apk_in(dir: &SysPath) -> Option<PathBuf> {
+    let fixed = dir.join("Moshan-android.apk");
+    if fixed.is_file() {
+        return Some(fixed);
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let is_apk = p
+            .extension()
+            .map(|x| x.eq_ignore_ascii_case("apk"))
+            .unwrap_or(false);
+        if !is_apk {
+            continue;
+        }
+        if let Ok(mt) = e.metadata().and_then(|m| m.modified()) {
+            if best.as_ref().map(|(t, _)| mt > *t).unwrap_or(true) {
+                best = Some((mt, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn find_android_apk(ctx: &Ctx) -> Option<PathBuf> {
+    find_android_apk_in(&ctx.state_dir.join("updates"))
+}
+
+/// 单段 `bytes=a-b` / `bytes=a-` / `bytes=-N`，与 `u::util::parse_range` 同口径。
+fn apk_range(raw: &str, size: u64) -> Option<(u64, u64)> {
+    let rest = raw.trim().strip_prefix("bytes=")?;
+    if rest.contains(',') {
+        return None;
+    }
+    let (a, b) = rest.split_once('-')?;
+    if a.trim().is_empty() {
+        let n: u64 = b.trim().parse().ok()?;
+        if n == 0 || size == 0 {
+            return None;
+        }
+        return Some((size.saturating_sub(n), size - 1));
+    }
+    let start: u64 = a.trim().parse().ok()?;
+    let end: u64 = if b.trim().is_empty() {
+        size.checked_sub(1)?
+    } else {
+        b.trim().parse().ok()?
+    };
+    if start > end || start >= size {
+        return None;
+    }
+    Some((start, end.min(size - 1)))
+}
+
+/// `GET /api/android/apk`：把本机的安卓安装包直接发给同一局域网 / Tailscale 下的手机，
+/// 不绕 GitHub、不依赖外网。支持 Range（断点续传）；和别的接口一样要令牌。
+pub async fn android_apk(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let Some(p) = find_android_apk(&ctx) else {
+        return http_err(
+            404,
+            "本机还没有安卓安装包：把 APK 放到 状态目录/updates/Moshan-android.apk",
+        );
+    };
+    let Ok(mut f) = tokio::fs::File::open(&p).await else {
+        return http_err(404, "安卓安装包打不开");
+    };
+    let size = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+    let name = p
+        .file_name()
+        .map(|x| x.to_string_lossy().to_string())
+        .filter(|x| !x.is_empty())
+        .unwrap_or_else(|| "Moshan-android.apk".to_string());
+
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let mut start = 0u64;
+    let mut end = size.saturating_sub(1);
+    let mut status = StatusCode::OK;
+    if let Some(raw) = range.as_deref() {
+        match apk_range(raw, size) {
+            Some((a, b)) => {
+                start = a;
+                end = b;
+                status = StatusCode::PARTIAL_CONTENT;
+                if f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+                    return http_err(500, "读取失败");
+                }
+            }
+            None if raw.trim_start().starts_with("bytes=") => {
+                return (
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+                    "",
+                )
+                    .into_response();
+            }
+            None => {}
+        }
+    }
+    let take = if size == 0 { 0 } else { end - start + 1 };
+    let stream = tokio_util::io::ReaderStream::with_capacity(f.take(take), 128 * 1024);
+    let mut res = Response::new(axum::body::Body::from_stream(stream));
+    *res.status_mut() = status;
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/vnd.android.package-archive"),
+    );
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(v) = HeaderValue::from_str(&take.to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
+    if status == StatusCode::PARTIAL_CONTENT {
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+            h.insert(header::CONTENT_RANGE, v);
+        }
+    }
+    let disp = format!(
+        "attachment; filename=\"{}\"",
+        name.replace('"', "").replace('\r', "").replace('\n', "")
+    );
+    if let Ok(v) = HeaderValue::from_str(&disp) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
+}
+
+#[cfg(test)]
+mod apk_tests {
+    use super::*;
+
+    #[test]
+    fn apk_range_parses_three_forms() {
+        assert_eq!(apk_range("bytes=0-99", 1000), Some((0, 99)));
+        assert_eq!(apk_range("bytes=900-", 1000), Some((900, 999)));
+        assert_eq!(apk_range("bytes=-100", 1000), Some((900, 999)));
+        assert_eq!(apk_range("bytes=2000-", 1000), None);
+        assert_eq!(apk_range("nonsense", 1000), None);
+    }
+
+    #[test]
+    fn find_android_apk_prefers_fixed_name() {
+        let dir = std::env::temp_dir().join(format!("moshan-apk-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("other.apk"), b"x").unwrap();
+        assert_eq!(
+            find_android_apk_in(&dir),
+            Some(dir.join("other.apk")),
+            "只有一个 apk 时取它"
+        );
+        // 固定名存在时优先固定名
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("Moshan-android.apk"), b"y").unwrap();
+        assert_eq!(
+            find_android_apk_in(&dir),
+            Some(dir.join("Moshan-android.apk"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 // ---------------------------------------------------------------- 功能文档
