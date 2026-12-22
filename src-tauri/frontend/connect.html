@@ -44,8 +44,8 @@
 </style>
 </head>
 <body>
-<h1>连接墨山中台</h1>
-<p class="lead">Android 版是控制器：它不跑本机服务，而是连到已经在跑的桌面机。</p>
+<h1>连接墨山口袋</h1>
+<p class="lead">Android 版只做口袋：它不跑本机服务，而是连到已经在跑的桌面机，打开对方的口袋页（AI 对话 / 墨录 / 存）。</p>
 
 <label for="host">桌面机地址</label>
 <input id="host" placeholder="例如 192.168.0.106 或 100.101.102.103" autocomplete="off" spellcheck="false">
@@ -69,10 +69,9 @@
 </div>
 
 <div class="offbox" id="offBox">
-  <div class="off-t"><b>离线对话</b><span id="offMeta" class="hint">读取中…</span></div>
+  <div class="off-t"><b>口袋对话 · 离线存档</b><span id="offMeta" class="hint">读取中…</span></div>
   <div class="off-btns">
     <button id="toOffline" class="ghost" type="button" disabled>离线阅读</button>
-    <button id="syncNow" class="ghost" type="button">立即同步</button>
   </div>
 </div>
 
@@ -88,65 +87,28 @@
   $('port').value = saved.port || '8322';
   $('token').value = saved.token || '';
 
-  // —— 离线对话：地址交给 Rust 侧存一份（壳要拿它去拉 /api/tasks 与 /api/rounds），
-  //    并显示上次缓存的时间。老版本 localStorage 里已有的地址在这里补写过去。
+  // —— 口袋对话离线存档：只读壳里 pocket_chat_meta 的状态（存过没有/什么时候/多少条）。
+  //    存档本身由口袋页在每轮对话后写进壳，这里不负责拉数据。
   let hasOffline = false;
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function fmtAt(ms) {
     const d = new Date(ms);
     return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
   }
-  function pushRemote() {
-    if (!T) return;
-    T.invoke('remote_set', {
-      host: $('host').value.trim(),
-      port: $('port').value.trim() || '8322',
-      token: $('token').value.trim(),
-    }).catch(() => {});
-  }
   async function refreshOffline() {
     if (!T) { $('offBox').style.display = 'none'; return; }
     let meta = {};
-    try { meta = (await T.invoke('offline_meta')) || {}; } catch (e) { meta = {}; }
-    const at = meta.at_ms || meta.tasks_at_ms || meta.rounds_at_ms;
-    hasOffline = !!at;
-    let text = '还没有缓存';
-    if (at) {
-      const nt = (meta.tasks_bytes || 0) ? ' · 约 ' + Math.max(1, Math.round(meta.tasks_bytes / 1024)) + ' KB' : '';
-      text = '上次同步 ' + fmtAt(at) + nt;
-      if (meta.error) text += ' · ' + meta.error;
-    } else if (meta.error) {
-      text = meta.error;
-    }
-    $('offMeta').textContent = text;
-    $('offMeta').title = meta.error || '';
+    try { meta = (await T.invoke('pocket_chat_meta')) || {}; } catch (e) { meta = {}; }
+    const at = Number(meta.at_ms) || 0;
+    const n = Number(meta.count) || 0;
+    hasOffline = at > 0 && n > 0;
+    $('offMeta').textContent = at ? ('保存于 ' + fmtAt(at) + ' · ' + n + ' 条') : '还没有保存过';
     $('toOffline').disabled = !hasOffline;
   }
-  if (T) {
-    if (saved.host || saved.token) pushRemote();
-    refreshOffline();
-  } else {
-    $('offBox').style.display = 'none';
-  }
+  if (T) refreshOffline();
+  else $('offBox').style.display = 'none';
 
-  $('toOffline').addEventListener('click', () => location.replace('offline.html'));
-  $('syncNow').addEventListener('click', async () => {
-    if (!T) return;
-    pushRemote();
-    const b = $('syncNow');
-    b.disabled = true;
-    b.textContent = '同步中…';
-    try {
-      const r = await T.invoke('offline_sync');
-      await refreshOffline();
-      if (r && r.error) say('同步失败：' + r.error, 'bad');
-      else say('离线对话已更新', 'good');
-    } catch (e) {
-      say('同步失败：' + (e.message || e), 'bad');
-    }
-    b.disabled = false;
-    b.textContent = '立即同步';
-  });
+  $('toOffline').addEventListener('click', () => location.replace('pocket-offline.html'));
 
   function say(text, cls) {
     msg.textContent = text;
@@ -186,15 +148,9 @@
       return;
     }
     localStorage.setItem('moshan.remote', JSON.stringify({ host: t.host, port: t.port, token: t.token }));
-    if (T) {
-      // 先存地址并触发一次后台缓存（不等待），再跳去工作台：
-      // Rust 侧的命令由 async 运行时接着跑，页面跳走不会把它掐掉。
-      T.invoke('remote_set', { host: t.host, port: t.port, token: t.token })
-        .then(() => T.invoke('offline_sync'))
-        .catch(() => {});
-    }
-    say('已连通，正在进入…', 'good');
-    location.replace(`${t.url}/dash?k=${encodeURIComponent(t.token)}`);
+    say('已连通，正在进入口袋…', 'good');
+    // 口袋页就是桌面机的根路径 `/`（ui.html），不是整个中台 /dash。
+    location.replace(`${t.url}/?k=${encodeURIComponent(t.token)}`);
   });
 </script>
 </body>

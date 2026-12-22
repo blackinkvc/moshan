@@ -95,12 +95,13 @@
 看到的是同一份数据，不存在「网页版和桌面版数据不同步」。想只用浏览器，装安装包后直接访问
 `http://127.0.0.1:8323` 即可（端口以 `state/config.json` 里的 `local_port` 为准）。
 
-**Android 是控制器，不是第二个本体。** 手机上跑不了桌面二进制（bionic 与 glibc 不兼容），
-所以 APK 装完先填桌面机地址、端口与令牌，之后加载对方的中台页面。桌面机需通过 Tailscale
+**Android 是控制器，只做口袋。** 手机上跑不了桌面二进制（bionic 与 glibc 不兼容），
+所以 APK 装完先填桌面机地址、端口与令牌，之后打开对方的**口袋页**（`/`，ui.html）——
+不是整个中台 `/dash`。桌面机需通过 Tailscale
 或局域网可达：Tailscale 走 `plain_port`（默认 8322），局域网需放开 `allow_lan` 并把手机加进
 `lan_allow_ips`。手机一律走明文 HTTP —— 安卓不信任自签证书。
-壳内随包带「离线对话」页：在线时由壳的 Rust 侧把 `/api/tasks` 与 `/api/rounds` 缓存到 App 私有目录，
-断网也能打开看历史对话与逐轮步骤（详见 `docs/PLATFORMS.md` 第二节）。
+壳内带「口袋对话 · 离线」页：口袋页的 AI 对话每轮自动存进 App 私有目录（浏览器里则点「保存」导出 .md），
+断网也能看历史对话与逐轮步骤（详见 `docs/PLATFORMS.md` 第二节）。
 
 
 <details>

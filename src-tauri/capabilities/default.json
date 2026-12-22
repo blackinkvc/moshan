@@ -1,11 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "桌面壳默认能力：只开核心窗口能力。不开 shell / fs 插件——进程由 Rust 侧直接管理，页面拿不到任何本机执行权。",
+  "description": "桌面/移动壳默认能力：只开核心窗口能力与外壳自带的离线存档命令。不开 shell / fs 插件——进程由 Rust 侧直接管理，页面拿不到任何本机执行权。",
   "windows": [
     "main"
   ],
   "permissions": [
-    "core:default"
+    "core:default",
+    "allow-pocket-chat-save",
+    "allow-pocket-chat-get",
+    "allow-pocket-chat-meta"
   ]
 }

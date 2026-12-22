@@ -432,6 +432,7 @@ body.subpage nav{display:none}
         <span class="sg on" data-mode="chat">对话</span>
         <span class="sg" data-mode="web">上网</span>
       </div>
+      <button class="mini2" id="aiSave">保存</button>
       <button class="mini2" id="aiClear">清空</button>
     </div>
     <div id="aiState">正在看 EVO 在不在线…</div>
@@ -1840,14 +1841,32 @@ function blockPanel(){
 /* ---------------- AI：对话 / 上网（POST /api/ai/chat → 虫巢 → EVO 无审查模型） ---------------- */
 let aiMode='chat', aiMsgs=[], aiBusy=false, aiErr='';
 const AI_KEY='pocket_ai_msgs';
+// 安卓壳（Tauri）里页面是远端来源，但 capabilities/pocket-remote.json 只放行了
+// pocket_chat_* 三条命令：每轮对话后把存档交给壳落到 App 私有目录，断网也能看。
+const TAURI=(window.__TAURI__&&window.__TAURI__.core)||null;
+function shellSaveChat(){
+  if(!TAURI) return;
+  TAURI.invoke('pocket_chat_save',{messages:aiMsgs, host:location.host}).catch(function(){});
+}
 function aiLoad(){
   try{
     const a=JSON.parse(localStorage.getItem(AI_KEY)||'[]');
     if(Array.isArray(a)) aiMsgs=a.slice(-24);
   }catch(e){}
+  // 浏览器存储被清 / 首次在壳里打开时，从壳的离线存档里恢复最近一份对话。
+  if(!aiMsgs.length&&TAURI){
+    TAURI.invoke('pocket_chat_get').then(function(d){
+      if(d&&Array.isArray(d.messages)&&d.messages.length){
+        aiMsgs=d.messages.slice(-24);
+        try{localStorage.setItem(AI_KEY,JSON.stringify(aiMsgs));}catch(e){}
+        renderAi();
+      }
+    }).catch(function(){});
+  }
 }
 function aiSave(){
   try{ localStorage.setItem(AI_KEY, JSON.stringify(aiMsgs.slice(-24))); }catch(e){}
+  shellSaveChat();
 }
 function aiFmt(s){
   let t=esc(s);
@@ -1964,6 +1983,41 @@ $('#aiClear').onclick=function(){
   if(!aiMsgs.length) return;
   if(!confirm('清空这几次对话？')) return;
   aiMsgs=[]; aiErr=''; aiSave(); renderAi();
+};
+/* 保存对话：壳里交给 pocket_chat_save 落 App 私有目录（可离线读）；
+   浏览器里没有壳，就导出成 Markdown 文件（手机 Chrome 也能下载）。 */
+function aiMarkdown(){
+  const d=new Date(), p=function(n){return n<10?'0'+n:''+n;};
+  const stamp=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+  let s='# 口袋对话 '+stamp+'\n';
+  aiMsgs.forEach(function(m){
+    s+='\n## '+(m.role==='user'?'我':'口袋 AI')+'\n\n'+((m.content||'').trim())+'\n';
+    if(m.reasoning) s+='\n<details><summary>思考过程</summary>\n\n'+m.reasoning+'\n\n</details>\n';
+    if(m.sources&&m.sources.length){
+      s+='\n来源：\n'+m.sources.map(function(x,i){return (i+1)+'. '+(x.title||x.url)+' — '+x.url;}).join('\n')+'\n';
+    }
+  });
+  return s;
+}
+function aiDownload(){
+  const d=new Date(), p=function(n){return n<10?'0'+n:''+n;};
+  const fn='口袋对话-'+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+'.md';
+  const blob=new Blob([aiMarkdown()],{type:'text/markdown;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download=fn;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 800);
+}
+$('#aiSave').onclick=function(){
+  if(!aiMsgs.length){ toast('还没有对话可保存'); return; }
+  if(TAURI){
+    TAURI.invoke('pocket_chat_save',{messages:aiMsgs, host:location.host}).then(function(r){
+      toast(r&&r.ok?('已保存到手机（'+r.count+' 条，离线可看）'):'保存失败');
+    }).catch(function(){ aiDownload(); toast('已导出对话文件'); });
+    return;
+  }
+  aiDownload();
+  toast('已导出对话文件');
 };
 async function boot(){
   if(!TRUSTED && blockPanel()) return;
