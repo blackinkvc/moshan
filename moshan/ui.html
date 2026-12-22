@@ -1879,7 +1879,7 @@ function renderAi(){
   const list=$('#aiList'); if(!list) return;
   let h=aiMsgs.map(aiBubble).join('');
   if(aiErr) h+='<div class="bubble err">'+esc(aiErr)+'</div>';
-  if(aiBusy) h+='<div class="ai-wait">'+(aiMode==='web'?'在搜网页、读正文，再问 EVO 的模型…':'在问 EVO 的模型…')+'（可能要一两分钟）</div>';
+  if(aiBusy) h+='<div class="ai-wait">'+(aiMode==='web'?'在搜网页、读正文，再问模型…':'在问模型…')+'（可能要一两分钟）</div>';
   if(!h) h='<div class="ai-empty">有什么想问的，直接写下面。<br>切到「上网」会先搜网页再回答，并在答案后附来源。</div>';
   list.innerHTML=h;
   list.scrollTop=list.scrollHeight;
@@ -1893,10 +1893,13 @@ function paintAiMode(){
 }
 async function aiRefreshStatus(quiet){
   const el=$('#aiState'); if(!el) return;
-  if(!quiet) el.textContent='正在看 EVO 在不在线…';
+  if(!quiet) el.textContent='正在查 AI 状态…';
   try{
     const s=await api('/api/ai/status');
-    if(!s.nest_ok) el.innerHTML='<span class="bad">'+esc(s.note||'连不上虫巢服务')+'</span>';
+    if((s.upstream||'nest')==='cherry'){
+      if(!s.online) el.innerHTML='<span class="bad">'+esc(s.note||'Cherry 网关不可用')+'</span>';
+      else el.textContent='● '+s.device_name+' 在线 · '+s.label;
+    }else if(!s.nest_ok) el.innerHTML='<span class="bad">'+esc(s.note||'连不上虫巢服务')+'</span>';
     else if(!s.online) el.innerHTML='<span class="bad">'+esc(s.note||(s.device_name+' 不在线'))+'</span>';
     else el.textContent='● '+s.device_name+' 在线 · '+s.label;
   }catch(e){

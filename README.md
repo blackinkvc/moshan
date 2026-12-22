@@ -99,6 +99,8 @@
 所以 APK 装完先填桌面机地址、端口与令牌，之后加载对方的中台页面。桌面机需通过 Tailscale
 或局域网可达：Tailscale 走 `plain_port`（默认 8322），局域网需放开 `allow_lan` 并把手机加进
 `lan_allow_ips`。手机一律走明文 HTTP —— 安卓不信任自签证书。
+壳内随包带「离线对话」页：在线时由壳的 Rust 侧把 `/api/tasks` 与 `/api/rounds` 缓存到 App 私有目录，
+断网也能打开看历史对话与逐轮步骤（详见 `docs/PLATFORMS.md` 第二节）。
 
 
 <details>

@@ -6,6 +6,8 @@
 mod paths;
 #[cfg(desktop)]
 mod sidecar;
+/// 离线对话缓存：两端都编（方便本机 cargo check/test 看着），自动同步只在移动端跑。
+mod offline;
 
 #[cfg(desktop)]
 use std::sync::Mutex;
@@ -110,7 +112,13 @@ fn reopen_window(app: &tauri::AppHandle) {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default();
+    let app = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+        offline::remote_get,
+        offline::remote_set,
+        offline::offline_meta,
+        offline::offline_get,
+        offline::offline_sync,
+    ]);
 
     // 关窗 ≠ 退出。红叉只把窗口（连带 WebView、渲染进程）销毁，服务继续跑，
     // 手机端、插件、命令行都不受影响；再次点 Dock 由 `RunEvent::Reopen` 重建窗口。
@@ -149,8 +157,12 @@ pub fn run() {
 
     // 移动端：不拉 sidecar（Android 跑不了桌面二进制），窗口停在 connect.html，
     // 由用户填写已配对的桌面机地址。业务页面由远端服务提供，壳只做窗口。
+    // 启动时若已配过地址，顺手在后台同步一次离线对话缓存。
     #[cfg(mobile)]
-    let app = app.setup(|_app| Ok(()));
+    let app = app.setup(|app| {
+        offline::spawn_auto_sync(app.handle().clone());
+        Ok(())
+    });
 
     app.build(tauri::generate_context!())
         .expect("failed to build Moshan shell")
@@ -181,6 +193,10 @@ pub fn run() {
             }
             #[cfg(desktop)]
             tauri::RunEvent::Exit => sidecar::shutdown(),
+            // 移动端回到前台也刷一次（在线自动缓存）：用户在电脑上干了活，
+            // 切回手机时不用手动点「立即同步」也能拿到新对话。
+            #[cfg(mobile)]
+            tauri::RunEvent::Resumed => offline::spawn_auto_sync(app.clone()),
             // 其余变体一律不管。`RunEvent` 是 non_exhaustive，穷举不了；
             // 这一臂同时兜住移动端（那边一个变体都没匹配）。
             _ => {
