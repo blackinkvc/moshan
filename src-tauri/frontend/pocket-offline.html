@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>口袋对话 · 离线</title>
+<style>
+  :root { color-scheme: light; --accent: #1d6b52; --accent-soft: #e6f2ec; --ink: #1a1a18; --sub: #75756e; --line: #e4e4e0; --bg: #f6f6f4; --card: #fff; --warn: #b4570f; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme: dark; --accent: #6fd0a8; --accent-soft: #1b2c25; --ink: #ececea; --sub: #9a9a92; --line: #2e2e2b; --bg: #131313; --card: #1d1d1b; --warn: #e08b4a; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
+  }
+  .top {
+    position: sticky; top: 0; z-index: 5;
+    padding: max(14px, env(safe-area-inset-top)) 16px 10px;
+    background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  .top-r { display: flex; align-items: flex-start; gap: 12px; }
+  .top-r > div { flex: 1; min-width: 0; }
+  h1 { margin: 0; font-size: 19px; font-weight: 600; }
+  .sub { margin-top: 2px; font-size: 12px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btn {
+    flex: none; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 500;
+    color: var(--accent); background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .btn:disabled { opacity: .55; }
+  main { max-width: 760px; margin: 0 auto; padding: 14px 14px 4px; display: flex; flex-direction: column; }
+  .bubble {
+    max-width: 86%; padding: 9px 13px; border-radius: 14px; margin-bottom: 9px;
+    white-space: pre-wrap; word-break: break-word; font-size: 14.5px; flex: 0 0 auto;
+  }
+  .bubble.me { align-self: flex-end; margin-left: auto; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .bubble.bot { align-self: flex-start; background: var(--card); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .bubble.bot a { color: var(--accent); }
+  .bubble code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; background: rgba(127,127,127,.16); padding: 1px 4px; border-radius: 4px; }
+  .bubble pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.14); overflow-x: auto; font-size: 12.5px; line-height: 1.5; white-space: pre; }
+  .bubble pre code { background: none; padding: 0; font-size: 12.5px; }
+  .bubble .ai-note { margin-top: 6px; font-size: 11.5px; color: var(--warn); }
+  .trace { margin-top: 7px; font-size: 12px; color: var(--sub); white-space: normal; }
+  .trace summary { cursor: pointer; outline: none; padding: 2px 0; }
+  .trace pre { margin: 5px 0 0; font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; background: var(--bg); border-radius: 7px; padding: 7px 9px; border: 1px solid var(--line); }
+  .ai-src { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; white-space: normal; }
+  .ai-src a { font-size: 11.5px; color: var(--accent); text-decoration: none; background: var(--accent-soft); border-radius: 7px; padding: 3px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { text-align: center; padding: 46px 18px; color: var(--sub); }
+  .empty p { margin: 0 0 8px; }
+  .empty .hint { font-size: 12px; line-height: 1.7; color: var(--sub); opacity: .85; }
+  .empty .btn { margin-top: 14px; padding: 10px 18px; }
+  .foot { max-width: 760px; margin: 14px auto 0; padding: 0 12px; text-align: center; }
+  .link { font: inherit; font-size: 13px; color: var(--sub); background: transparent; border: 0; padding: 8px; }
+  .toast {
+    position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    max-width: calc(100% - 32px); padding: 9px 14px; font-size: 13px; color: #fff;
+    background: rgba(44,44,42,.92); border-radius: 10px; z-index: 20;
+  }
+  .toast.bad { background: var(--warn); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-r">
+    <div>
+      <h1>口袋对话 · 离线</h1>
+      <div id="meta" class="sub">读取中…</div>
+    </div>
+    <button id="reload" class="btn" type="button">刷新</button>
+  </div>
+</header>
+<main id="list"></main>
+<div class="foot"><button id="back" class="link" type="button">← 返回连接页</button></div>
+
+<script>
+(function () {
+  'use strict';
+  var T = (window.__TAURI__ && window.__TAURI__.core) || null;
+  var $ = function (id) { return document.getElementById(id); };
+  var saved = { messages: [], at_ms: 0, host: '' };
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  // 与口袋页 aiFmt 同口径：先转义，再还原代码块 / 行内代码 / 粗体 / 链接。
+  function aiFmt(s) {
+    var t = esc(s);
+    t = t.replace(/```[^\n]*\n([\s\S]*?)```/g, function (m, c) {
+      return '<pre><code>' + c.replace(/\n$/, '') + '</code></pre>';
+    });
+    t = t.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+    t = t.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+    t = t.replace(/https?:\/\/[^\s<>"']+/g, function (u) {
+      var href = u.replace(/&amp;/g, '&');
+      return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + u + '</a>';
+    });
+    return t;
+  }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function fmtAt(ms) {
+    if (!ms) return '';
+    var d = new Date(ms);
+    return pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function bubble(m) {
+    if (m.role === 'user') return '<div class="bubble me">' + esc(m.content || '') + '</div>';
+    var h = '<div class="bubble bot">' + (m.content ? aiFmt(m.content) : '');
+    if (m.reasoning) {
+      h += '<details class="trace"><summary>思考过程</summary><pre>' + esc(m.reasoning) + '</pre></details>';
+    }
+    if (m.sources && m.sources.length) {
+      h += '<div class="ai-src">' + m.sources.map(function (s, i) {
+        var url = esc(s.url || '');
+        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + '] ' + esc(s.title || s.url || '') + '</a>';
+      }).join('') + '</div>';
+    }
+    if (m.finish_reason === 'length') h += '<div class="ai-note">回答达到长度上限，可能被截断</div>';
+    return h + '</div>';
+  }
+  function toast(text, bad) {
+    var el = document.getElementById('toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'toast';
+      document.body.appendChild(el);
+    }
+    el.className = 'toast' + (bad ? ' bad' : '');
+    el.textContent = text;
+    el.style.display = 'block';
+    clearTimeout(el._t);
+    el._t = setTimeout(function () { el.style.display = 'none'; }, 3500);
+  }
+  function render() {
+    var msgs = saved.messages || [];
+    var meta = $('meta');
+    if (saved.at_ms) {
+      meta.textContent = '保存于 ' + fmtAt(saved.at_ms) + ' · ' + msgs.length + ' 条'
+        + (saved.host ? ' · 来自 ' + saved.host : '');
+    } else {
+      meta.textContent = '还没有保存过对话';
+    }
+    if (!msgs.length) {
+      $('list').innerHTML = '<div class="empty"><p>还没有离线对话</p>'
+        + '<p class="hint">先在口袋里连上桌面机、打开「AI」聊几句；<br>每轮对话都会自动存到这台手机，<br>之后断网也能在这里看。</p>'
+        + '<button type="button" class="btn" data-go="connect">去连接桌面机</button></div>';
+      return;
+    }
+    $('list').innerHTML = msgs.map(bubble).join('');
+  }
+  async function load() {
+    if (!T) {
+      $('meta').textContent = '请通过墨山 App 打开本页';
+      render();
+      return;
+    }
+    try {
+      var d = await T.invoke('pocket_chat_get');
+      if (d && typeof d === 'object') {
+        saved = {
+          messages: Array.isArray(d.messages) ? d.messages : [],
+          at_ms: Number(d.at_ms) || 0,
+          host: d.host || '',
+        };
+      }
+    } catch (e) {
+      toast('读取失败：' + ((e && e.message) || e), true);
+    }
+    render();
+  }
+  $('reload').addEventListener('click', function () { load(); });
+  $('back').addEventListener('click', function () { location.replace('connect.html'); });
+  $('list').addEventListener('click', function (e) {
+    if (e.target.closest('[data-go="connect"]')) location.replace('connect.html');
+  });
+  load();
+})();
+</script>
+</body>
+</html>

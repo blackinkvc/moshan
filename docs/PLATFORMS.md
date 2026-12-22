@@ -34,23 +34,33 @@ Android 跑不了桌面 sidecar：Linux 二进制依赖 glibc，Android 是 bion
 | **远端控制器** | 需要桌面机可达（Tailscale 或 `allow_lan`） | **采用** |
 
 因此 APK 装完先显示 `connect.html`：填地址、端口、令牌，探测可达后跳到
-`http://<桌面机>:<端口>/dash?k=<令牌>`。手机侧一律明文 HTTP（安卓不信任自签证书），
+`http://<桌面机>:<端口>/?k=<令牌>` —— 根路径 `/` 是**口袋页**（`ui.html`：AI 对话 / 墨录 / 存），
+不是整个中台 `/dash`。手机侧一律明文 HTTP（安卓不信任自签证书），
 所以桌面机的 `plain_port`（默认 8322，绑 Tailscale 地址）就是给它的入口。
 
-**离线对话（2026-12-22）**：断网时远端 dash 根本加载不出来，所以壳随包带一份本地页
-`frontend/offline.html`（在 `tauri://localhost`，安全上下文）。数据不由页面 fetch，而是
-Rust 侧 `src-tauri/src/offline.rs` 用自带的极简 HTTP GET 客户端拉
-`/api/tasks?range=all`（会话 + 逐轮提问）与 `/api/rounds?range=all`（逐轮步骤），
-原子写到 App 私有目录 `app_data_dir()/offline/{tasks,rounds,meta}.json`；地址/令牌另存
-`app_data_dir()/remote.json`（`connect.html` 保存时同步过来）。
+**口袋 AI 对话的离线存档（2026-12-22）**：口袋页的 AI 对话只存在页面
+`localStorage`（`pocket_ai_msgs`，最近 24 条），服务端没有历史接口；断网时远端页面
+根本加载不出来，所以壳随包带一份本地阅读页 `frontend/pocket-offline.html`。
 
-- **为什么不走 WebView 直接 fetch**：服务端没有 CORS 头，本地页跨域拉远端 API 会被拦；
-  走 Rust 侧也没有证书/安全上下文问题，而且不引 reqwest 之类重依赖（Android 交叉编译不加重）。
-- **何时同步（在线自动缓存 + 手动刷新）**：壳启动、`RunEvent::Resumed`（回到前台）、
-  connect.html 点「测试并进入」时各 fire-and-forget 一次；连接页「立即同步」与离线页「刷新」可手动拉。
-  同一时刻只跑一份（`SYNCING` 原子闸），失败保留旧缓存，meta 里记最近一次错误。
-- **离线页看什么**：两档 —— 「对话」按 agent 分组列 `/api/tasks` 的任务，展开看逐轮提问；
-  「步骤」列 `/api/rounds` 的逐轮命令/细节。都支持搜索与按 agent 筛选。
+- **数据怎么进壳**：口袋页在壳的 WebView 里每次 `aiSave()` 后调
+  `pocket_chat_save { messages, host }`；Rust 侧 `src-tauri/src/pocket_chat.rs` 清洗
+  （只留 user/assistant，assistant 另留 reasoning/sources/finish_reason，单条截 12000 字，
+  最多 200 条）后原子写到 `app_data_dir()/pocket/chat.json`。页面 `localStorage` 为空时
+  （清过站点数据 / 换设备）会反过来调 `pocket_chat_get` 从壳里恢复最近 24 条。
+- **远端来源怎么拿到命令权限**：口袋页是 `http://<桌面机>:<端口>/`，属于 Tauri 的远端
+  origin，默认调不到自定义命令。`build.rs` 用 `AppManifest` 登记 `pocket_chat_save/get/meta`
+  三条命令生成 `allow-pocket-chat-*` 权限，`capabilities/pocket-remote.json` 用
+  `remote.urls: ["http://*", "http://*:*"]` 只对 http 远端放行这三条（`http://*` 只匹配
+  默认端口，带端口的 8322 必须靠 `http://*:*`，有单测钉着）。本地页（connect / 离线页）
+  的权限加在 `capabilities/default.json`。
+- **离线页看什么**：`pocket-offline.html` 按口袋气泡样式还原对话（含思考过程折叠、
+  来源链接、长度截断提示），顶部显示保存时间与条数；连接页显示「保存于 … · N 条」。
+- **浏览器（没有壳）**：AI 面板的「保存」改为导出 `.md` 文件（`<a download>`，手机 Chrome
+  也能下），不依赖壳。
+- **范围**：只做口袋这一件事，不缓存 `/api/tasks` / `/api/rounds` 之类中台数据。
+- 注意：`tauri::mobile_entry_point` 之前一直缺，Android CI 的 `rustBuild*` 会报
+  「does not include required runtime symbols」；本次已在 `lib.rs` 的 `run()` 上补
+  `#[cfg_attr(mobile, tauri::mobile_entry_point)]`。
 
 ---
 
@@ -173,7 +183,7 @@ crate 级模块：`src/sysopen.rs`（打开路径/网址）与 `src/imaging.rs`�
 | macOS 壳端到端（起服务、导航、签名） | ⚠️ 待跑 | 需要完整 `tauri build` + 真实 sidecar |
 | Windows 壳 | ✅ CI 出包并冒烟 | `desktop (windows-x64)` 已绿，产物 `moshan-desktop-windows-x64`（7.8 MB）。冒烟链路：起 exe → 等 `config.json` → `/api/ping` 返回 200 |
 | Linux 壳 | ⚠️ 仅配置正确 | 本机无 Linux，CI 只验依赖与 sidecar |
-| Android APK | ⚠️ 本机未构建（无 Android SDK/NDK） | CI `tauri.yml` 的 `android` job：`tauri android init` → 补 INTERNET/明文流量 → `tauri android build --apk --debug` 出包。离线对话缓存（2026-12-22）的 Rust 逻辑本机可用 `cargo test --lib` 单测（解析层 + 本机 TcpListener），真机/模拟器路径待验 |
+| Android APK | ⚠️ 本机未构建（无 Android SDK/NDK） | CI `tauri.yml` 的 `android` job：`tauri android init` → 补 INTERNET/明文流量 → `tauri android build --apk --debug` 出包。口袋 AI 对话离线存档（2026-12-22）的 Rust 逻辑本机有 `cargo test --lib` 单测（清洗 / 远端能力 URL 模式）；真机与远端 IPC 实际放行待验 |
 | 网页版 | ✅ 未受影响 | 与改造前完全一致，没有改任何路由或端口逻辑 |
 | 三平台「打开」/ 缩略图 / 解压 / 进程 | ⚠️ 仅 macOS 实跑 | macOS 上逐个调过（`open` 打点、缩略图字节、zip 逐字节）；Linux/Windows 分支按源码实现，由 CI 冒烟（`cargo build` + `/api/ping` 200）覆盖，未在真机点过 UI |
 
