@@ -100,8 +100,9 @@
 不是整个中台 `/dash`。桌面机需通过 Tailscale
 或局域网可达：Tailscale 走 `plain_port`（默认 8322），局域网需放开 `allow_lan` 并把手机加进
 `lan_allow_ips`。手机一律走明文 HTTP —— 安卓不信任自签证书。
-APK 可在口袋页右上角 `⋯` →「安卓 App · 下载 APK」下载（指向当前 Release 资产
-`Moshan-<版本>-android.apk`，v0.3.27 起）。
+APK 可在口袋页右上角 `⋯` →「安卓 App · 下载 APK」下载：链接指向桌面机的 `/api/android/apk`，
+手机在同一局域网 / Tailscale 下直接从桌面机拿包（不走 GitHub）；把 APK 放到状态目录的
+`updates/Moshan-android.apk` 即可。安装包只含 arm64-v8a、release 构建（strip + LTO）。
 壳内带「口袋对话 · 离线」页：口袋页的 AI 对话每轮自动存进 App 私有目录（浏览器里则点「保存」导出 .md），
 断网也能看历史对话与逐轮步骤（详见 `docs/PLATFORMS.md` 第二节）。
 

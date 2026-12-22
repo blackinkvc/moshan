@@ -30,6 +30,8 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/hostwork", get(pages::hostwork))
         .route("/pair", get(pages::pair))
         .route("/docs/{name}", get(pages::docs))
+        // ---- 安卓安装包直发（不走 GitHub；文件放 <状态目录>/updates/*.apk）
+        .route("/api/android/apk", get(pages::android_apk))
         // ---- 文件 / 媒体
         .route("/api/file", get(files::api_file))
         .route("/api/raw", get(files::api_raw))
