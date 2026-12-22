@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // 职责：口袋页的 AI 入口 —— 「对话」与「上网」。
-//   · 模型跑在 EVO X2 上：虫巢的 LLM 转发 POST {nest}/llm/v1/chat/completions?device=<id>
-//   · 默认用那台机器上的无审查模型 qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive
-//   · 「上网」= 先 cn.bing.com 搜，再抓前 3 个网页正文喂给模型作答，并附来源
+//   两种上游（config 的 ai.upstream 选）：
+//   · "nest"（EVO 路线）：虫巢 LLM 转发 POST {nest}/llm/v1/chat/completions?device=<id>，
+//     模型跑在 EVO X2 上（无审查 qwen3.6-35b…）。EVO 掉线时这条会报离线。
+//   · "cherry"（Cherry Studio 路线）：直连本机 Cherry Studio 的 API 网关
+//     POST {base_url}/chat/completions（默认 http://127.0.0.1:23333/v1，Bearer api_key），
+//     模型写网关 /v1/models 里的 id（如 dashscope:qwen3.5-plus）。不依赖 EVO。
+//   · 「上网」= 先 cn.bing.com 搜，再抓前 3 个网页正文喂给模型作答，并附来源（两条路线共用）
 // 不做：不直连 EVO 的 11434（那台不开入站口，走虫巢出站 poll）；不存对话记录
-//       （对话在手机浏览器 localStorage 里）；不绕过虫巢的鉴权与设备路由。
+//       （对话在手机浏览器 localStorage 里）；不绕过虫巢/Cherry 的鉴权。
 //
 // 配置（可选，写在 Moshan/config.json 的 "ai" 对象里）：
-//   { "nest": "http://127.0.0.1:8782", "device": "evox2",
-//     "model": "qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive",
-//     "label": "EVO · Qwen3.6 无审查", "max_tokens": 4096, "temperature": 0.6 }
+//   { "upstream": "cherry", "base_url": "http://127.0.0.1:23333/v1", "api_key": "cs-sk-…",
+//     "model": "dashscope:qwen3.5-plus", "label": "Cherry · Qwen3.5 Plus",
+//     "max_tokens": 4096, "temperature": 0.6 }
+//   nest 路线另用：{ "upstream": "nest", "nest": "http://127.0.0.1:8782", "device": "evox2",
+//     "model": "qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive", "label": "EVO · Qwen3.6 无审查" }
 
 use crate::paths::Ctx;
 use crate::routes::common::{body_obj, peek};
@@ -28,10 +34,14 @@ use std::time::{Duration, Instant};
 
 type CtxState = State<Arc<Ctx>>;
 
+const DEF_UPSTREAM: &str = "nest";
 const DEF_NEST: &str = "http://127.0.0.1:8782";
 const DEF_DEVICE: &str = "evox2";
 const DEF_MODEL: &str = "qwen3.6-35b-a3b-uncensored-hauhaucs-aggressive";
 const DEF_LABEL: &str = "EVO · Qwen3.6 无审查";
+const DEF_CHERRY_URL: &str = "http://127.0.0.1:23333/v1";
+const DEF_CHERRY_MODEL: &str = "dashscope:qwen3.5-plus";
+const DEF_CHERRY_LABEL: &str = "Cherry · Qwen3.5 Plus";
 const DEF_MAX_TOKENS: u64 = 4096;
 const DEF_TEMP: f64 = 0.6;
 /// 虫巢服务端自己阻塞等 300 秒；这边多留 20 秒拿它的错误原文。
@@ -44,7 +54,33 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/ai/chat", post(chat))
 }
 
-fn conf(ctx: &Ctx) -> (String, String, String, String, u64, f64) {
+struct AiConf {
+    upstream: String,
+    nest: String,
+    device: String,
+    model: String,
+    label: String,
+    max_tokens: u64,
+    temp: f64,
+    base_url: String,
+    api_key: String,
+}
+
+impl AiConf {
+    fn is_cherry(&self) -> bool {
+        self.upstream == "cherry"
+    }
+    /// 报错里对上游的称呼。
+    fn who(&self) -> &'static str {
+        if self.is_cherry() {
+            "Cherry 网关"
+        } else {
+            "EVO 模型"
+        }
+    }
+}
+
+fn conf(ctx: &Ctx) -> AiConf {
     let ai = ctx.cfg.get("ai").cloned().unwrap_or(Value::Null);
     let s = |k: &str, d: &str| {
         ai.get(k)
@@ -53,10 +89,21 @@ fn conf(ctx: &Ctx) -> (String, String, String, String, u64, f64) {
             .filter(|x| !x.is_empty())
             .unwrap_or_else(|| d.to_string())
     };
+    let upstream = s("upstream", DEF_UPSTREAM).to_lowercase();
+    let cherry = upstream == "cherry";
     let nest = s("nest", DEF_NEST).trim_end_matches('/').to_string();
     let device = s("device", DEF_DEVICE);
-    let model = s("model", DEF_MODEL);
-    let label = s("label", DEF_LABEL);
+    let model = s("model", if cherry { DEF_CHERRY_MODEL } else { DEF_MODEL });
+    let label = s("label", if cherry { DEF_CHERRY_LABEL } else { DEF_LABEL });
+    let base_url = s("base_url", DEF_CHERRY_URL)
+        .trim_end_matches('/')
+        .to_string();
+    let api_key = ai
+        .get("api_key")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let max_tokens = ai
         .get("max_tokens")
         .and_then(|v| v.as_u64())
@@ -66,7 +113,17 @@ fn conf(ctx: &Ctx) -> (String, String, String, String, u64, f64) {
         .get("temperature")
         .and_then(|v| v.as_f64())
         .unwrap_or(DEF_TEMP);
-    (nest, device, model, label, max_tokens, temp)
+    AiConf {
+        upstream,
+        nest,
+        device,
+        model,
+        label,
+        max_tokens,
+        temp,
+        base_url,
+        api_key,
+    }
 }
 
 /// 调虫巢的客户端：模型可能要跑好几分钟，超时必须盖过虫巢自己的等待。
@@ -128,24 +185,91 @@ fn friendly_seen(s: &str) -> String {
     }
 }
 
-/// 手机上的状态条：虫巢通不通、EVO 在不在线、用哪个模型。
+/// Cherry 网关的模型清单（GET {base_url}/models）；返 (是否 200, 模型 id 列表, 错误说明)。
+async fn cherry_models(c: &AiConf) -> (bool, Vec<String>, String) {
+    if c.api_key.is_empty() {
+        return (
+            false,
+            vec![],
+            "config 的 ai.api_key 没填（Cherry Studio → 设置 → API 网关的密钥）".to_string(),
+        );
+    }
+    let url = format!("{}/models", c.base_url);
+    let r = quick_client()
+        .get(&url)
+        .bearer_auth(&c.api_key)
+        .send()
+        .await;
+    match r {
+        Ok(x) => {
+            let st = x.status();
+            let raw = x.text().await.unwrap_or_default();
+            let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+            if !st.is_success() {
+                return (
+                    false,
+                    vec![],
+                    format!("Cherry 网关回 HTTP {}：{}", st.as_u16(), cut(&err_text(&v, &raw), 120).as_str()),
+                );
+            }
+            let ids = v
+                .get("data")
+                .and_then(|d| d.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|m| m.get("id").and_then(|i| i.as_str()).map(|s| s.to_string()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            (true, ids, String::new())
+        }
+        Err(e) => (
+            false,
+            vec![],
+            format!("连不上 Cherry 网关（{}）：{}", c.base_url, e),
+        ),
+    }
+}
+
+/// 手机上的状态条：上游通不通、模型在不在、用哪个模型。
 pub async fn status(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Response {
     if let Some(r) = peek(&ctx, &headers, &uri) {
         return r;
     }
-    let (nest, device, model, label, _, _) = conf(&ctx);
+    let c = conf(&ctx);
     let mut out = json!({
         "ok": true,
-        "device": device,
-        "device_name": device,
+        "upstream": c.upstream,
+        "device": c.device,
+        "device_name": c.device,
         "online": false,
         "last_seen": "",
         "last_seen_text": "",
-        "model": model,
-        "label": label,
+        "model": c.model,
+        "label": c.label,
         "nest_ok": false,
         "note": ""
     });
+    if c.is_cherry() {
+        out["device"] = json!("cherry");
+        out["device_name"] = json!("Cherry 网关");
+        let (reachable, ids, why) = cherry_models(&c).await;
+        if !reachable {
+            out["note"] = json!(why);
+            return Json(out).into_response();
+        }
+        out["models_count"] = json!(ids.len());
+        if ids.iter().any(|m| m == &c.model) {
+            out["online"] = json!(true);
+        } else {
+            out["note"] = json!(format!(
+                "Cherry 网关在线，但清单里没有模型 {}（config 的 ai.model 要写 /v1/models 里的 id）",
+                c.model
+            ));
+        }
+        return Json(out).into_response();
+    }
+    let (nest, device) = (c.nest.clone(), c.device.clone());
     match nest_overview(&nest).await {
         Ok(ov) => {
             out["nest_ok"] = json!(true);
@@ -226,7 +350,15 @@ fn err_text(v: &Value, raw: &str) -> String {
 
 async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
     let t0 = Instant::now();
-    let (nest, device, model, label, max_tokens, temp) = conf(ctx);
+    let c = conf(ctx);
+    let (nest, device, model, label, max_tokens, temp) = (
+        c.nest.clone(),
+        c.device.clone(),
+        c.model.clone(),
+        c.label.clone(),
+        c.max_tokens,
+        c.temp,
+    );
     let web = b.get("web").and_then(|v| v.as_bool()).unwrap_or(false);
 
     // 只收 user / assistant 两种；system 由服务端自己拼（上网资料要拼进去）。
@@ -262,10 +394,15 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
         msgs = msgs[msgs.len() - 12..].to_vec();
     }
 
-    // 设备不在线就快返，别让虫巢白等 300 秒。
-    let mut device_name = device.clone();
+    // nest 路线：设备不在线就快返，别让虫巢白等 300 秒。cherry 路线不走这里。
+    let mut device_name = if c.is_cherry() {
+        "Cherry 网关".to_string()
+    } else {
+        device.clone()
+    };
     let mut device_online = false;
-    match nest_overview(&nest).await {
+    if !c.is_cherry() {
+        match nest_overview(&nest).await {
         Ok(ov) => match find_device(&ov, &device) {
             Some(d) => {
                 device_online = d.get("online").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -302,6 +439,7 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
                 "error": format!("连不上虫巢服务 {}：{}", nest, e),
                 "device": device,
             });
+        }
         }
     }
 
@@ -348,7 +486,6 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
         final_msgs.push(json!({"role": role, "content": content}));
     }
 
-    let url = format!("{}/llm/v1/chat/completions?device={}", nest, device);
     let payload = json!({
         "model": model,
         "messages": final_msgs,
@@ -356,14 +493,32 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
         "temperature": temp,
         "stream": false
     });
-    let r = nest_client().post(&url).json(&payload).send().await;
+    let r = if c.is_cherry() {
+        if c.api_key.is_empty() {
+            return json!({
+                "ok": false,
+                "error": "config 的 ai.api_key 没填（Cherry Studio → 设置 → API 网关的密钥）",
+                "took_ms": t0.elapsed().as_millis() as u64,
+            });
+        }
+        let url = format!("{}/chat/completions", c.base_url);
+        nest_client()
+            .post(&url)
+            .bearer_auth(&c.api_key)
+            .json(&payload)
+            .send()
+            .await
+    } else {
+        let url = format!("{}/llm/v1/chat/completions?device={}", nest, device);
+        nest_client().post(&url).json(&payload).send().await
+    };
     let took = t0.elapsed().as_millis() as u64;
     let resp = match r {
         Ok(x) => x,
         Err(e) => {
             return json!({
                 "ok": false,
-                "error": format!("调用 EVO 模型没回包：{}", e),
+                "error": format!("调用 {} 没回包：{}", c.who(), e),
                 "took_ms": took,
                 "sources": sources,
             });
@@ -375,7 +530,7 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
     if !st.is_success() {
         return json!({
             "ok": false,
-            "error": format!("EVO 模型没答上：{}", err_text(&v, &raw)),
+            "error": format!("{} 没答上：{}", c.who(), err_text(&v, &raw)),
             "took_ms": took,
             "sources": sources,
         });
@@ -418,12 +573,13 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
     }
     json!({
         "ok": true,
+        "upstream": c.upstream,
         "content": content,
         "reasoning": reasoning,
         "finish_reason": finish,
         "sources": sources,
         "model": v.get("model").cloned().unwrap_or(json!(model)),
-        "device": device,
+        "device": if c.is_cherry() { json!("cherry") } else { json!(device) },
         "device_name": device_name,
         "label": label,
         "took_ms": took,
