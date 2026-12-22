@@ -44,6 +44,8 @@ Android 跑不了桌面 sidecar：Linux 二进制依赖 glibc，Android 是 bion
 支持 Range 断点续传，和别的接口一样要令牌（口袋页链接自带 `?k=`）。文件不存在时回 404 JSON。
 部署新 APK 只需把文件拷到该目录并覆盖（macOS 状态目录是
 `~/Library/Application Support/Moshan/updates/`），无需重启服务。
+当前包（2026-12-22 起）：release · 仅 arm64-v8a · strip + LTO，约 **7.1 MB**（7,477,501 字节；
+此前 debug 通用包 4 ABI 未剥符号是 463 MB）。
 
 **口袋 AI 对话的离线存档（2026-12-22）**：口袋页的 AI 对话只存在页面
 `localStorage`（`pocket_ai_msgs`，最近 24 条），服务端没有历史接口；断网时远端页面
