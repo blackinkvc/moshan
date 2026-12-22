@@ -37,6 +37,21 @@ Android 跑不了桌面 sidecar：Linux 二进制依赖 glibc，Android 是 bion
 `http://<桌面机>:<端口>/dash?k=<令牌>`。手机侧一律明文 HTTP（安卓不信任自签证书），
 所以桌面机的 `plain_port`（默认 8322，绑 Tailscale 地址）就是给它的入口。
 
+**离线对话（2026-12-22）**：断网时远端 dash 根本加载不出来，所以壳随包带一份本地页
+`frontend/offline.html`（在 `tauri://localhost`，安全上下文）。数据不由页面 fetch，而是
+Rust 侧 `src-tauri/src/offline.rs` 用自带的极简 HTTP GET 客户端拉
+`/api/tasks?range=all`（会话 + 逐轮提问）与 `/api/rounds?range=all`（逐轮步骤），
+原子写到 App 私有目录 `app_data_dir()/offline/{tasks,rounds,meta}.json`；地址/令牌另存
+`app_data_dir()/remote.json`（`connect.html` 保存时同步过来）。
+
+- **为什么不走 WebView 直接 fetch**：服务端没有 CORS 头，本地页跨域拉远端 API 会被拦；
+  走 Rust 侧也没有证书/安全上下文问题，而且不引 reqwest 之类重依赖（Android 交叉编译不加重）。
+- **何时同步（在线自动缓存 + 手动刷新）**：壳启动、`RunEvent::Resumed`（回到前台）、
+  connect.html 点「测试并进入」时各 fire-and-forget 一次；连接页「立即同步」与离线页「刷新」可手动拉。
+  同一时刻只跑一份（`SYNCING` 原子闸），失败保留旧缓存，meta 里记最近一次错误。
+- **离线页看什么**：两档 —— 「对话」按 agent 分组列 `/api/tasks` 的任务，展开看逐轮提问；
+  「步骤」列 `/api/rounds` 的逐轮命令/细节。都支持搜索与按 agent 筛选。
+
 ---
 
 ## 三、为什么 Windows 不做 Swift 原生
@@ -158,7 +173,7 @@ crate 级模块：`src/sysopen.rs`（打开路径/网址）与 `src/imaging.rs`�
 | macOS 壳端到端（起服务、导航、签名） | ⚠️ 待跑 | 需要完整 `tauri build` + 真实 sidecar |
 | Windows 壳 | ✅ CI 出包并冒烟 | `desktop (windows-x64)` 已绿，产物 `moshan-desktop-windows-x64`（7.8 MB）。冒烟链路：起 exe → 等 `config.json` → `/api/ping` 返回 200 |
 | Linux 壳 | ⚠️ 仅配置正确 | 本机无 Linux，CI 只验依赖与 sidecar |
-| Android APK | ⚠️ 未构建过 | 本机无 Android SDK；CI 里 `tauri android init` 生成工程后再打 |
+| Android APK | ⚠️ 本机未构建（无 Android SDK/NDK） | CI `tauri.yml` 的 `android` job：`tauri android init` → 补 INTERNET/明文流量 → `tauri android build --apk --debug` 出包。离线对话缓存（2026-12-22）的 Rust 逻辑本机可用 `cargo test --lib` 单测（解析层 + 本机 TcpListener），真机/模拟器路径待验 |
 | 网页版 | ✅ 未受影响 | 与改造前完全一致，没有改任何路由或端口逻辑 |
 | 三平台「打开」/ 缩略图 / 解压 / 进程 | ⚠️ 仅 macOS 实跑 | macOS 上逐个调过（`open` 打点、缩略图字节、zip 逐字节）；Linux/Windows 分支按源码实现，由 CI 冒烟（`cargo build` + `/api/ping` 200）覆盖，未在真机点过 UI |
 
