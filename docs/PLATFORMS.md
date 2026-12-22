@@ -38,6 +38,11 @@ Android 跑不了桌面 sidecar：Linux 二进制依赖 glibc，Android 是 bion
 不是整个中台 `/dash`。手机侧一律明文 HTTP（安卓不信任自签证书），
 所以桌面机的 `plain_port`（默认 8322，绑 Tailscale 地址）就是给它的入口。
 
+**APK 从哪下**：口袋页右上角 `⋯` →「安卓 App · 下载 APK」直链到
+`https://github.com/blackinkvc/moshan/releases/download/v0.3.27/Moshan-0.3.27-android.apk`
+（地址写在 `moshan/ui.html` 的 `APK_URL`，发新版后改这一行；资产挂在对应 tag 的 Release 下，
+由 `tauri.yml` 的 `attach` job 随打 tag 上传）。
+
 **口袋 AI 对话的离线存档（2026-12-22）**：口袋页的 AI 对话只存在页面
 `localStorage`（`pocket_ai_msgs`，最近 24 条），服务端没有历史接口；断网时远端页面
 根本加载不出来，所以壳随包带一份本地阅读页 `frontend/pocket-offline.html`。
@@ -183,7 +188,7 @@ crate 级模块：`src/sysopen.rs`（打开路径/网址）与 `src/imaging.rs`�
 | macOS 壳端到端（起服务、导航、签名） | ⚠️ 待跑 | 需要完整 `tauri build` + 真实 sidecar |
 | Windows 壳 | ✅ CI 出包并冒烟 | `desktop (windows-x64)` 已绿，产物 `moshan-desktop-windows-x64`（7.8 MB）。冒烟链路：起 exe → 等 `config.json` → `/api/ping` 返回 200 |
 | Linux 壳 | ⚠️ 仅配置正确 | 本机无 Linux，CI 只验依赖与 sidecar |
-| Android APK | ⚠️ 本机未构建（无 Android SDK/NDK） | CI `tauri.yml` 的 `android` job：`tauri android init` → 补 INTERNET/明文流量 → `tauri android build --apk --debug` 出包。口袋 AI 对话离线存档（2026-12-22）的 Rust 逻辑本机有 `cargo test --lib` 单测（清洗 / 远端能力 URL 模式）；真机与远端 IPC 实际放行待验 |
+| Android APK | ✅ 已出包（CI，debug 通用包约 442 MB） | `tauri.yml` 的 `android` job（`tauri android build --apk --debug`）；v0.3.27 起作为 Release 资产 `Moshan-<版本>-android.apk` 提供下载，口袋页 `⋯` 菜单有直链。本机无 Android SDK/NDK；真机上的远端 IPC 放行与离线阅读待验 |
 | 网页版 | ✅ 未受影响 | 与改造前完全一致，没有改任何路由或端口逻辑 |
 | 三平台「打开」/ 缩略图 / 解压 / 进程 | ⚠️ 仅 macOS 实跑 | macOS 上逐个调过（`open` 打点、缩略图字节、zip 逐字节）；Linux/Windows 分支按源码实现，由 CI 冒烟（`cargo build` + `/api/ping` 200）覆盖，未在真机点过 UI |
 
