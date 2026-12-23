@@ -820,3 +820,13 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 .wbt-row .el{font-size:10.5px;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap}
 .wbt-row.done .tt b,.wbt-row.failed .tt b{color:var(--tx2);font-weight:500}
 .wbt-foot{padding:0 13px 7px;font-size:9.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* —— 后台任务卡 v2（2026-12-23b）：项目/对话框/内存占用 —— */
+.wbt-proj{max-width:128px;height:22px;padding:0 6px;border-radius:6px;border:1px solid var(--line);
+  background:var(--card2);color:var(--tx2);font-size:10px;outline:none;cursor:pointer}
+.wbt-proj:focus{border-color:var(--pri)}
+.wbt-row{grid-template-columns:8px minmax(0,1fr) auto}
+.wbt-row .tt .wbt-meta{font-size:9.5px;font-weight:400;color:var(--tx3);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wbt-row .el{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
+.wbt-row .el .mem{font-size:9.5px;color:var(--tx3)}

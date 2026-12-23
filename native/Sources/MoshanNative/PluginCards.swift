@@ -3566,32 +3566,44 @@ func makeWbTasksCard(_ hub: Hub) -> NSView {
         if isFail { dot.toolTip = "失败" }
         let title = cjS(r, "title", cjS(r, "task_id"))
         let cmd = cjS(r, "command")
+        let proj = cjS(r, "project")
+        let sess = cjS(r, "session_title")
+        let meta = [proj, sess].filter { !$0.isEmpty }.joined(separator: " · ")
         let t = tx(title, size: 11.5, weight: isRun ? .semibold : .regular,
                    color: isRun ? T.text : T.text2)
         t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let c = tx(cmd.isEmpty ? ("任务 " + cjS(r, "task_id")) : cmd, size: 9.5, color: T.text3)
+        let c = tx(meta.isEmpty ? (cmd.isEmpty ? ("任务 " + cjS(r, "task_id")) : cmd) : meta,
+                   size: 9.5, color: T.text3)
         c.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let mid = vstack([t, c], spacing: 2)
         mid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let el = tx(dur(cjN(r, "elapsed_sec")), size: 10.5, color: T.text2, mono: true)
         el.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         el.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        let line = hstack([dot, mid, spacer(), el], spacing: 8)
-        line.toolTip = cmd.isEmpty ? title : (title + "\n" + cmd)
+        var right: [NSView] = [el]
+        if let m = r["rss_mb"] as? NSNumber, m.doubleValue > 0 {
+            let mem = tx(String(format: "%.1f MB", m.doubleValue), size: 9.5, color: T.text3, mono: true)
+            mem.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            mem.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            right.append(mem)
+        }
+        let line = hstack([dot, mid, spacer(), vstack(right, spacing: 1)], spacing: 8)
+        line.toolTip = [title, meta.isEmpty ? "" : meta, cmd].filter { !$0.isEmpty }.joined(separator: "\n")
         // 自绘行给死高度，别让 VStackFill 把余量摊到每一行上
         line.heightAnchor.constraint(equalToConstant: 30).isActive = true
         return line
     }
 
     return mSwitchCard("后台任务", icon: "terminal", key: "wbtasks",
-                       chips: [("running", "运行中"), ("recent", "最近结束")]) { mode in
-        let rows = mode == "recent" ? cjA(raw["recent"]) : cjA(raw["running"])
-        let stat = "\(runningN) 个运行中"
+                       chips: [("running", "运行中"), ("recent", "最近结束"), ("history", "全部历史")]) { mode in
+        let rows = mode == "history" ? cjA(raw["history"])
+                 : mode == "recent" ? cjA(raw["recent"]) : cjA(raw["running"])
+        let stat = "\(runningN) 运行中 · 共 \(total) 条"
         if rows.isEmpty {
-            return (stat, [mEmpty(mode == "recent" ? "还没有结束的记录" : "这会儿没有后台任务在跑")])
+            return (stat, [mEmpty(mode == "running" ? "这会儿没有后台任务在跑" : "没有符合条件的记录")])
         }
-        var out: [NSView] = rows.prefix(5).map { row($0) }
-        out.append(tx("留档 \(total) 条 · \(file)", size: 9.5, color: T.text3))
+        var out: [NSView] = rows.prefix(mode == "history" ? 4 : 5).map { row($0) }
+        out.append(tx("留档 \(total) 条 · \(Int(cjN(raw, "projects_n"))) 个项目 · \(file)", size: 9.5, color: T.text3))
         return (stat, out)
     }
 }
