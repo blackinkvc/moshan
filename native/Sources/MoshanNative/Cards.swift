@@ -3518,7 +3518,8 @@ private func makeCardInner(id: String, hub: Hub) -> NSView {
     case "hwmemday": return makeHwMemDayCard(hub)
     case "lifecyc": return makeLifecycCard(hub)
 
-    // Agent 监控页剩下的十六张（网页版 `?v=host` 一共 17 张）
+    // Agent 监控页剩下的十七张（网页版 `?v=host` 一共 18 张）
+    case "wbtasks": return makeWbTasksCard(hub)
     case "hwtask": return makeHwTaskCard(hub)
     case "hwtok": return makeHwTokCard(hub)
     case "hwbill": return makeHwBillCard(hub)

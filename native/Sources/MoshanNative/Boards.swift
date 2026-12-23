@@ -70,7 +70,7 @@ enum CardRows {
         "sysmap": 5, "fdocs": 4, "storm": 5, "hwproc": 8,
         "hwmemday": 5, "lifecyc": 6,
         // —— Agent 监控 ——
-        "hwtask": 9, "hwtok": 4, "hwbill": 4, "hwptok": 4,
+        "wbtasks": 4, "hwtask": 9, "hwtok": 4, "hwbill": 4, "hwptok": 4,
         "hwpsec": 5, "hwagent": 5, "hwprm": 5, "hwphr": 5,
         "hwlink": 5, "hwcal": 6, "hwhod": 5, "hwscreen": 5,
         "hwtime": 5, "hwhour": 5, "hwstrat": 5, "hwindex": 5,
@@ -457,7 +457,7 @@ enum PluginLayout {
     /// 版面版本。改动默认行数表（`CardRows.table`）时 +1 ——
     /// 老存档里那批「2 行 / 3 行」的小高度会把新表顶掉，卡里的正文就又被切了。
     /// 每次升版把三个插件页的存档清一次，下次进来按新表重排。
-    private static let version = 10
+    private static let version = 11
     private static let vkey = "moshan.pluginGeomV"
 
     static func load(_ page: String) -> [String: CardGeom] {

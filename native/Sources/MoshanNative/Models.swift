@@ -785,7 +785,7 @@ enum CardCatalog {
         "hwproc", "hwmemday", "lifecyc",
         "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent", "hwprm",
         "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime", "hwhour",
-        "hwstrat", "hwindex"
+        "hwstrat", "hwindex", "wbtasks"
     ]
 
     static let titles: [String: String] = [
@@ -822,6 +822,7 @@ enum CardCatalog {
         "hwmemday": "今天内存曲线",
         "lifecyc": "本体启停",
         // Agent 监控页
+        "wbtasks": "后台任务",
         "hwtask": "母任务",
         "hwtok": "花费与用量",
         "hwbill": "计费账号",
@@ -852,7 +853,7 @@ enum CardCatalog {
         "inspLog": "doc.text.magnifyingglass", "sysmap": "map", "fdocs": "book",
         "storm": "shield.lefthalf.filled", "hwproc": "chart.bar",
         "hwmemday": "waveform.path.ecg", "lifecyc": "power",
-        "hwtask": "point.3.connected.trianglepath.dotted", "hwtok": "yensign.circle",
+        "wbtasks": "terminal", "hwtask": "point.3.connected.trianglepath.dotted", "hwtok": "yensign.circle",
         "hwbill": "doc.text", "hwptok": "number", "hwpsec": "timer",
         "hwagent": "person.2", "hwprm": "text.bubble", "hwphr": "clock",
         "hwlink": "link", "hwcal": "calendar", "hwhod": "chart.bar.xaxis",
