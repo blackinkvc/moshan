@@ -7,6 +7,9 @@ fn main() {
             "pocket_chat_save",
             "pocket_chat_get",
             "pocket_chat_meta",
+            "probe_host",
+            "discover_hosts",
+            "open_remote",
         ]),
     );
     tauri_build::try_build(attrs).expect("failed to run tauri-build");

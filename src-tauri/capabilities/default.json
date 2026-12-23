@@ -9,6 +9,9 @@
     "core:default",
     "allow-pocket-chat-save",
     "allow-pocket-chat-get",
-    "allow-pocket-chat-meta"
+    "allow-pocket-chat-meta",
+    "allow-probe-host",
+    "allow-discover-hosts",
+    "allow-open-remote"
   ]
 }
