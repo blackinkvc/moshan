@@ -22,6 +22,7 @@ mod mem;
 mod migrate;
 mod molu;
 mod molu_ai;
+mod pairing;
 mod paths;
 mod proxy;
 mod retired;
@@ -321,6 +322,28 @@ async fn main() {
     // 启停账：端口都绑好了才算「起来了」，记在最前面这几行之后 ——
     // 再往前记的话，绑不上端口退出也会留一条 boot，看着像跑过。
     lifecycle::on_boot(&ctx);
+
+    // 手机配对：config.json 旁写连接二维码，再起 UDP 发现应答（只列实际绑上的明文口）。
+    // 局域网排前面（同一 Wi-Fi 延迟最低），Tailscale 兜底在外网用；App 会逐个试通。
+    {
+        let mut pair_hosts: Vec<String> = Vec::new();
+        for want_ts in [false, true] {
+            for b in &bounds {
+                if !matches!(b.role, Role::Network) {
+                    continue;
+                }
+                let ip = b.addr.ip().to_string();
+                if ip.starts_with("100.") == want_ts {
+                    let hp = format!("{ip}:{}", b.addr.port());
+                    if !pair_hosts.contains(&hp) {
+                        pair_hosts.push(hp);
+                    }
+                }
+            }
+        }
+        pairing::write_qr_files(&ctx.state_dir, &pair_hosts, &token);
+        pairing::spawn_discovery(pair_hosts, pairing::machine_name());
+    }
 
     // 端口都绑好了 —— 现在才起后台循环，且在线程里跑（见 start_background 的注释）。
     start_background(ctx.clone());

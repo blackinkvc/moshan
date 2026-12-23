@@ -100,6 +100,8 @@
 不是整个中台 `/dash`。桌面机需通过 Tailscale
 或局域网可达：Tailscale 走 `plain_port`（默认 8322），局域网需放开 `allow_lan` 并把手机加进
 `lan_allow_ips`。手机一律走明文 HTTP —— 安卓不信任自签证书。
+不想手填：桌面端启动会在状态目录（`config.json` 旁）生成 `connect-qr.png`，App 里点「扫码连接」拍它即可；
+App 启动也会在局域网里自动找桌面机（UDP 5354 发现，只给地址不给令牌），令牌填一次就记住。
 APK 可在口袋页右上角 `⋯` →「安卓 App · 下载 APK」下载：链接指向桌面机的 `/api/android/apk`，
 手机在同一局域网 / Tailscale 下直接从桌面机拿包（不走 GitHub）；把 APK 放到状态目录的
 `updates/Moshan-android.apk` 即可。安装包只含 arm64-v8a、release 构建（strip + LTO），约 7.1 MB。

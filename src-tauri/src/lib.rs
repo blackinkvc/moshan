@@ -8,6 +8,8 @@ mod paths;
 mod sidecar;
 /// 口袋 AI 对话的离线存档（两端都编，便于本机 cargo test；实际由口袋页调用）。
 mod pocket_chat;
+/// 手机连接页：探活、局域网发现、原生导航进口袋（同样两端都编）。
+mod pair;
 
 #[cfg(desktop)]
 use std::sync::Mutex;
@@ -117,6 +119,9 @@ pub fn run() {
         pocket_chat::pocket_chat_save,
         pocket_chat::pocket_chat_get,
         pocket_chat::pocket_chat_meta,
+        pair::probe_host,
+        pair::discover_hosts,
+        pair::open_remote,
     ]);
 
     // 关窗 ≠ 退出。红叉只把窗口（连带 WebView、渲染进程）销毁，服务继续跑，

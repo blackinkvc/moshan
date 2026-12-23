@@ -36,7 +36,18 @@ Android 跑不了桌面 sidecar：Linux 二进制依赖 glibc，Android 是 bion
 因此 APK 装完先显示 `connect.html`：填地址、端口、令牌，探测可达后跳到
 `http://<桌面机>:<端口>/?k=<令牌>` —— 根路径 `/` 是**口袋页**（`ui.html`：AI 对话 / 墨录 / 存），
 不是整个中台 `/dash`。手机侧一律明文 HTTP（安卓不信任自签证书），
-所以桌面机的 `plain_port`（默认 8322，绑 Tailscale 地址）就是给它的入口。
+所以桌面机的 `plain_port`（默认 8322，同时绑局域网 IP 与 Tailscale 地址）就是给它的入口。
+
+**免手填连接（2026-12-23）**：
+- **桌面端二维码**：服务端每次启动在状态目录（`config.json` 旁）写 `connect-qr.png` 与
+  `connect-qr.txt`。二维码内容 `moshan://pair?h=<局域网ip:8322>,<tailscale-ip:8322>&k=<令牌>`，
+  App 里点「扫码连接」拍这张图（`jsQR` 本地解码，不需要相机权限）→ 自动填地址/端口/令牌并逐个试通进入。
+- **局域网自动发现**：桌面端起 UDP 5354 应答（`MOSHAN_DISCOVER` → `{"app":"moshan","name","hosts"}`，
+  **不含令牌**）；App 启动（`discover_hosts`）向 `255.255.255.255` 与本机 `/24` 广播，找到后自动填地址，
+  令牌只需手填一次并记在 `localStorage`。下次打开若上次地址还能连，直接进口袋。
+- **探活放 Rust 侧**（`probe_host`）：Android 上壳页面固定是 `https://tauri.localhost`，
+  页面里 `fetch('http://…/api/ping')` 会被混合内容策略直接拦掉——这是之前「填对了也一直提示连不上」的真因；
+  进口袋也改走原生导航 `open_remote`，不依赖页面跨源跳转。
 
 **APK 从哪下（不走 GitHub）**：口袋页右上角 `⋯` →「安卓 App · 下载 APK」是**相对地址**
 `/api/android/apk`，由桌面机的中台直接发给同一局域网 / Tailscale 下的手机，不绕外网。
@@ -192,7 +203,7 @@ crate 级模块：`src/sysopen.rs`（打开路径/网址）与 `src/imaging.rs`�
 | macOS 壳端到端（起服务、导航、签名） | ⚠️ 待跑 | 需要完整 `tauri build` + 真实 sidecar |
 | Windows 壳 | ✅ CI 出包并冒烟 | `desktop (windows-x64)` 已绿，产物 `moshan-desktop-windows-x64`（7.8 MB）。冒烟链路：起 exe → 等 `config.json` → `/api/ping` 返回 200 |
 | Linux 壳 | ⚠️ 仅配置正确 | 本机无 Linux，CI 只验依赖与 sidecar |
-| Android APK | ✅ CI 出包（release · 仅 arm64-v8a · strip + LTO） | `tauri.yml` 的 `android` job：`tauri android build --apk --release --target aarch64`，release 签名走 Secrets（`ANDROID_KEY_*`）；产物经桌面机 `/api/android/apk` 直发（不走 GitHub）。本机无 Android SDK/NDK；真机上的远端 IPC 放行与离线阅读待验 |
+| Android APK | ✅ CI 出包（release · 仅 arm64-v8a · strip + LTO） | `tauri.yml` 的 `android` job：`tauri android build --apk --target aarch64`（Tauri 默认即 release，没有 `--release` 参数），release 签名走 Secrets（`ANDROID_KEY_*`）；产物经桌面机 `/api/android/apk` 直发（不走 GitHub）。本机无 Android SDK/NDK；真机上的远端 IPC 放行与离线阅读待验 |
 | 网页版 | ✅ 未受影响 | 与改造前完全一致，没有改任何路由或端口逻辑 |
 | 三平台「打开」/ 缩略图 / 解压 / 进程 | ⚠️ 仅 macOS 实跑 | macOS 上逐个调过（`open` 打点、缩略图字节、zip 逐字节）；Linux/Windows 分支按源码实现，由 CI 冒烟（`cargo build` + `/api/ping` 200）覆盖，未在真机点过 UI |
 

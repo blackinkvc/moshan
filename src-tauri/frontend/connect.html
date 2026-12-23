@@ -13,7 +13,7 @@
     font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   }
   h1 { margin: 8px 0 4px; font-size: 19px; font-weight: 500; }
-  p.lead { margin: 0 0 20px; color: #6b6a66; font-size: 13px; }
+  p.lead { margin: 0 0 18px; color: #6b6a66; font-size: 13px; }
   label { display: block; margin: 14px 0 6px; font-size: 13px; color: #444441; }
   input {
     width: 100%; padding: 10px 12px; font: inherit; color: #2c2c2a; background: #fff;
@@ -26,46 +26,69 @@
     background: #534AB7; border: 0; border-radius: 10px;
   }
   button:disabled { background: #AFA9EC; }
+  .btns { display: flex; gap: 8px; margin-top: 22px; }
+  .btns button { margin-top: 0; flex: 1; padding: 12px 8px; }
+  .btns #go { flex: 1.35; }
+  .ghost { width: auto; margin-top: 0; padding: 9px 10px; font-size: 13px; font-weight: 500;
+           color: #534AB7; background: #fff; border: 1px solid rgba(0,0,0,.12); border-radius: 10px; }
+  .ghost:disabled { color: #AFA9EC; background: #fff; }
   #msg { margin-top: 14px; font-size: 13px; min-height: 20px; }
   .bad { color: #A32D2D; }
   .good { color: #0F6E56; }
-  .note { margin-top: 26px; padding: 12px 14px; background: #fff; border: 1px solid rgba(0,0,0,.07);
+  .note { margin-top: 24px; padding: 12px 14px; background: #fff; border: 1px solid rgba(0,0,0,.07);
           border-radius: 12px; color: #5F5E5A; font-size: 12px; line-height: 1.7; }
   .note b { font-weight: 500; color: #2c2c2a; }
+  .disc { margin-top: 4px; padding: 12px 14px; background: #fff; border: 1px solid rgba(0,0,0,.07);
+          border-radius: 12px; }
+  .disc-t { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .disc-t b { font-weight: 500; font-size: 13px; }
+  .disc-t .hint { margin: 0; text-align: right; }
+  .disc-list { margin-top: 8px; }
+  .disc-item { display: block; width: 100%; margin-top: 6px; padding: 9px 10px; text-align: left;
+               font-size: 13px; font-weight: 500; color: #2c2c2a; background: #fafaf8;
+               border: 1px solid rgba(0,0,0,.12); border-radius: 10px; }
   .offbox { margin-top: 16px; padding: 12px 14px; background: #fff; border: 1px solid rgba(0,0,0,.07);
             border-radius: 12px; }
   .off-t { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
   .off-t b { font-weight: 500; font-size: 13px; }
   .off-t .hint { margin: 0; text-align: right; }
   .off-btns { display: flex; gap: 8px; margin-top: 10px; }
-  .ghost { width: auto; flex: 1; margin-top: 0; padding: 9px 10px; font-size: 13px; font-weight: 500;
-           color: #534AB7; background: #fff; border: 1px solid rgba(0,0,0,.12); border-radius: 10px; }
-  .ghost:disabled { color: #AFA9EC; background: #fff; }
+  .off-btns .ghost { flex: 1; }
 </style>
 </head>
 <body>
 <h1>连接墨山口袋</h1>
 <p class="lead">Android 版只做口袋：它不跑本机服务，而是连到已经在跑的桌面机，打开对方的口袋页（AI 对话 / 墨录 / 存）。</p>
 
+<div class="disc" id="disc" hidden>
+  <div class="disc-t"><b>局域网里的桌面机</b><span id="discMeta" class="hint">正在查找…</span></div>
+  <div class="disc-list" id="discList"></div>
+</div>
+
 <label for="host">桌面机地址</label>
 <input id="host" placeholder="例如 192.168.0.106 或 100.101.102.103" autocomplete="off" spellcheck="false">
-<p class="hint">Tailscale 的 100.x 地址，或同一局域网内的 IPv4。</p>
+<p class="hint">Tailscale 的 100.x 地址，或同一局域网内的 IPv4。打开 App 会自动在局域网里找。</p>
 
 <label for="port">端口</label>
 <input id="port" placeholder="8322" inputmode="numeric" autocomplete="off">
 
 <label for="token">访问令牌</label>
 <input id="token" placeholder="桌面端 config.json 里的 token" autocomplete="off" spellcheck="false">
-<p class="hint">桌面端用明文端口给手机用时，令牌就在 state/config.json。</p>
+<p class="hint">只需填一次，之后记住。桌面端状态目录里的 connect-qr.png 带地址和令牌，点下面「扫码连接」即可跳过手填。</p>
 
-<button id="go">测试并进入</button>
+<div class="btns">
+  <button id="scan" class="ghost" type="button">扫码连接</button>
+  <button id="go" type="button">测试并进入</button>
+</div>
+<input id="qrFile" type="file" accept="image/*" capture="environment" hidden>
 <div id="msg"></div>
 
 <div class="note">
   <b>连不上时按顺序排查</b><br>
-  1. 桌面端要绑手机可达的地址：Tailscale 用 <b>plain_port</b>（默认 8322），局域网需在配置里放开 <b>allow_lan</b> 并把这台手机加进 <b>lan_allow_ips</b>。<br>
-  2. 安卓不信任自签证书，所以手机侧一律走明文 HTTP，不要填 https 端口。<br>
-  3. 桌面端没开或已休眠时，这里会一直转圈——先在电脑上打开一次中台。
+  1. 在家：手机和电脑连同一个 Wi-Fi，地址填电脑的局域网 IP（如 192.168.x.x），端口 <b>8322</b>。<br>
+  2. 在外：手机和电脑都开 Tailscale，地址填电脑的 <b>100.x</b> 地址，端口仍是 8322。<br>
+  3. 安卓不信任自签证书，所以手机侧一律走明文 HTTP，不要填 https 端口。<br>
+  4. 桌面端没开或已休眠时这里会一直转圈——先在电脑上打开一次中台。
 </div>
 
 <div class="offbox" id="offBox">
@@ -75,10 +98,15 @@
   </div>
 </div>
 
+<script src="jsQR.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   const msg = $('msg');
   const T = (window.__TAURI__ && window.__TAURI__.core) || null;
+  const invoke = (cmd, args) => {
+    if (!T || !T.invoke) return Promise.reject(new Error('no-tauri'));
+    return T.invoke(cmd, args);
+  };
 
   const saved = (() => {
     try { return JSON.parse(localStorage.getItem('moshan.remote') || '{}'); } catch { return {}; }
@@ -98,7 +126,7 @@
   async function refreshOffline() {
     if (!T) { $('offBox').style.display = 'none'; return; }
     let meta = {};
-    try { meta = (await T.invoke('pocket_chat_meta')) || {}; } catch (e) { meta = {}; }
+    try { meta = (await invoke('pocket_chat_meta')) || {}; } catch (e) { meta = {}; }
     const at = Number(meta.at_ms) || 0;
     const n = Number(meta.count) || 0;
     hasOffline = at > 0 && n > 0;
@@ -115,6 +143,13 @@
     msg.className = cls || '';
   }
 
+  function fill(hostport) {
+    const m = String(hostport || '').trim().match(/^([^:\s]+)(?::(\d+))?$/);
+    if (!m) return;
+    $('host').value = m[1];
+    if (m[2]) $('port').value = m[2];
+  }
+
   function base() {
     const host = $('host').value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
     const port = $('port').value.trim();
@@ -124,34 +159,202 @@
     return { host, port, token: $('token').value.trim(), url };
   }
 
-  // 跨源读不到响应头，所以只判断「请求是否发得出去」：能 resolve 就说明地址可达，
-  // 真正的鉴权由随后的页面跳转来判定（错令牌会看到 401 页面，比在这里猜更准）。
-  function probe(url) {
-    return Promise.race([
-      fetch(url + '/api/ping', { mode: 'no-cors', cache: 'no-store' }).then(() => true),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('超时')), 3000)),
-    ]);
+  // 探活走 Rust 侧原生 TCP：壳页面在 Android 上是 https://tauri.localhost，
+  // 页面里 fetch 明文 http 会被混合内容策略拦死（之前「一直连不上」的真因）。
+  // 没有壳（桌面浏览器打开这个页面）时才退回 fetch。
+  async function probe(t) {
+    if (T) {
+      try {
+        const r = await invoke('probe_host', { host: t.host, port: Number(t.port) });
+        return { ok: !!(r && r.ok), error: (r && r.error) || '' };
+      } catch (e) {
+        return { ok: false, error: String(e) };
+      }
+    }
+    try {
+      await Promise.race([
+        fetch(t.url + '/api/ping', { mode: 'no-cors', cache: 'no-store' }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('超时')), 3000)),
+      ]);
+      return { ok: true, error: '' };
+    } catch (e) {
+      return { ok: false, error: '超时' };
+    }
+  }
+
+  async function enter(t) {
+    localStorage.setItem('moshan.remote', JSON.stringify({ host: t.host, port: t.port, token: t.token }));
+    say('已连通，正在进入口袋…', 'good');
+    const url = `${t.url}/?k=${encodeURIComponent(t.token)}`;
+    if (T) {
+      try { await invoke('open_remote', { url }); return; } catch (e) { /* 退回页面导航 */ }
+    }
+    location.replace(url);
+  }
+
+  // —— 局域网自动发现：桌面端 UDP 5354 应答（只给地址，不给令牌） ——
+  let discovered = [];
+  function pickHost(hosts) {
+    const list = Array.isArray(hosts) ? hosts : [];
+    return list.find((h) => !h.startsWith('100.')) || list[0] || '';
+  }
+  function renderDiscovered() {
+    const box = $('disc');
+    const list = $('discList');
+    if (!discovered.length) { box.hidden = true; return; }
+    box.hidden = false;
+    $('discMeta').textContent = '共 ' + discovered.length + ' 台';
+    list.innerHTML = '';
+    discovered.forEach((d) => {
+      const h = pickHost(d.hosts) || d.ip;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'disc-item';
+      b.textContent = d.name + ' · ' + h;
+      b.addEventListener('click', () => {
+        fill(h);
+        say('已选 ' + d.name + '，填好令牌后点「测试并进入」', 'good');
+      });
+      list.appendChild(b);
+    });
+  }
+  async function runDiscover(manual) {
+    if (!T) return;
+    $('disc').hidden = false;
+    $('discMeta').textContent = '正在查找…';
+    let list = [];
+    try { list = await invoke('discover_hosts', { timeoutMs: 1800 }); } catch (e) { list = []; }
+    discovered = Array.isArray(list) ? list : [];
+    if (!discovered.length) {
+      if (manual) {
+        $('discMeta').textContent = '没找到';
+        say('局域网里没找到桌面机：确认电脑开着、手机和电脑在同一个 Wi-Fi', 'bad');
+      } else {
+        $('disc').hidden = true;
+      }
+      return;
+    }
+    renderDiscovered();
+    if (!$('host').value.trim()) {
+      fill(pickHost(discovered[0].hosts) || discovered[0].ip);
+      say('已找到 ' + discovered[0].name + '，填上访问令牌（或扫码）即可进入', 'good');
+    }
   }
 
   $('go').addEventListener('click', async () => {
     let t;
     try { t = base(); } catch (e) { say(e.message, 'bad'); return; }
+    if (!t.token) { say('请填访问令牌（桌面端 config.json 里的 token），或用「扫码连接」', 'bad'); return; }
     $('go').disabled = true;
     say('正在测通…');
-    try {
-      await probe(t.url);
-    } catch {
-      $('go').disabled = false;
-      say(hasOffline
-        ? '连不上：确认电脑开着、地址与端口正确、手机与电脑在同一网络。已有离线对话，可以先点上面的「离线阅读」。'
-        : '连不上：确认电脑开着、地址与端口正确、手机与电脑在同一网络。', 'bad');
+    const r = await probe(t);
+    $('go').disabled = false;
+    if (!r.ok) {
+      const tail = '确认电脑开着、地址与端口正确、手机与电脑在同一网络。';
+      say('连不上：' + (r.error || '超时') + '。' + tail + (hasOffline ? '已有离线对话，可以先点上面的「离线阅读」。' : ''), 'bad');
       return;
     }
-    localStorage.setItem('moshan.remote', JSON.stringify({ host: t.host, port: t.port, token: t.token }));
-    say('已连通，正在进入口袋…', 'good');
-    // 口袋页就是桌面机的根路径 `/`（ui.html），不是整个中台 /dash。
-    location.replace(`${t.url}/?k=${encodeURIComponent(t.token)}`);
+    await enter(t);
   });
+
+  // —— 扫码连接：系统相机拍桌面端的 connect-qr.png，jsQR 在本地解码（不联网、不要相机权限） ——
+  $('scan').addEventListener('click', () => { $('qrFile').value = ''; $('qrFile').click(); });
+  $('qrFile').addEventListener('change', async (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    say('正在识别二维码…');
+    try {
+      const text = await decodeQr(f);
+      if (!text) throw new Error('图片里没识别到二维码');
+      await applyScan(text);
+    } catch (e) {
+      say('扫码失败：' + ((e && e.message) ? e.message : e), 'bad');
+    }
+  });
+
+  function loadImg(file) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      const u = URL.createObjectURL(file);
+      img.onload = () => { URL.revokeObjectURL(u); res(img); };
+      img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('图片打不开')); };
+      img.src = u;
+    });
+  }
+  async function decodeQr(file) {
+    if (!window.jsQR) throw new Error('解码组件没加载');
+    const img = await loadImg(file);
+    const max = 1024;
+    const s = Math.min(1, max / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+    const w = Math.max(1, Math.round((img.naturalWidth || 1) * s));
+    const h = Math.max(1, Math.round((img.naturalHeight || 1) * s));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(img, 0, 0, w, h);
+    const d = g.getImageData(0, 0, w, h);
+    const hit = window.jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+    return hit ? hit.data : '';
+  }
+
+  function parsePair(text) {
+    const raw = String(text || '').trim();
+    // 1) moshan://pair?h=host:port[,host:port]&k=token
+    if (/^moshan:\/\/pair/i.test(raw)) {
+      const q = raw.split('?')[1] || '';
+      const p = new URLSearchParams(q);
+      const hosts = (p.get('h') || '').split(',').map((x) => x.trim()).filter(Boolean);
+      return { hosts, token: p.get('k') || '' };
+    }
+    // 2) http(s)://host:port/?k=token（也兼容别人直接发来的口袋链接）
+    try {
+      const u = new URL(raw);
+      if (u.protocol === 'http:' || u.protocol === 'https:') {
+        return {
+          hosts: [u.hostname + (u.port ? ':' + u.port : '')],
+          token: u.searchParams.get('k') || '',
+        };
+      }
+    } catch (e) { /* 不是链接 */ }
+    return null;
+  }
+
+  async function applyScan(text) {
+    const p = parsePair(text);
+    if (!p || !p.hosts.length) throw new Error('这不是墨山的连接二维码');
+    if (p.token) $('token').value = p.token;
+    const token = $('token').value.trim();
+    if (!token) { fill(p.hosts[0]); say('二维码里没有令牌，请手动填访问令牌', 'bad'); return; }
+    say('已识别，正在测通…');
+    let lastErr = '超时';
+    for (const hp of p.hosts) {
+      fill(hp);
+      let t;
+      try { t = base(); } catch (e) { lastErr = e.message; continue; }
+      const r = await probe(t);
+      if (r.ok) { await enter(t); return; }
+      lastErr = r.error || lastErr;
+    }
+    say('二维码里的桌面机连不上（' + lastErr + '）：确认手机和电脑在同一 Wi-Fi，或把 Tailscale 打开', 'bad');
+  }
+
+  // —— 启动：上次的地址还能连就直接进；否则自动在局域网里找 ——
+  (async () => {
+    if (!T) return;
+    if (saved.host && saved.token) {
+      const t = {
+        host: saved.host,
+        port: saved.port || '8322',
+        token: saved.token,
+        url: 'http://' + saved.host + ':' + (saved.port || '8322'),
+      };
+      say('正在连接上次的桌面机 ' + saved.host + '…');
+      const r = await probe(t);
+      if (r.ok) { await enter(t); return; }
+      say('上次的桌面机连不上（' + (r.error || '超时') + '），正在局域网里找…', 'bad');
+    }
+    await runDiscover(false);
+  })();
 </script>
 </body>
 </html>

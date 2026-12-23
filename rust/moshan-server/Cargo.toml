@@ -105,3 +105,5 @@ zip = { version = "4", default-features = false, features = ["deflate"] }
 # 名叫 z 的库（LNK1181: cannot open input file 'z.lib'）。解压是确定性的，纯 Rust
 # 后端与系统 zlib 逐字节一致；zlib-rs 与 zip 用的是同一个后端，不额外多编一份。
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# 手机配对二维码：纯 Rust、零依赖的 QR 编码器；PNG 外壳自己写（见 pairing.rs）。
+qrcodegen = "1"
