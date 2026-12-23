@@ -293,6 +293,20 @@ fn flag_q(uri: &Uri, key: &str) -> bool {
     int_q(uri, key, 0) != 0
 }
 
+/// GET /api/wbtasks?fresh=1 —— WorkBuddy 后台任务（运行中 + 最近结束），并落盘留档。
+pub async fn wbtasks_api(State(ctx): CtxState, headers: HeaderMap, uri: Uri) -> Response {
+    if let Some(r) = peek(&ctx, &headers, &uri) {
+        return r;
+    }
+    let fresh = flag_q(&uri, "fresh");
+    let c = ctx.clone();
+    let d = match tokio::task::spawn_blocking(move || crate::hostwork::wbtasks::collect(&c, fresh)).await {
+        Ok(v) => v,
+        Err(e) => json!({"ok": false, "error": format!("后台任务采集线程崩了: {e}")}),
+    };
+    Json(d).into_response()
+}
+
 /// GET /api/overview?range=7d|30d|all&fresh=0
 ///
 /// 两段装饰照 Python 的顺序：先 `_with_llm`（llmwatch.snapshot），再

@@ -28,7 +28,7 @@ const PAGES = {
      进程消耗留在巡检（它说的是内存，不是 agent），中台在做的事也留在巡检。 */
   host: { title: 'Agent 监控', ids: [
         // 谁在跑 / 任务
-        'hostwork', 'hwtask',
+        'hostwork', 'wbtasks', 'hwtask',
         // 钱与 token
         'hwtok', 'hwbill', 'hwptok', 'hwpsec', 'hwagent',
         // 说了什么
@@ -54,7 +54,7 @@ const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  host: 'host', hostwork: 'host',                // Agent 监控这一页（含它那张总卡）
+  host: 'host', hostwork: 'host', wbtasks: 'host', // Agent 监控这一页（含它那张总卡）
   ops: 'ops', inspect: 'ops',                    // inspect 是顶栏那颗「巡检」的 id
   nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };

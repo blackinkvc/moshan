@@ -39,6 +39,7 @@ pub mod spec;
 pub mod tasks;
 pub mod trae;
 pub mod util;
+pub mod wbtasks;
 
 
 use crate::paths::Ctx;

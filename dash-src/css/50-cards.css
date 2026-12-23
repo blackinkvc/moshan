@@ -800,3 +800,23 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 @container (max-width:460px){
   .us-head,.us-row{grid-template-columns:minmax(0,1fr) 76px 64px 64px;gap:6px}
 }
+
+/* —— WorkBuddy 后台任务卡（2026-12-23）——
+   跟 WorkBuddy 输入框上方「N 个后台任务运行中」同源，按标题 / 时长 / 命令列出来。 */
+.card[data-card="wbtasks"]{container-type:inline-size;display:flex;flex-direction:column}
+.wbt-body{display:flex;flex-direction:column;gap:6px;padding:9px 0 0;flex:1 1 auto;min-height:0;overflow:hidden}
+.wbt-bar{display:flex;align-items:center;gap:8px;padding:0 13px;flex-wrap:wrap}
+.wbt-bar .wl-view button{padding:0 9px}
+.wbt-hint{margin-left:auto;font-size:9.5px;color:var(--tx3)}
+.wbt-list{flex:1 1 auto;min-height:60px;overflow:auto;padding:2px 12px;display:flex;flex-direction:column;gap:4px}
+.wbt-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center;
+  padding:6px 8px;border-radius:8px;background:var(--card2);cursor:default}
+.wbt-row .dt{width:7px;height:7px;border-radius:50%;background:var(--ok,var(--pri))}
+.wbt-row.done .dt{background:var(--tx3);opacity:.5}
+.wbt-row.failed .dt{background:var(--bad,#e5484d)}
+.wbt-row .tt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wbt-row .tt b{font-size:11.5px;font-weight:600;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wbt-row .tt span{font-size:9.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wbt-row .el{font-size:10.5px;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wbt-row.done .tt b,.wbt-row.failed .tt b{color:var(--tx2);font-weight:500}
+.wbt-foot{padding:0 13px 7px;font-size:9.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

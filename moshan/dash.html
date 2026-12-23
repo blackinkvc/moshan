@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-17a">
+<meta name="moshan-page" content="2026-12-23a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -5622,6 +5622,26 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
 @container (max-width:460px){
   .us-head,.us-row{grid-template-columns:minmax(0,1fr) 76px 64px 64px;gap:6px}
 }
+
+/* —— WorkBuddy 后台任务卡（2026-12-23）——
+   跟 WorkBuddy 输入框上方「N 个后台任务运行中」同源，按标题 / 时长 / 命令列出来。 */
+.card[data-card="wbtasks"]{container-type:inline-size;display:flex;flex-direction:column}
+.wbt-body{display:flex;flex-direction:column;gap:6px;padding:9px 0 0;flex:1 1 auto;min-height:0;overflow:hidden}
+.wbt-bar{display:flex;align-items:center;gap:8px;padding:0 13px;flex-wrap:wrap}
+.wbt-bar .wl-view button{padding:0 9px}
+.wbt-hint{margin-left:auto;font-size:9.5px;color:var(--tx3)}
+.wbt-list{flex:1 1 auto;min-height:60px;overflow:auto;padding:2px 12px;display:flex;flex-direction:column;gap:4px}
+.wbt-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:8px;align-items:center;
+  padding:6px 8px;border-radius:8px;background:var(--card2);cursor:default}
+.wbt-row .dt{width:7px;height:7px;border-radius:50%;background:var(--ok,var(--pri))}
+.wbt-row.done .dt{background:var(--tx3);opacity:.5}
+.wbt-row.failed .dt{background:var(--bad,#e5484d)}
+.wbt-row .tt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.wbt-row .tt b{font-size:11.5px;font-weight:600;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wbt-row .tt span{font-size:9.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wbt-row .el{font-size:10.5px;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wbt-row.done .tt b,.wbt-row.failed .tt b{color:var(--tx2);font-weight:500}
+.wbt-foot{padding:0 13px 7px;font-size:9.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 
 
@@ -5996,6 +6016,29 @@ body.v-more .more-wrap > .card[data-card="transfer"].tf-none .tf-body{height:180
           <button type="button" class="atk-lnk" id="atkSrc">数据源</button></span>
         <button type="button" class="wl-more" id="atkMore">展开全部</button>
       </div>
+    </div>
+  </section>
+
+  <!-- WorkBuddy 后台任务（2026-12-23）：WorkBuddy 面板里「N 个后台任务运行中」那批
+       长驻进程（临时 HTTP 服务、llama-server、改进意见保存服务等），从 WorkBuddy 的
+       后台任务日志与会话短标题配对读出，落 _本机工作/后台任务.jsonl 留档。
+       /api/wbtasks 单独一条轻量接口，不搭 /api/overview 的慢车。 -->
+  <section class="card wbt" data-card="wbtasks" data-hostonly="host" data-title="后台任务" data-h="7">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M2 20h20"/><path d="M7.5 10.5l2 1.5-2 1.5M12 13.5h4.5"/></svg></span>
+      后台任务
+      <span class="r"><span id="wbtStat">—</span><button type="button" class="wh-imp" id="wbtRefresh" title="重新扫描 WorkBuddy 后台任务">刷新</button></span>
+    </div>
+    <div class="wbt-body">
+      <div class="wbt-bar">
+        <div class="wl-view" id="wbtTabs" role="group" aria-label="后台任务视图">
+          <button type="button" data-wbttab="running" class="on">运行中</button>
+          <button type="button" data-wbttab="recent">最近结束</button>
+        </div>
+        <span class="wbt-hint">WorkBuddy 后台任务</span>
+      </div>
+      <div class="wbt-list" id="wbtList"></div>
+      <div class="wbt-foot"><span id="wbtFoot">数据源：WorkBuddy 后台任务日志</span></div>
     </div>
   </section>
 
@@ -15558,6 +15601,8 @@ function renderHW() {
   // 母任务（2026-11-25）：紧挨着 Agent 监控那张，吃 /api/tasks —— 它比 workstat
   // 便宜（增量扫会话库 + 6 秒缓存），但也不必替首页/巡检页拉。
   if (VIEW_PAGE === 'host') loadTSK();
+  // WorkBuddy 后台任务（2026-12-23）：独立轻量接口，不搭 overview 的慢车
+  if (VIEW_PAGE === 'host') loadWBT();
   // 今天内存曲线（2026-11-29）：一天的桶，5 分钟才一笔，60 秒刷一次足够；
   // 走巡检的接口，跟 /api/overview 那套不是一条路 —— 中台重启也不该让它空着。
   if (VIEW_PAGE === 'ops') loadMemDay();
@@ -15819,6 +15864,71 @@ function kickLive(nRun) {
   }, 15000);
 }
 
+
+/* ---- WorkBuddy 后台任务（2026-12-23）----
+   数据走 /api/wbtasks，跟 /api/overview 分开：overview 慢，后台任务不该被它拖住。
+   服务端落 _本机工作/后台任务.jsonl，页面只显示运行中 + 最近结束。 */
+const WBT = { at: 0, data: null, err: '', loading: false, tab: 'running' };
+async function loadWBT(force) {
+  if (WBT.loading) return;
+  if (!force && WBT.at && Date.now() - WBT.at < 20000) { renderWBT(); return; }
+  WBT.loading = true;
+  try {
+    const d = await api('/api/wbtasks' + (force ? '?fresh=1' : ''), { timeout: 15000 });
+    if (!d || d.ok === false) throw new Error((d && d.error) || '后台任务读取失败');
+    WBT.data = d; WBT.err = '';
+  } catch (e) {
+    WBT.err = e.message || '读取失败';
+  }
+  WBT.at = Date.now();
+  WBT.loading = false;
+  renderWBT();
+}
+function wbtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s >= 86400) return Math.floor(s / 86400) + '天' + Math.floor((s % 86400) / 3600) + '时';
+  if (s >= 3600) return Math.floor(s / 3600) + 'h' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + 'm';
+  if (s >= 60) return Math.floor(s / 60) + '分' + String(s % 60).padStart(2, '0') + '秒';
+  return s + '秒';
+}
+function renderWBT() {
+  const box = $('wbtList'), stat = $('wbtStat'), foot = $('wbtFoot');
+  if (!box) return;
+  const d = WBT.data;
+  if (!d) {
+    box.innerHTML = '<div class="hr-empty"><span>' + esc(WBT.err || '读取中…') + '</span></div>';
+    if (stat) stat.textContent = '—';
+    return;
+  }
+  const rows = WBT.tab === 'recent' ? (d.recent || []) : (d.running || []);
+  if (stat) stat.textContent = (d.running_n || 0) + ' 个运行中';
+  if (foot) foot.textContent = '留档 ' + (d.total || 0) + ' 条 · ' + (d.file || '');
+  if (!rows.length) {
+    box.innerHTML = '<div class="hr-empty"><span>' + (WBT.tab === 'recent' ? '还没有结束的记录' : '这会儿没有后台任务在跑') + '</span></div>';
+    return;
+  }
+  box.innerHTML = rows.map(function (r) {
+    const st = String(r.status || '');
+    const cls = st === 'running' ? '' : (st === 'failed' ? 'failed' : 'done');
+    const title = r.title || r.command || r.task_id;
+    const cmd = r.command || '';
+    return '<div class="wbt-row ' + cls + '" title="' + esc(cmd) + '">'
+      + '<i class="dt"></i>'
+      + '<span class="tt"><b>' + esc(title) + '</b><span>' + esc(cmd || ('任务 ' + r.task_id)) + '</span></span>'
+      + '<span class="el">' + esc(wbtDur(r.elapsed_sec)) + '</span></div>';
+  }).join('');
+}
+
+$('wbtTabs') && $('wbtTabs').addEventListener('click', function (e) {
+  const b = e.target.closest('button[data-wbttab]');
+  if (!b) return;
+  WBT.tab = b.dataset.wbttab;
+  [].forEach.call(this.querySelectorAll('button'), x => x.classList.toggle('on', x === b));
+  renderWBT();
+});
+$('wbtRefresh') && $('wbtRefresh').addEventListener('click', function (e) {
+  e.preventDefault(); loadWBT(true);
+});
 /* ============================================================
    第五档：合表（2026-11-21 实装，原型见 _test/合表原型.html）
    ------------------------------------------------------------
@@ -22982,7 +23092,7 @@ const PAGES = {
      进程消耗留在巡检（它说的是内存，不是 agent），中台在做的事也留在巡检。 */
   host: { title: 'Agent 监控', ids: [
         // 谁在跑 / 任务
-        'hostwork', 'hwtask',
+        'hostwork', 'wbtasks', 'hwtask',
         // 钱与 token
         'hwtok', 'hwbill', 'hwptok', 'hwpsec', 'hwagent',
         // 说了什么
@@ -23008,7 +23118,7 @@ const VIEW_PAGE = (VIEW_V && PAGES[VIEW_V]) ? VIEW_V : '';
 /* 胶囊 / 卡片 → 页面。没写进来的，仍然是「外部服务」或「内容页」。 */
 const PAGE_OF = {
   flowlog: 'flow', ledger: 'flow', transfer: 'flow',
-  host: 'host', hostwork: 'host',                // Agent 监控这一页（含它那张总卡）
+  host: 'host', hostwork: 'host', wbtasks: 'host', // Agent 监控这一页（含它那张总卡）
   ops: 'ops', inspect: 'ops',                    // inspect 是顶栏那颗「巡检」的 id
   nest: 'nest'                                   // 顶栏那颗「虫巢思维」药丸 → 这一页
 };

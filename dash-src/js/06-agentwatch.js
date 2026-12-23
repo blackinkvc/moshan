@@ -1140,6 +1140,8 @@ function renderHW() {
   // 母任务（2026-11-25）：紧挨着 Agent 监控那张，吃 /api/tasks —— 它比 workstat
   // 便宜（增量扫会话库 + 6 秒缓存），但也不必替首页/巡检页拉。
   if (VIEW_PAGE === 'host') loadTSK();
+  // WorkBuddy 后台任务（2026-12-23）：独立轻量接口，不搭 overview 的慢车
+  if (VIEW_PAGE === 'host') loadWBT();
   // 今天内存曲线（2026-11-29）：一天的桶，5 分钟才一笔，60 秒刷一次足够；
   // 走巡检的接口，跟 /api/overview 那套不是一条路 —— 中台重启也不该让它空着。
   if (VIEW_PAGE === 'ops') loadMemDay();
@@ -1401,3 +1403,68 @@ function kickLive(nRun) {
   }, 15000);
 }
 
+
+/* ---- WorkBuddy 后台任务（2026-12-23）----
+   数据走 /api/wbtasks，跟 /api/overview 分开：overview 慢，后台任务不该被它拖住。
+   服务端落 _本机工作/后台任务.jsonl，页面只显示运行中 + 最近结束。 */
+const WBT = { at: 0, data: null, err: '', loading: false, tab: 'running' };
+async function loadWBT(force) {
+  if (WBT.loading) return;
+  if (!force && WBT.at && Date.now() - WBT.at < 20000) { renderWBT(); return; }
+  WBT.loading = true;
+  try {
+    const d = await api('/api/wbtasks' + (force ? '?fresh=1' : ''), { timeout: 15000 });
+    if (!d || d.ok === false) throw new Error((d && d.error) || '后台任务读取失败');
+    WBT.data = d; WBT.err = '';
+  } catch (e) {
+    WBT.err = e.message || '读取失败';
+  }
+  WBT.at = Date.now();
+  WBT.loading = false;
+  renderWBT();
+}
+function wbtDur(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  if (s >= 86400) return Math.floor(s / 86400) + '天' + Math.floor((s % 86400) / 3600) + '时';
+  if (s >= 3600) return Math.floor(s / 3600) + 'h' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + 'm';
+  if (s >= 60) return Math.floor(s / 60) + '分' + String(s % 60).padStart(2, '0') + '秒';
+  return s + '秒';
+}
+function renderWBT() {
+  const box = $('wbtList'), stat = $('wbtStat'), foot = $('wbtFoot');
+  if (!box) return;
+  const d = WBT.data;
+  if (!d) {
+    box.innerHTML = '<div class="hr-empty"><span>' + esc(WBT.err || '读取中…') + '</span></div>';
+    if (stat) stat.textContent = '—';
+    return;
+  }
+  const rows = WBT.tab === 'recent' ? (d.recent || []) : (d.running || []);
+  if (stat) stat.textContent = (d.running_n || 0) + ' 个运行中';
+  if (foot) foot.textContent = '留档 ' + (d.total || 0) + ' 条 · ' + (d.file || '');
+  if (!rows.length) {
+    box.innerHTML = '<div class="hr-empty"><span>' + (WBT.tab === 'recent' ? '还没有结束的记录' : '这会儿没有后台任务在跑') + '</span></div>';
+    return;
+  }
+  box.innerHTML = rows.map(function (r) {
+    const st = String(r.status || '');
+    const cls = st === 'running' ? '' : (st === 'failed' ? 'failed' : 'done');
+    const title = r.title || r.command || r.task_id;
+    const cmd = r.command || '';
+    return '<div class="wbt-row ' + cls + '" title="' + esc(cmd) + '">'
+      + '<i class="dt"></i>'
+      + '<span class="tt"><b>' + esc(title) + '</b><span>' + esc(cmd || ('任务 ' + r.task_id)) + '</span></span>'
+      + '<span class="el">' + esc(wbtDur(r.elapsed_sec)) + '</span></div>';
+  }).join('');
+}
+
+$('wbtTabs') && $('wbtTabs').addEventListener('click', function (e) {
+  const b = e.target.closest('button[data-wbttab]');
+  if (!b) return;
+  WBT.tab = b.dataset.wbttab;
+  [].forEach.call(this.querySelectorAll('button'), x => x.classList.toggle('on', x === b));
+  renderWBT();
+});
+$('wbtRefresh') && $('wbtRefresh').addEventListener('click', function (e) {
+  e.preventDefault(); loadWBT(true);
+});

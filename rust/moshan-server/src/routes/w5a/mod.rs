@@ -56,6 +56,7 @@ pub fn router() -> Router<Arc<Ctx>> {
         .route("/api/sources", get(hostwork::sources_api))
         .route("/api/hourly", get(hourly::hourly_api))
         .route("/api/overview", get(hostwork::overview_api))
+        .route("/api/wbtasks", get(hostwork::wbtasks_api))
         // —— 本体启停（读账 / 桌面壳补记）
         .route(
             "/api/lifecycle",

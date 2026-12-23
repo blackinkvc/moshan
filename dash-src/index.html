@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-17a">
+<meta name="moshan-page" content="2026-12-23a">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -408,6 +408,29 @@
           <button type="button" class="atk-lnk" id="atkSrc">数据源</button></span>
         <button type="button" class="wl-more" id="atkMore">展开全部</button>
       </div>
+    </div>
+  </section>
+
+  <!-- WorkBuddy 后台任务（2026-12-23）：WorkBuddy 面板里「N 个后台任务运行中」那批
+       长驻进程（临时 HTTP 服务、llama-server、改进意见保存服务等），从 WorkBuddy 的
+       后台任务日志与会话短标题配对读出，落 _本机工作/后台任务.jsonl 留档。
+       /api/wbtasks 单独一条轻量接口，不搭 /api/overview 的慢车。 -->
+  <section class="card wbt" data-card="wbtasks" data-hostonly="host" data-title="后台任务" data-h="7">
+    <div class="card-h">
+      <span class="ci"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M2 20h20"/><path d="M7.5 10.5l2 1.5-2 1.5M12 13.5h4.5"/></svg></span>
+      后台任务
+      <span class="r"><span id="wbtStat">—</span><button type="button" class="wh-imp" id="wbtRefresh" title="重新扫描 WorkBuddy 后台任务">刷新</button></span>
+    </div>
+    <div class="wbt-body">
+      <div class="wbt-bar">
+        <div class="wl-view" id="wbtTabs" role="group" aria-label="后台任务视图">
+          <button type="button" data-wbttab="running" class="on">运行中</button>
+          <button type="button" data-wbttab="recent">最近结束</button>
+        </div>
+        <span class="wbt-hint">WorkBuddy 后台任务</span>
+      </div>
+      <div class="wbt-list" id="wbtList"></div>
+      <div class="wbt-foot"><span id="wbtFoot">数据源：WorkBuddy 后台任务日志</span></div>
     </div>
   </section>
 
