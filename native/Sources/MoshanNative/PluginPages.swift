@@ -522,12 +522,12 @@ final class InspectPage: PluginPage {
 
 // MARK: - Agent 监控
 
-/// Agent 监控页 = 网页版 `?v=host` 那一套（16 张）。
+/// Agent 监控页 = 网页版 `?v=host` 那一套（18 张）。
 @MainActor
 final class HostworkPage: PluginPage {
     override var webPath: String { "/dash?v=host" }
 
-    static let pageIDs = ["hostwork", "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent",
+    static let pageIDs = ["hostwork", "wbtasks", "hwtask", "hwtok", "hwbill", "hwptok", "hwpsec", "hwagent",
                           "hwprm", "hwphr", "hwlink", "hwcal", "hwhod", "hwscreen", "hwtime",
                           "hwhour", "hwstrat", "hwindex"]
 

@@ -60,6 +60,8 @@ final class Hub {
     /// `/api/tasks?range=all`：母任务那张卡要的会话树（空间 → 会话 → 说过的话）。
     /// 一次拉全量，窗口（7 天 / 30 天 / 全部）在前端切片 —— 换范围不再等 0.6 秒的会话库扫描。
     private(set) var tasksRaw: [String: Any] = [:]
+    /// `/api/wbtasks`：WorkBuddy「后台任务」卡（运行中 + 最近结束），独立轻量接口。
+    private(set) var wbtasksRaw: [String: Any] = [:]
     /// 进插件页时按需拉那几路（工作台日常不拉，省一次 2–5 秒的扫描）
     private(set) var extrasLoaded = false
     private(set) var lastRefresh: Date?
@@ -238,11 +240,13 @@ final class Hub {
         async let w = loadRaw("/api/workstat", query: ["days": "180", "apps": "1"])
         async let i = loadRaw("/api/inspect/state")
         async let t = loadRaw("/api/tasks", query: ["range": "all"])
-        let (pd, wd, idd, td) = await (p, w, i, t)
+        async let wb = loadRaw("/api/wbtasks")
+        let (pd, wd, idd, td, wbd) = await (p, w, i, t, wb)
         if let pd { pulseRaw = (try? JSONSerialization.jsonObject(with: pd)) as? [String: Any] ?? [:] }
         if let wd { workstatRaw = (try? JSONSerialization.jsonObject(with: wd)) as? [String: Any] ?? [:] }
         if let idd { inspectRaw = (try? JSONSerialization.jsonObject(with: idd)) as? [String: Any] ?? [:] }
         if let td { tasksRaw = (try? JSONSerialization.jsonObject(with: td)) as? [String: Any] ?? [:] }
+        if let wbd { wbtasksRaw = (try? JSONSerialization.jsonObject(with: wbd)) as? [String: Any] ?? [:] }
         if !overviewRaw.isEmpty { extrasLoaded = true }
         onChange?()
     }

@@ -3537,6 +3537,62 @@ final class DayMatrix: NSView {
     }
 }
 
+/// WorkBuddy「后台任务」：跟 WorkBuddy 输入框上方「N 个后台任务运行中」同源。
+/// 数据走 /api/wbtasks（轻量独立接口，不搭 /api/overview 的慢车），
+/// 两档：运行中 / 最近结束，行内是状态点 + 标题 + 命令 + 时长。
+@MainActor
+func makeWbTasksCard(_ hub: Hub) -> NSView {
+    let raw = hub.wbtasksRaw
+    let runningN = Int(cjN(raw, "running_n"))
+    let total = Int(cjN(raw, "total"))
+    let file = cjS(raw, "file")
+
+    func dur(_ sec: Double) -> String {
+        let s = max(0, Int(sec))
+        if s >= 86400 { return "\(s / 86400)天\((s % 86400) / 3600)时" }
+        if s >= 3600 { return String(format: "%dh%02dm", s / 3600, (s % 3600) / 60) }
+        if s >= 60 { return String(format: "%d分%02d秒", s / 60, s % 60) }
+        return "\(s)秒"
+    }
+
+    func row(_ r: [String: Any]) -> NSView {
+        let st = cjS(r, "status")
+        let isRun = st == "running"
+        let isFail = st == "failed"
+        let dot = DotView(on: isRun)
+        if isFail { dot.toolTip = "失败" }
+        let title = cjS(r, "title", cjS(r, "task_id"))
+        let cmd = cjS(r, "command")
+        let t = tx(title, size: 11.5, weight: isRun ? .semibold : .regular,
+                   color: isRun ? T.text : T.text2)
+        t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let c = tx(cmd.isEmpty ? ("任务 " + cjS(r, "task_id")) : cmd, size: 9.5, color: T.text3)
+        c.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let mid = vstack([t, c], spacing: 2)
+        mid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let el = tx(dur(cjN(r, "elapsed_sec")), size: 10.5, color: T.text2, mono: true)
+        el.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        el.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let line = hstack([dot, mid, spacer(), el], spacing: 8)
+        line.toolTip = cmd.isEmpty ? title : (title + "\n" + cmd)
+        // 自绘行给死高度，别让 VStackFill 把余量摊到每一行上
+        line.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        return line
+    }
+
+    return mSwitchCard("后台任务", icon: "terminal", key: "wbtasks",
+                       chips: [("running", "运行中"), ("recent", "最近结束")]) { mode in
+        let rows = mode == "recent" ? cjA(raw["recent"]) : cjA(raw["running"])
+        let stat = "\(runningN) 个运行中"
+        if rows.isEmpty {
+            return (stat, [mEmpty(mode == "recent" ? "还没有结束的记录" : "这会儿没有后台任务在跑")])
+        }
+        var out: [NSView] = rows.prefix(5).map { row($0) }
+        out.append(tx("留档 \(total) 条 · \(file)", size: 9.5, color: T.text3))
+        return (stat, out)
+    }
+}
+
 /// 母任务：一张会话树，六个视角（列表 / 甘特 / 排行 / 热图 / 成本 / 效率）。
 @MainActor
 func makeHwTaskCard(_ hub: Hub) -> NSView {
