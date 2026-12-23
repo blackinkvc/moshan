@@ -3474,7 +3474,10 @@ final class DayMatrix: NSView {
         let cw = wAll / CGFloat(days.count)
         // 正方形模式：格子边长固定，列宽可能比它宽（30 天摊满整行就是这样），
         // 那就把格子摆在列中央 —— 日期对得上，也不会拉成条。
-        let side = square > 0 ? min(square, max(3, cw - 1)) : cw - 0.9
+        let cellW = square > 0 ? min(square, max(3, cw - 1)) : cw - 0.9
+        // 甘特的格子横向铺满列宽连成条，但高度必须小于行高 —— 宽卡时 cw 会涨到
+        // 20pt 以上，早先直接拿 cw 当边长，格子比 rowH 还高，上下两行就叠在一起了。
+        let cellH = square > 0 ? cellW : min(cellW, max(4, rowH - 4))
         let stepH = square > 0 ? square + 3 : rowH
         if showAxis {
             let step = days.count <= 16 ? 1 : (days.count <= 40 ? 5 : 10)
@@ -3509,19 +3512,19 @@ final class DayMatrix: NSView {
                     // 动过但没 token 账（TRAE 那种）：浅灰，不冒充精确的量
                     c = T.text3.withAlphaComponent(0.22)
                 }
-                let cx = x0 + CGFloat(i) * cw + (cw - side) / 2
-                let cy = y + (stepH - side) / 2
+                let cx = x0 + CGFloat(i) * cw + (cw - cellW) / 2
+                let cy = y + (stepH - cellH) / 2
                 if let c {
                     c.setFill()
-                    NSBezierPath(roundedRect: NSRect(x: cx, y: cy, width: max(1, side),
-                                                     height: max(1, side)),
+                    NSBezierPath(roundedRect: NSRect(x: cx, y: cy, width: max(1, cellW),
+                                                     height: max(1, cellH)),
                                  xRadius: 2, yRadius: 2).fill()
                 }
                 if d == today && (v > 0 || act > 0) {
                     T.text3.withAlphaComponent(0.55).setStroke()
                     let p = NSBezierPath(roundedRect: NSRect(x: cx + 0.5, y: cy + 0.5,
-                                                             width: max(1, side - 1),
-                                                             height: max(1, side - 1)),
+                                                             width: max(1, cellW - 1),
+                                                             height: max(1, cellH - 1)),
                                          xRadius: 2, yRadius: 2)
                     p.lineWidth = 1
                     p.stroke()
@@ -3644,7 +3647,7 @@ func makeHwTaskCard(_ hub: Hub) -> NSView {
             let m = DayMatrix()
             m.days = dayList
             m.today = today
-            m.rowH = 16
+            m.rowH = 20
             m.rows = moms.prefix(10).map {
                 DayMatrix.Row(name: $0.name, tok: $0.tok, tokDay: $0.tokDay, act: $0.act)
             }
