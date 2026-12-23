@@ -1407,15 +1407,16 @@ function kickLive(nRun) {
 /* ---- WorkBuddy 后台任务（2026-12-23）----
    数据走 /api/wbtasks，跟 /api/overview 分开：overview 慢，后台任务不该被它拖住。
    服务端落 _本机工作/后台任务.jsonl，页面只显示运行中 + 最近结束。 */
-const WBT = { at: 0, data: null, err: '', loading: false, tab: 'running' };
+const WBT = { at: 0, data: null, err: '', loading: false, tab: 'running', proj: '' };
 async function loadWBT(force) {
   if (WBT.loading) return;
   if (!force && WBT.at && Date.now() - WBT.at < 20000) { renderWBT(); return; }
   WBT.loading = true;
   try {
-    const d = await api('/api/wbtasks' + (force ? '?fresh=1' : ''), { timeout: 15000 });
+    const d = await api('/api/wbtasks' + (force ? '?fresh=1' : ''), { timeout: 30000 });
     if (!d || d.ok === false) throw new Error((d && d.error) || '后台任务读取失败');
     WBT.data = d; WBT.err = '';
+    fillWBTProjects(d);
   } catch (e) {
     WBT.err = e.message || '读取失败';
   }
@@ -1423,12 +1424,26 @@ async function loadWBT(force) {
   WBT.loading = false;
   renderWBT();
 }
+function fillWBTProjects(d) {
+  const sel = $('wbtProj');
+  if (!sel) return;
+  const cur = WBT.proj, list = d.projects || [];
+  sel.innerHTML = '<option value="">全部项目</option>' + list.map(function (p) {
+    return '<option value="' + esc(p) + '"' + (p === cur ? ' selected' : '') + '>' + esc(p) + '</option>';
+  }).join('');
+  sel.value = cur;
+}
 function wbtDur(sec) {
   const s = Math.max(0, Math.round(Number(sec) || 0));
   if (s >= 86400) return Math.floor(s / 86400) + '天' + Math.floor((s % 86400) / 3600) + '时';
   if (s >= 3600) return Math.floor(s / 3600) + 'h' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + 'm';
   if (s >= 60) return Math.floor(s / 60) + '分' + String(s % 60).padStart(2, '0') + '秒';
   return s + '秒';
+}
+function wbtRows(d) {
+  if (WBT.tab === 'history') return d.history || [];
+  if (WBT.tab === 'recent') return d.recent || [];
+  return d.running || [];
 }
 function renderWBT() {
   const box = $('wbtList'), stat = $('wbtStat'), foot = $('wbtFoot');
@@ -1439,22 +1454,25 @@ function renderWBT() {
     if (stat) stat.textContent = '—';
     return;
   }
-  const rows = WBT.tab === 'recent' ? (d.recent || []) : (d.running || []);
-  if (stat) stat.textContent = (d.running_n || 0) + ' 个运行中';
-  if (foot) foot.textContent = '留档 ' + (d.total || 0) + ' 条 · ' + (d.file || '');
+  let rows = wbtRows(d);
+  if (WBT.proj) rows = rows.filter(function (r) { return r.project === WBT.proj; });
+  if (stat) stat.textContent = (d.running_n || 0) + ' 运行中 · 共 ' + (d.total || 0) + ' 条';
+  if (foot) foot.textContent = '留档 ' + (d.total || 0) + ' 条 · ' + (d.projects_n || 0) + ' 个项目 · ' + (d.file || '');
   if (!rows.length) {
-    box.innerHTML = '<div class="hr-empty"><span>' + (WBT.tab === 'recent' ? '还没有结束的记录' : '这会儿没有后台任务在跑') + '</span></div>';
+    box.innerHTML = '<div class="hr-empty"><span>' + (WBT.tab === 'running' ? '这会儿没有后台任务在跑' : '没有符合条件的记录') + '</span></div>';
     return;
   }
   box.innerHTML = rows.map(function (r) {
     const st = String(r.status || '');
     const cls = st === 'running' ? '' : (st === 'failed' ? 'failed' : 'done');
     const title = r.title || r.command || r.task_id;
-    const cmd = r.command || '';
-    return '<div class="wbt-row ' + cls + '" title="' + esc(cmd) + '">'
+    const meta = [r.project, r.session_title].filter(Boolean).join(' · ');
+    const mem = (r.rss_mb === null || r.rss_mb === undefined) ? '' : Number(r.rss_mb).toFixed(1) + ' MB';
+    return '<div class="wbt-row ' + cls + '" title="' + esc(r.command || title) + '">'
       + '<i class="dt"></i>'
-      + '<span class="tt"><b>' + esc(title) + '</b><span>' + esc(cmd || ('任务 ' + r.task_id)) + '</span></span>'
-      + '<span class="el">' + esc(wbtDur(r.elapsed_sec)) + '</span></div>';
+      + '<span class="tt"><b>' + esc(title) + '</b>'
+      + '<span class="wbt-meta">' + esc(meta || (r.command || ('任务 ' + r.task_id))) + '</span></span>'
+      + '<span class="el"><span>' + esc(wbtDur(r.elapsed_sec)) + '</span>' + (mem ? '<span class="mem">' + esc(mem) + '</span>' : '') + '</span></div>';
   }).join('');
 }
 
@@ -1464,6 +1482,9 @@ $('wbtTabs') && $('wbtTabs').addEventListener('click', function (e) {
   WBT.tab = b.dataset.wbttab;
   [].forEach.call(this.querySelectorAll('button'), x => x.classList.toggle('on', x === b));
   renderWBT();
+});
+$('wbtProj') && $('wbtProj').addEventListener('change', function (e) {
+  WBT.proj = e.target.value; renderWBT();
 });
 $('wbtRefresh') && $('wbtRefresh').addEventListener('click', function (e) {
   e.preventDefault(); loadWBT(true);

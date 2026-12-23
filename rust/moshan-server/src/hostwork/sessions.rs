@@ -1345,6 +1345,10 @@ pub fn self_items_from(p: &Path, since_ms: f64, fallback: &str) -> Vec<Value> {
         if !o.is_object() {
             continue;
         }
+        // 后台任务并入同一份账，但它们由「后台任务」卡单独展示，不混进自述流
+        if str_or(o.get("kind")) == "background_task" {
+            continue;
+        }
         let at = o.get("at").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let ts = at * 1000.0;
         if ts == 0.0 || ts < since_ms {

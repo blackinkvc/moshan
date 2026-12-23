@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-23a">
+<meta name="moshan-page" content="2026-12-23b">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -426,11 +426,13 @@
         <div class="wl-view" id="wbtTabs" role="group" aria-label="后台任务视图">
           <button type="button" data-wbttab="running" class="on">运行中</button>
           <button type="button" data-wbttab="recent">最近结束</button>
+          <button type="button" data-wbttab="history">全部历史</button>
         </div>
+        <select id="wbtProj" class="wbt-proj" title="按项目筛选"><option value="">全部项目</option></select>
         <span class="wbt-hint">WorkBuddy 后台任务</span>
       </div>
       <div class="wbt-list" id="wbtList"></div>
-      <div class="wbt-foot"><span id="wbtFoot">数据源：WorkBuddy 后台任务日志</span></div>
+      <div class="wbt-foot"><span id="wbtFoot">并入 Agent自述.jsonl</span></div>
     </div>
   </section>
 
