@@ -22,8 +22,9 @@ use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Map, Value};
+use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const PERSONAL_DIR: &str = "09-个人工作台";
 const FLOW_DIR: &str = "流水";
@@ -46,7 +47,7 @@ fn flow_path(ctx: &Ctx) -> PathBuf {
     flow_dir(ctx).join("流水.json")
 }
 
-fn flow_src_path(ctx: &Ctx) -> PathBuf {
+pub(crate) fn flow_src_path(ctx: &Ctx) -> PathBuf {
     let live = home()
         .join("Documents")
         .join("生活区")
@@ -56,6 +57,115 @@ fn flow_src_path(ctx: &Ctx) -> PathBuf {
         return live;
     }
     flow_dir(ctx).join(SRC_FALLBACK)
+}
+
+// --------------------------------------------------------------------------- 墨录笔记（每日工作流水）
+//
+// 墨录里那篇「每日工作流水」不是手写副本，而是底稿的实时镜像：
+// 每次读笔记时由 `note_body` 现算（最新日期在上：月份倒序、月内日期倒序）。
+// 底稿一改，手机上刷新墨录就能看到，不用再手动同步。
+// 与 `scripts` 侧无关，也不写盘 —— 笔记库里的 `body` 只是旧快照，读了会被覆盖。
+
+/// 把工作流水底稿排成「最新在上」：按日期分块，月份倒序、月内日期倒序（同日期保持原序），
+/// 月份标题按月份重新生成（底稿常缺当月标题）；无日期的块（`## AI项目`、`# 重要待办事项`）留末尾。
+fn md_desc(md: &str) -> Option<String> {
+    static FULL: OnceLock<Regex> = OnceLock::new();
+    static SHORT: OnceLock<Regex> = OnceLock::new();
+    let full = FULL.get_or_init(|| Regex::new(r"(\d{4})-(\d{1,2})-(\d{1,2})").unwrap());
+    let short = SHORT.get_or_init(|| Regex::new(r"^##\s*(\d{2})(\d{2})(?:[^0-9]|$)").unwrap());
+    const MONTHS: [&str; 12] = [
+        "一月", "二月", "三月", "四月", "五月", "六月", "7月", "八月", "九月", "十月", "十一月",
+        "十二月",
+    ];
+
+    fn join_block(v: &[&str]) -> String {
+        let mut end = v.len();
+        while end > 0 && v[end - 1].trim().is_empty() {
+            end -= 1;
+        }
+        v[..end].join("\n").trim_end().to_string()
+    }
+
+    let lines: Vec<&str> = md.lines().collect();
+    let mut blocks: Vec<String> = Vec::new();
+    let mut cur: Vec<&str> = Vec::new();
+    for &l in &lines {
+        if l.starts_with("# ") || l.starts_with("## ") {
+            if !cur.is_empty() {
+                blocks.push(join_block(&cur));
+            }
+            cur = vec![l];
+        } else if !cur.is_empty() {
+            cur.push(l);
+        }
+    }
+    if !cur.is_empty() {
+        blocks.push(join_block(&cur));
+    }
+
+    let mut main: Option<String> = None;
+    let mut tails: Vec<String> = Vec::new();
+    let mut dated: Vec<((u32, u32), String)> = Vec::new();
+    for b in blocks {
+        let head = b.lines().next().unwrap_or("").trim();
+        if head == "# 每日工作流水" {
+            if main.is_some() {
+                return None;
+            }
+            main = Some(b);
+            continue;
+        }
+        if let Some(rest) = head.strip_prefix("# ") {
+            // 月份标题（`# 四月`、`# 7月`）：下面按日期重建，丢掉原文的
+            if rest.ends_with('月') && !rest.contains(char::is_whitespace) {
+                continue;
+            }
+            tails.push(b);
+            continue;
+        }
+        if head == "## AI项目" {
+            tails.push(b);
+            continue;
+        }
+        if head.starts_with("## ") {
+            let (mo, dy) = if let Some(c) = full.captures(head) {
+                (c[2].parse::<u32>().ok()?, c[3].parse::<u32>().ok()?)
+            } else if let Some(c) = short.captures(head) {
+                (c[1].parse::<u32>().ok()?, c[2].parse::<u32>().ok()?)
+            } else {
+                return None;
+            };
+            if !(1..=12).contains(&mo) {
+                return None;
+            }
+            dated.push(((mo, dy), b));
+            continue;
+        }
+        return None;
+    }
+    let main = main?;
+    let mut months: Vec<u32> = dated.iter().map(|(k, _)| k.0).collect();
+    months.sort_unstable();
+    months.dedup();
+    let mut out: Vec<String> = vec![main];
+    for &mo in months.iter().rev() {
+        out.push(format!("# {}", MONTHS[(mo - 1) as usize]));
+        let mut ds: Vec<&((u32, u32), String)> =
+            dated.iter().filter(|(k, _)| k.0 == mo).collect();
+        ds.sort_by(|a, b| b.0.cmp(&a.0)); // 稳定排序：同一天的多块保持底稿里的先后
+        for (_, b) in ds {
+            out.push(b.clone());
+        }
+    }
+    out.extend(tails);
+    Some(format!("{}\n", out.join("\n\n")))
+}
+
+/// 墨录「每日工作流水」笔记的正文：直接从底稿现算，底稿读不到时返回 `None`
+/// （调用方保留笔记库里的旧正文，不把已有内容抹成空）。
+pub fn note_body(ctx: &Ctx) -> Option<String> {
+    let txt = std::fs::read_to_string(flow_src_path(ctx)).ok()?;
+    md_desc(&txt)
 }
 
 fn marks_path(ctx: &Ctx) -> PathBuf {
@@ -1130,4 +1240,30 @@ pub async fn post_add(
     let text = str_or(body.get("text"));
     let day = str_or(body.get("day"));
     Json(flow_add(&ctx, &text, &day)).into_response()
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::md_desc;
+
+    /// 墨录「每日工作流水」的排序：月份倒序、月内日期倒序、同日期稳定、尾部块留末尾。
+    #[test]
+    fn note_body_reverses_months_and_days() {
+        let md = "# 每日工作流水\n\n# 四月\n\n## 0427\n- a\n\n# 十一月\n\n## 2026-11-30-周一\n1. w\n\n## 2026-12-01-周二\n1. x\n\n## 2026-12-22-周二\n1. y\n\n## 2026-12-03-周四\n1. z\n\n## 2026-12-08-周二\n1. p\n\n## 2026-12-08-周三\n1. q\n\n## AI项目\n- r\n\n# 重要待办事项\n- s\n";
+        let got = md_desc(md).unwrap();
+        let want = "# 每日工作流水\n\n# 十二月\n\n## 2026-12-22-周二\n1. y\n\n## 2026-12-08-周二\n1. p\n\n## 2026-12-08-周三\n1. q\n\n## 2026-12-03-周四\n1. z\n\n## 2026-12-01-周二\n1. x\n\n# 十一月\n\n## 2026-11-30-周一\n1. w\n\n# 四月\n\n## 0427\n- a\n\n## AI项目\n- r\n\n# 重要待办事项\n- s\n";
+        assert_eq!(got, want);
+    }
+
+    /// 没写月份标题的 12 月也要补出 `# 十二月`；块内文字原样保留。
+    #[test]
+    fn note_body_keeps_text_and_rejects_unknown_blocks() {
+        let md = "# 每日工作流水\n\n# 十一月\n\n## 2026-11-01-周日\n1. 行程：吃薄皮包子\n\n## 2026-12-01-周二\n1. 行程\n\t1. 南京-无锡-杭州\n";
+        let got = md_desc(md).unwrap();
+        assert_eq!(
+            got,
+            "# 每日工作流水\n\n# 十二月\n\n## 2026-12-01-周二\n1. 行程\n\t1. 南京-无锡-杭州\n\n# 十一月\n\n## 2026-11-01-周日\n1. 行程：吃薄皮包子\n"
+        );
+        assert!(md_desc("# 每日工作流水\n\n## 没有日期\n1. x\n").is_none());
+    }
 }

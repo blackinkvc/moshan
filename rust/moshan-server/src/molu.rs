@@ -700,6 +700,27 @@ fn notes_load(ctx: &Ctx) -> Value {
         }
         o.entry("entries").or_insert_with(|| json!([]));
     }
+    // 「每日工作流水」这类笔记（`source: "flow"`）正文不认库里的旧快照：
+    // 每次读都从底稿现算，底稿改了这里立刻跟上（最新日期在上）。底稿读不到就沿用旧正文。
+    if let Some(body) = crate::routes::w5b::flow::note_body(ctx) {
+        if let Some(entries) = d.get_mut("entries").and_then(|v| v.as_array_mut()) {
+            for e in entries.iter_mut() {
+                if gs(e, "source") != "flow" {
+                    continue;
+                }
+                if let Some(blocks) = e.get_mut("blocks").and_then(|v| v.as_array_mut()) {
+                    if let Some(b) = blocks.first_mut() {
+                        obj_mut(b).insert("body".into(), json!(body.clone()));
+                    } else {
+                        blocks.push(json!({
+                            "id": nid("b"), "type": "md", "body": body.clone(),
+                            "files": [], "created_at": now()
+                        }));
+                    }
+                }
+            }
+        }
+    }
     d
 }
 
@@ -1039,6 +1060,9 @@ pub fn block_save(ctx: &Ctx, payload: &Value) -> Result<Value, String> {
         .iter()
         .position(|e| gs(e, "id") == eid)
         .ok_or_else(|| "没有这篇笔记".to_string())?;
+    if gs(&entries[idx], "source") == "flow" {
+        return Err("这篇笔记跟随工作流水实时同步，正文请改工作流水底稿".to_string());
+    }
     let bid = gs(payload, "id");
     let row = &mut entries[idx];
     let mut blocks = garr(row, "blocks");
