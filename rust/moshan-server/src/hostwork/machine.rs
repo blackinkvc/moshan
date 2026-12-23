@@ -162,9 +162,12 @@ fn plist_to_json_bytes(raw: &[u8]) -> Option<Value> {
 static NET_LAST: Mutex<(f64, f64, f64)> = Mutex::new((0.0, 0.0, 0.0));
 
 /// `_net()`：netstat -ib 累计字节做差分（B/s）。
+/// 必须带 `-n`：不带时 netstat 会对每个接口地址做反向 DNS 解析，本机实测卡 5 秒
+/// （3 秒超时被杀、返回空串），拖得 /api/overview 每次重算都慢 3 秒；带 -n 仅 4 毫秒，
+/// 且 `f[2]` 的 `<Link#...>`、`f[6]`/`f[9]` 列位置完全不变。
 pub fn net() -> Value {
     let now = now_secs();
-    let out = platform::run_cmd(&["/usr/sbin/netstat", "-ib"], Duration::from_secs(3));
+    let out = platform::run_cmd(&["/usr/sbin/netstat", "-ibn"], Duration::from_secs(3));
     if out.is_empty() {
         return json!({"in_bps": 0.0, "out_bps": 0.0, "in_total": 0.0, "out_total": 0.0});
     }
