@@ -20,10 +20,14 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CACHE_TTL: Duration = Duration::from_secs(15);
+const TITLE_TTL: Duration = Duration::from_secs(300);
 const LOG_DAYS: i64 = 14;
 const MAX_RECENT: usize = 30;
 
 static CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+/// 会话转录总量几百 MB，标题索引只读历史、单独缓存 5 分钟，
+/// 免得每 15 秒重扫一遍把 wbtasks 接口拖到 2 秒。
+static TITLES: Mutex<Option<(Instant, Vec<(String, String, String)>)>> = Mutex::new(None);
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -380,9 +384,26 @@ fn append_records(ctx: &Ctx, rows: &[TaskRec]) -> String {
     path.to_string_lossy().to_string()
 }
 
-fn compute(ctx: &Ctx) -> Value {
+fn titles_cached(fresh: bool) -> Vec<(String, String, String)> {
+    if !fresh {
+        if let Ok(g) = TITLES.lock() {
+            if let Some((at, v)) = g.as_ref() {
+                if at.elapsed() < TITLE_TTL {
+                    return v.clone();
+                }
+            }
+        }
+    }
+    let v = scan_titles();
+    if let Ok(mut g) = TITLES.lock() {
+        *g = Some((Instant::now(), v.clone()));
+    }
+    v
+}
+
+fn compute(ctx: &Ctx, fresh: bool) -> Value {
     let (created, ended) = scan_logs();
-    let titles = scan_titles();
+    let titles = titles_cached(fresh);
     let now = now_secs();
     let mut all: Vec<TaskRec> = Vec::with_capacity(created.len());
     for (id, (started_at, cmd, _)) in created {
@@ -453,7 +474,7 @@ pub fn collect(ctx: &Ctx, fresh: bool) -> Value {
             }
         }
     }
-    let v = compute(ctx);
+    let v = compute(ctx, fresh);
     if let Ok(mut g) = CACHE.lock() {
         *g = Some((Instant::now(), v.clone()));
     }
