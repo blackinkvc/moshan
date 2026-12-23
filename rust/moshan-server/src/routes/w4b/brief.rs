@@ -1644,21 +1644,32 @@ fn age_of(last_seen: &str) -> Option<i64> {
     Some((now - t).num_seconds().max(0))
 }
 
-/// 极简 HTTP/1.1 GET（只 http、一次读完）。
+/// 极简 HTTP/1.1 GET（http / https，一次读完）。
 ///
 /// 不用 reqwest：`build()` 是同步函数（handler 直接调），async 上下文里
 /// `block_on` 会 panic；为拉一小段 JSON 单开 runtime 更不划算。这里就握一次手。
+/// https 用 rustls 同步包住 TcpStream —— 远端中台（EVO）是自签证书，
+/// 且这些都是内网/本机地址，所以跳过证书校验；也正因如此才必须补齐 https，
+/// 否则 `nest_cost_remote` 拿到 `https://...` 的 base 会直接返回 None，
+/// 播报永远退回虫巢那份只记 agent 转发的小口径账。
 fn http_get_json(url: &str, timeout: u64) -> Option<Value> {
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::sync::Arc;
 
-    let rest = url.strip_prefix("http://")?;
+    let (is_tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else {
+        (false, url.strip_prefix("http://")?)
+    };
     let (hostport, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
     let addr = if hostport.contains(':') {
         hostport.to_string()
+    } else if is_tls {
+        format!("{}:443", hostport)
     } else {
         format!("{}:80", hostport)
     };
@@ -1670,6 +1681,70 @@ fn http_get_json(url: &str, timeout: u64) -> Option<Value> {
         "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
         path, hostport
     );
+    if is_tls {
+        use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+        use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+        #[derive(Debug)]
+        struct SkipVerify;
+        impl ServerCertVerifier for SkipVerify {
+            fn verify_server_cert(
+                &self,
+                _end_entity: &CertificateDer<'_>,
+                _intermediates: &[CertificateDer<'_>],
+                _server_name: &ServerName<'_>,
+                _ocsp: &[u8],
+                _now: UnixTime,
+            ) -> Result<ServerCertVerified, rustls::Error> {
+                Ok(ServerCertVerified::assertion())
+            }
+            fn verify_tls12_signature(
+                &self,
+                _message: &[u8],
+                _cert: &CertificateDer<'_>,
+                _dss: &rustls::DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, rustls::Error> {
+                Ok(HandshakeSignatureValid::assertion())
+            }
+            fn verify_tls13_signature(
+                &self,
+                _message: &[u8],
+                _cert: &CertificateDer<'_>,
+                _dss: &rustls::DigitallySignedStruct,
+            ) -> Result<HandshakeSignatureValid, rustls::Error> {
+                Ok(HandshakeSignatureValid::assertion())
+            }
+            fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+                rustls::crypto::ring::default_provider()
+                    .signature_verification_algorithms
+                    .supported_schemes()
+            }
+        }
+        let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(SkipVerify))
+        .with_no_client_auth();
+        let host = hostport.split(':').next().unwrap_or("");
+        let name = ServerName::try_from(host).ok()?.to_owned();
+        let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).ok()?;
+        let mut tls = rustls::Stream::new(&mut conn, &mut s);
+        http_exchange(&mut tls, &req, timeout)
+    } else {
+        http_exchange(&mut s, &req, timeout)
+    }
+}
+
+/// 在已建好的（明文或 TLS）流上发一次 GET 并把响应体解析成 JSON。
+fn http_exchange<S: std::io::Read + std::io::Write>(
+    s: &mut S,
+    req: &str,
+    timeout: u64,
+) -> Option<Value> {
+    use std::io::Read;
+    use std::io::Write;
     s.write_all(req.as_bytes()).ok()?;
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 16384];
