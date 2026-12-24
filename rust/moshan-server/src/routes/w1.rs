@@ -210,7 +210,9 @@ fn platform_key() -> &'static str {
             "macos-x64"
         }
     } else if cfg!(windows) {
-        "windows-x64"
+        if cfg!(target_arch = "aarch64") { "windows-arm64" } else { "windows-x64" }
+    } else if cfg!(target_arch = "aarch64") {
+        "linux-arm64"
     } else {
         "linux-x64"
     }

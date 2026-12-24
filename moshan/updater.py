@@ -59,7 +59,11 @@ def platform_key() -> str:
     if sys.platform == "darwin":
         return "macos-arm64" if platform.machine() in ("arm64", "aarch64") else "macos-x64"
     if os.name == "nt":
+        if platform.machine().lower() in ("arm64", "aarch64"):
+            return "windows-arm64"
         return "windows-x64" if platform.machine().endswith("64") else "windows-x86"
+    if platform.machine().lower() in ("arm64", "aarch64"):
+        return "linux-arm64"
     return "linux-x64"
 
 
