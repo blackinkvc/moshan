@@ -1,0 +1,123 @@
+name: server-linux
+
+# Moshan 服务端（moshan-server）多架构产物：
+#   linux-x64 / linux-arm64 / linux-riscv64 / linux-armv7
+# 面向装了 Ubuntu / Debian / Armbian 等 systemd Linux 的机器与开发板（RK3566/RK3588/树莓派/RISC-V）。
+# build.yml 只出 macOS/Windows 桌面安装包，tauri.yml 只出桌面壳 —— 这里补服务器/板子这一条线。
+# 产物命名与 moshan-server/src/routes/w1.rs::platform_key 以及 moshan/updater.py 对齐：
+#   moshan-server-<VERSION>-linux-<arch>.tar.gz
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: server-linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x64
+            target: x86_64-unknown-linux-gnu
+            linker: gcc
+            ar: ar
+            cc_pkg: ""
+          - os: ubuntu-22.04
+            arch: arm64
+            target: aarch64-unknown-linux-gnu
+            linker: aarch64-linux-gnu-gcc
+            ar: aarch64-linux-gnu-ar
+            cc_pkg: gcc-aarch64-linux-gnu
+          - os: ubuntu-24.04
+            arch: riscv64
+            target: riscv64gc-unknown-linux-gnu
+            linker: riscv64-linux-gnu-gcc
+            ar: riscv64-linux-gnu-ar
+            cc_pkg: gcc-riscv64-linux-gnu
+          - os: ubuntu-22.04
+            arch: armv7
+            target: armv7-unknown-linux-gnueabihf
+            linker: arm-linux-gnueabihf-gcc
+            ar: arm-linux-gnueabihf-ar
+            cc_pkg: gcc-arm-linux-gnueabihf
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 版本
+        id: ver
+        run: echo "version=$(tr -d ' \t\r\n' < VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: 装 Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: 缓存 cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+          key: server-${{ matrix.target }}
+
+      - name: 交叉 C 工具链
+        if: matrix.cc_pkg != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.cc_pkg }}
+
+      - name: 配置链接器与 CC
+        run: |
+          TUP=$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')
+          TUS=$(echo "${{ matrix.target }}" | tr '-' '_')
+          {
+            echo "CARGO_TARGET_${TUP}_LINKER=${{ matrix.linker }}"
+            echo "CC_${TUS}=${{ matrix.linker }}"
+            echo "AR_${TUS}=${{ matrix.ar }}"
+          } >> "$GITHUB_ENV"
+
+      - name: 编译 moshan-server
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml --target ${{ matrix.target }} -p moshan-server
+
+      - name: 打包
+        run: |
+          V="${{ steps.ver.outputs.version }}"
+          mkdir -p dist
+          cp "rust/target/${{ matrix.target }}/release/moshan-server" dist/moshan-server
+          FILE="moshan-server-${V}-linux-${{ matrix.arch }}.tar.gz"
+          tar -czf "$FILE" -C dist moshan-server
+          sha256sum "$FILE" > "${FILE}.sha256"
+          ls -lh "$FILE"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: moshan-server-${{ matrix.arch }}
+          path: |
+            moshan-server-*.tar.gz
+            moshan-server-*.tar.gz.sha256
+
+  release:
+    name: 附到 Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: 附到 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/moshan-server-*.tar.gz
+            artifacts/moshan-server-*.tar.gz.sha256
+          fail_on_unmatched_files: false

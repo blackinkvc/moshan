@@ -62,8 +62,13 @@ def platform_key() -> str:
         if platform.machine().lower() in ("arm64", "aarch64"):
             return "windows-arm64"
         return "windows-x64" if platform.machine().endswith("64") else "windows-x86"
-    if platform.machine().lower() in ("arm64", "aarch64"):
+    m = platform.machine().lower()
+    if m in ("arm64", "aarch64"):
         return "linux-arm64"
+    if m in ("riscv64",):
+        return "linux-riscv64"
+    if m in ("armv7l", "armv7", "armhf", "arm"):
+        return "linux-armv7"
     return "linux-x64"
 
 

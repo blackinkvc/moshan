@@ -40,3 +40,30 @@
 - 需要 Zig 作为 aarch64-linux-gnu 的 cc/ar/linker：包装脚本剥掉 cc-rs 传入的 `--target=` 与
   `-Wl,--fix-cortex-a53-843419`（zig 自带 LLD 不认后者），统一传 `-target aarch64-linux-gnu.2.31`。
 - `cargo build --release --target aarch64-unknown-linux-gnu -p moshan-server`，产物约 31MB。
+
+## 多架构与通用 Linux 安装（2026-12-25 晚补）
+
+- 平台标识（`platform_key`，`rust/moshan-server/src/routes/w1.rs` + `moshan/updater.py`）：
+  `linux-arm64` / `linux-x64` / `linux-riscv64` / `linux-armv7`；macOS / Windows 同前。
+- CI：`.github/workflows/server-linux.yml`（tag 或手动触发），矩阵 x64 / arm64 / riscv64 / armv7，
+  产物 `moshan-server-<VERSION>-linux-<arch>.tar.gz`（+ `.sha256`），打 tag 时附到同一个 Release。
+- 本机交叉编译（macOS + Zig 0.17.1）：按 target 设 `ZIG_TARGET=<arch>-linux-gnu.2.31` +
+  `CC_<triple>` / `AR_<triple>` / `CARGO_TARGET_<TRIPLE>_LINKER`，已验证 arm64、x64、riscv64。
+- 通用安装脚本：`scripts/install-linux-server.sh`（nest 的 `/api/fleet/install/linux.sh` 是同一份）。
+  - 自动识别 `uname -m` 与 `/etc/os-release`（Ubuntu / Debian / Armbian / 树莓派等 systemd Linux），apt 缺依赖自动补。
+  - `--role`：`node`（只装 agent）/ `primary` / `standby` / `wechat`，可用 `+` 组合（如 `standby+wechat`）。
+  - primary/standby/wechat 会装 `/opt/moshan/moshan-server` + `/srv/moshan` + `moshan.service`
+    （primary/standby 且不含 wechat 时设 `MOSHAN_NO_PUSH=1`）；所有角色装 `pocket-agent` + `pocket-agent.service`。
+  - 服务端包下载顺序：GitHub Release 资产优先，失败回退主库 `/api/fleet/server/download?arch=linux-<arch>`
+    （板子 WiFi 上行实测约 30KB/s，仅作兜底）。
+  - 主库本地分发包目录：`/opt/nest/server-rel/`（arm64 / x64 / riscv64 已放，附 `SHA256SUMS`；`cfg.server_rel` 可改）。
+
+## 角色向导（2026-12-25 晚补）
+
+- 角色：`primary` 主库、`standby` 热备、`wechat` 播报/微信出口（三者唯一，可 `+` 组合如 `standby+wechat`）、
+  `node` 普通节点（可多台）、`ignore` 暂不接入。
+- 存储：`fleet.db` 表 `device_roles(device_id PK, role, platform, ip, note, updated_at)`；
+  同时写 `/opt/nest/roles.json` 落盘备份（Mac 整库回灌覆盖后自动用文件恢复）；已加入 nest-sync 的 FULL 增量表。
+- `GET /api/fleet/roles` 看当前分配；`POST /api/fleet/roles`（body `{roles:[{device_id,ip,name,role,platform,access}], replace:true}`）
+  校验唯一角色冲突并落库，返回每台 `actions` + `command` + `moshan` 资产匹配；`POST /api/fleet/onboard` 旧接口保留兼容。
+- `/onboard` 三步向导：扫描局域网 → 给每台设备勾选并选角色/平台（可手动添加）→ 保存并生成每台安装命令。

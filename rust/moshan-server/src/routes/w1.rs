@@ -213,6 +213,10 @@ fn platform_key() -> &'static str {
         if cfg!(target_arch = "aarch64") { "windows-arm64" } else { "windows-x64" }
     } else if cfg!(target_arch = "aarch64") {
         "linux-arm64"
+    } else if cfg!(target_arch = "riscv64") {
+        "linux-riscv64"
+    } else if cfg!(target_arch = "arm") {
+        "linux-armv7"
     } else {
         "linux-x64"
     }
