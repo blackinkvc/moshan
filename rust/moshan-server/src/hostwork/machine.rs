@@ -7,6 +7,7 @@
 // `plutil -convert json` 转一遍再解析 —— 与 Python plistlib 读到的键值同源。
 
 use serde_json::{json, Map, Value};
+#[cfg(not(any(windows, feature = "sim_windows")))]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -161,28 +162,9 @@ fn plist_to_json_bytes(raw: &[u8]) -> Option<Value> {
 
 static NET_LAST: Mutex<(f64, f64, f64)> = Mutex::new((0.0, 0.0, 0.0));
 
-/// `_net()`：netstat -ib 累计字节做差分（B/s）。
-/// 必须带 `-n`：不带时 netstat 会对每个接口地址做反向 DNS 解析，本机实测卡 5 秒
-/// （3 秒超时被杀、返回空串），拖得 /api/overview 每次重算都慢 3 秒；带 -n 仅 4 毫秒，
-/// 且 `f[2]` 的 `<Link#...>`、`f[6]`/`f[9]` 列位置完全不变。
-pub fn net() -> Value {
+/// 累计收发字节做差分，两个平台共用同一套速率口径（B/s）。
+fn net_rate(bin: f64, bout: f64) -> Value {
     let now = now_secs();
-    let out = platform::run_cmd(&["/usr/sbin/netstat", "-ibn"], Duration::from_secs(3));
-    if out.is_empty() {
-        return json!({"in_bps": 0.0, "out_bps": 0.0, "in_total": 0.0, "out_total": 0.0});
-    }
-    let mut bin = 0.0f64;
-    let mut bout = 0.0f64;
-    for line in out.lines().skip(1) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() < 10 || !f[2].contains("<Link#") || f[0].starts_with("lo") {
-            continue;
-        }
-        if let (Ok(a), Ok(b)) = (f[6].parse::<f64>(), f[9].parse::<f64>()) {
-            bin += a;
-            bout += b;
-        }
-    }
     let mut g = NET_LAST.lock().unwrap_or_else(|e| e.into_inner());
     let (at, lin, lout) = *g;
     let dt = now - at;
@@ -202,7 +184,84 @@ pub fn net() -> Value {
     })
 }
 
-/// `_power()`：AppleSmartBattery.PowerTelemetryData（毫瓦）。
+/// `_net()`（Windows）：Get-NetAdapterStatistics 累计字节做差分。
+/// 与 macOS 分支一样不取回环口；PowerShell 失败就返回全 0，不阻塞 overview。
+#[cfg(any(windows, feature = "sim_windows"))]
+pub fn net() -> Value {
+    let ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+              Get-NetAdapterStatistics | Select-Object Name,ReceivedBytes,SentBytes | ConvertTo-Json -Compress";
+    let out = platform::run_cmd(
+        &["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        Duration::from_secs(5),
+    );
+    let (bin, bout) = match serde_json::from_str::<Value>(out.trim()) {
+        Ok(Value::Array(a)) => a.iter().fold((0.0f64, 0.0f64), |(i, o), x| {
+            (
+                i + x.get("ReceivedBytes").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                o + x.get("SentBytes").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            )
+        }),
+        Ok(x @ Value::Object(_)) => (
+            x.get("ReceivedBytes").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            x.get("SentBytes").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        ),
+        _ => return json!({"in_bps": 0.0, "out_bps": 0.0, "in_total": 0.0, "out_total": 0.0}),
+    };
+    net_rate(bin, bout)
+}
+
+/// `_net()`（macOS）：netstat -ib 累计字节做差分（B/s）。
+/// 必须带 `-n`：不带时 netstat 会对每个接口地址做反向 DNS 解析，本机实测卡 5 秒
+/// （3 秒超时被杀、返回空串），拖得 /api/overview 每次重算都慢 3 秒；带 -n 仅 4 毫秒，
+/// 且 `f[2]` 的 `<Link#...>`、`f[6]`/`f[9]` 列位置完全不变。
+#[cfg(not(any(windows, feature = "sim_windows")))]
+pub fn net() -> Value {
+    let out = platform::run_cmd(&["/usr/sbin/netstat", "-ibn"], Duration::from_secs(3));
+    if out.is_empty() {
+        return json!({"in_bps": 0.0, "out_bps": 0.0, "in_total": 0.0, "out_total": 0.0});
+    }
+    let mut bin = 0.0f64;
+    let mut bout = 0.0f64;
+    for line in out.lines().skip(1) {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 10 || !f[2].contains("<Link#") || f[0].starts_with("lo") {
+            continue;
+        }
+        if let (Ok(a), Ok(b)) = (f[6].parse::<f64>(), f[9].parse::<f64>()) {
+            bin += a;
+            bout += b;
+        }
+    }
+    net_rate(bin, bout)
+}
+
+/// `_power()`（Windows）：Win32_Battery 提供电量/充电态；台式机无功率遥测，watts 恒 0。
+#[cfg(any(windows, feature = "sim_windows"))]
+pub fn power() -> Value {
+    let mut out = json!({"watts": 0.0, "battery_pct": null, "charging": null, "has_battery": false});
+    let ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+              Get-CimInstance Win32_Battery | Select-Object EstimatedChargeRemaining,BatteryStatus | ConvertTo-Json -Compress";
+    let raw = platform::run_cmd(
+        &["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        Duration::from_secs(4),
+    );
+    let Ok(v) = serde_json::from_str::<Value>(raw.trim()) else { return out };
+    let o = match v {
+        Value::Array(a) => a.into_iter().next().unwrap_or(json!({})),
+        other => other,
+    };
+    let Some(pct) = o.get("EstimatedChargeRemaining").and_then(|x| x.as_f64()) else {
+        return out;
+    };
+    out["has_battery"] = json!(true);
+    out["battery_pct"] = fnum(round1(pct));
+    let st = o.get("BatteryStatus").and_then(|x| x.as_i64()).unwrap_or(1);
+    out["charging"] = json!(st == 2 || (6..=9).contains(&st));
+    out
+}
+
+/// `_power()`（macOS）：AppleSmartBattery.PowerTelemetryData（毫瓦）。
+#[cfg(not(any(windows, feature = "sim_windows")))]
 pub fn power() -> Value {
     let mut out = json!({"watts": 0.0, "battery_pct": null, "charging": null, "has_battery": false});
     let raw = platform::run_cmd(
@@ -265,7 +324,26 @@ pub fn gpu() -> Value {
     out
 }
 
-/// `_mem()`：active + wired + compressor（口径同 metrics.py / syscheck.py）。
+/// `_mem()`（Windows）：GlobalMemoryStatusEx，口径与 procs::mem() 一致。
+#[cfg(any(windows, feature = "sim_windows"))]
+pub fn mem() -> Value {
+    let Some(total) = platform::mem_total() else {
+        return json!({"mem_pct": 0.0, "mem_gb": 0.0, "mem_total_gb": 0.0});
+    };
+    let Some((free_pages, _, _, _, _)) = platform::vm_counts() else {
+        return json!({"mem_pct": 0.0, "mem_gb": 0.0, "mem_total_gb": 0.0});
+    };
+    let avail = free_pages as f64 * platform::page_size() as f64;
+    let used = (total as f64 - avail).max(0.0);
+    json!({
+        "mem_pct": fnum(round1(if total != 0 { used * 100.0 / total as f64 } else { 0.0 })),
+        "mem_gb": fnum(round1(used / GB)),
+        "mem_total_gb": fnum(round1(total as f64 / GB)),
+    })
+}
+
+/// `_mem()`（macOS）：active + wired + compressor（口径同 metrics.py / syscheck.py）。
+#[cfg(not(any(windows, feature = "sim_windows")))]
 pub fn mem() -> Value {
     let out = platform::run_cmd(&["/usr/bin/vm_stat"], Duration::from_secs(4));
     let mut page = 4096i64;
@@ -292,7 +370,17 @@ pub fn mem() -> Value {
     })
 }
 
-/// `_uptime_h()`
+/// `_uptime_h()`（Windows）：GetTickCount64。
+#[cfg(any(windows, feature = "sim_windows"))]
+pub fn uptime_h() -> f64 {
+    match platform::boot_time_secs() {
+        Some(bt) => round1((now_secs() - bt).max(0.0) / 3600.0),
+        None => 0.0,
+    }
+}
+
+/// `_uptime_h()`（macOS）：kern.boottime。
+#[cfg(not(any(windows, feature = "sim_windows")))]
 pub fn uptime_h() -> f64 {
     let bt = platform::run_cmd(&["/usr/sbin/sysctl", "-n", "kern.boottime"], Duration::from_secs(4));
     let re_bt = regex::Regex::new(r"sec = (\d+)").unwrap();
