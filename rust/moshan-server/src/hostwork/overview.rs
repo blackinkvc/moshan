@@ -556,6 +556,15 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
     mmachine.insert("ips".into(), super::sysinfo::ips());
     mmachine.insert("wifi".into(), super::sysinfo::wifi());
     mmachine.insert("services".into(), super::sysinfo::services());
+    mmachine.insert("netcfg".into(), super::sysinfo_ext::netcfg());
+    mmachine.insert("swap".into(), super::sysinfo_ext::swap());
+    mmachine.insert("ping".into(), super::sysinfo_ext::ping());
+    mmachine.insert("tailscale".into(), super::sysinfo_ext::tailscale());
+    mmachine.insert("cores".into(), super::sysinfo_ext::cores());
+    mmachine.insert("tcp".into(), super::sysinfo_ext::tcp());
+    mmachine.insert("diskio".into(), super::sysinfo_ext::diskio());
+    mmachine.insert("ntp".into(), super::sysinfo_ext::ntp());
+    mmachine.insert("updates".into(), super::sysinfo_ext::updates());
     mmachine.insert("cpu_pct".into(), fnum(cpu_pct));
     mmachine.insert(
         "cpu_ready".into(),

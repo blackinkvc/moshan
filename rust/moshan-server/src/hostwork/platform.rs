@@ -122,6 +122,14 @@ mod mac {
         pub fn host_statistics(host: MachPort, flavor: c_int, info: *mut c_void, count: *mut c_uint)
             -> KernReturn;
         pub fn mach_port_deallocate(task: MachPort, name: MachPort) -> KernReturn;
+        pub fn host_processor_info(
+            host: MachPort,
+            flavor: c_int,
+            out_processor_count: *mut NaturalT,
+            out_processor_info: *mut *mut IntegerT,
+            out_processor_info_cnt: *mut NaturalT,
+        ) -> KernReturn;
+        pub fn vm_deallocate(task: MachPort, address: usize, size: usize) -> KernReturn;
 
         pub fn proc_listallpids(buffer: *mut c_void, buffersize: c_int) -> c_int;
         pub fn proc_pidinfo(
@@ -816,6 +824,93 @@ pub fn vm_counts() -> Option<(u64, u64, u64, u64, u64)> {
 pub fn cpu_ticks() -> Option<(u64, u64, u64, u64)> {
     let text = std::fs::read_to_string("/proc/stat").ok()?;
     linux::stat_cpu(&text)
+}
+
+/// 每核累计 tick（macOS）：`Vec<(total, idle)>`，顺序同 CPU 编号（host_processor_info）。
+#[cfg(all(
+    target_os = "macos",
+    not(feature = "sim_linux"),
+    not(feature = "sim_windows")
+))]
+pub fn cpu_ticks_each() -> Vec<(u64, u64)> {
+    const PROCESSOR_CPU_LOAD_INFO: i32 = 2;
+    unsafe {
+        let host = mac::mach_host_self();
+        let mut count: libc::c_uint = 0;
+        let mut info: *mut mac::IntegerT = std::ptr::null_mut();
+        let mut info_cnt: libc::c_uint = 0;
+        let kr = mac::host_processor_info(
+            host,
+            PROCESSOR_CPU_LOAD_INFO,
+            &mut count,
+            &mut info,
+            &mut info_cnt,
+        );
+        mac::mach_port_deallocate(mac::mach_task_self(), host);
+        if kr != 0 || info.is_null() || count == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count as usize {
+            // 每核 4 个 integer_t：CPU_STATE_USER, SYSTEM, IDLE, NICE
+            let base = i * 4;
+            let user = *info.add(base) as u64;
+            let system = *info.add(base + 1) as u64;
+            let idle = *info.add(base + 2) as u64;
+            let nice = *info.add(base + 3) as u64;
+            out.push((user + system + nice + idle, idle));
+        }
+        mac::vm_deallocate(
+            mac::mach_task_self(),
+            info as usize,
+            info_cnt as usize * std::mem::size_of::<mac::IntegerT>(),
+        );
+        out
+    }
+}
+
+/// 每核累计 tick（Linux）：`/proc/stat` 的 `cpuN` 行 → `Vec<(total, idle)>`。
+#[cfg(any(target_os = "linux", feature = "sim_linux"))]
+pub fn cpu_ticks_each() -> Vec<(u64, u64)> {
+    let Ok(text) = std::fs::read_to_string("/proc/stat") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for ln in text.lines() {
+        let Some(rest) = ln.strip_prefix("cpu") else { continue };
+        // 汇总行是 "cpu  user nice ..."（前缀后是空格）；每核行是 "cpu0 ..."
+        if rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let f: Vec<u64> = rest
+            .split_whitespace()
+            .filter_map(|x| x.parse().ok())
+            .collect();
+        if f.len() < 4 {
+            continue;
+        }
+        let idle = f[3] + f.get(4).copied().unwrap_or(0);
+        // user nice system idle iowait irq softirq steal（guest 已计入 user/nice，不再加）
+        let total: u64 = f.iter().take(8).sum();
+        out.push((total, idle));
+    }
+    out
+}
+
+/// 每核累计 tick（其他平台）：空表，由调用方回 null。
+#[cfg(any(
+    windows,
+    feature = "sim_windows",
+    all(
+        unix,
+        not(target_os = "linux"),
+        not(target_os = "macos"),
+        not(feature = "sim_linux"),
+        not(feature = "sim_windows")
+    )
+))]
+pub fn cpu_ticks_each() -> Vec<(u64, u64)> {
+    Vec::new()
 }
 
 /// 全部 pid：`/proc` 下的纯数字目录名，升序（与 psutil.pids() 同序）。

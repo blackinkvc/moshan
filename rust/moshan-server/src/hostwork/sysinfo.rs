@@ -5,6 +5,7 @@
 // 不做：不落盘（落盘由 w5d/report.rs 负责）；读不到一律返回 null / 空数组，不编值。
 
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -31,28 +32,84 @@ fn cached(
 }
 
 static TEMP_C: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+static TEMP_BUSY: AtomicBool = AtomicBool::new(false);
 static IPS_C: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+static IPS_BUSY: AtomicBool = AtomicBool::new(false);
 static WIFI_C: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+static WIFI_BUSY: AtomicBool = AtomicBool::new(false);
 static SVC_C: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+static SVC_BUSY: AtomicBool = AtomicBool::new(false);
+
+/// 慢采集：缓存新鲜就直接回；过期/没有就在后台线程重算并立即返回旧值（或 null）。
+fn cached_bg(
+    slot: &'static Mutex<Option<(Instant, Value)>>,
+    busy: &'static AtomicBool,
+    ttl_secs: u64,
+    f: fn() -> Value,
+) -> Value {
+    let old = |slot: &'static Mutex<Option<(Instant, Value)>>| -> Value {
+        slot.lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|(_, v)| v.clone()))
+            .unwrap_or(Value::Null)
+    };
+    let fresh = slot
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|(t, _)| t.elapsed() < Duration::from_secs(ttl_secs)))
+        .unwrap_or(false);
+    if fresh {
+        return old(slot);
+    }
+    if !busy.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(move || {
+            let v = f();
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((Instant::now(), v));
+            }
+            busy.store(false, Ordering::SeqCst);
+        });
+    }
+    old(slot)
+}
+
+/// Windows 上这四项都要拉起 PowerShell（1–4 秒），同步刷新会让 /api/overview 卡十几秒；
+/// 所以在 Windows 上走后台刷新 + 旧值，其它平台命令很快，维持同步。
+fn cached_win_bg(
+    slot: &'static Mutex<Option<(Instant, Value)>>,
+    busy: &'static AtomicBool,
+    ttl_secs: u64,
+    f: fn() -> Value,
+) -> Value {
+    #[cfg(windows)]
+    {
+        return cached_bg(slot, busy, ttl_secs, f);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = busy;
+        cached(slot, ttl_secs, f)
+    }
+}
 
 /// 温度：`{c, src, items:[{name,c}]}`，读不到 `null`。
 pub fn temp() -> Value {
-    cached(&TEMP_C, 5, temp_now)
+    cached_win_bg(&TEMP_C, &TEMP_BUSY, 5, temp_now)
 }
 
 /// 本机 IPv4：`[{if, ip, prefix, primary}]`。
 pub fn ips() -> Value {
-    cached(&IPS_C, 20, ips_now)
+    cached_win_bg(&IPS_C, &IPS_BUSY, 20, ips_now)
 }
 
 /// 当前 WiFi：`{if, ssid, channel, band, signal_dbm, signal_pct, tx_mbps}`，无 WiFi 或未连 `null`。
 pub fn wifi() -> Value {
-    cached(&WIFI_C, 300, wifi_now)
+    cached_win_bg(&WIFI_C, &WIFI_BUSY, 300, wifi_now)
 }
 
 /// 常驻服务：`{items:[{name, state, running}], failed}`。
 pub fn services() -> Value {
-    cached(&SVC_C, 60, services_now)
+    cached_win_bg(&SVC_C, &SVC_BUSY, 60, services_now)
 }
 
 // ------------------------------------------------------------------ Linux
