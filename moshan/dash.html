@@ -3,7 +3,7 @@
 <head>
 <!-- 页面版本戳：服务端拿它跟包里那份比，旧了会自动备份并换新。
      改这个文件时把日期往后挪一格，别原地不动，否则老机器收不到。 -->
-<meta name="moshan-page" content="2026-12-23b">
+<meta name="moshan-page" content="2026-12-28b">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
@@ -13211,12 +13211,52 @@ function renderHWKpi() {
   const bits = [];
   const net = m.net || {};
   if (net.in_bps != null) bits.push('网络 <b>↓' + rate(net.in_bps) + ' ↑' + rate(net.out_bps) + '</b>');
+  const tp = m.temp || null;
+  if (tp && tp.c != null) bits.push('温度 <b>' + Number(tp.c).toFixed(1) + '°C</b>');
   const pw = m.power || {};
   if (pw.watts != null) bits.push('功耗 <b>' + Number(pw.watts).toFixed(1) + 'W</b>');
   const gp = m.gpu || {};
   if (gp.used_gb != null) bits.push('显存 <b>' + gp.used_gb + 'G</b>');
+  const sv = ((m.services || {}).items || []);
+  if (sv.length) bits.push('服务 <b>' + sv.filter(x => x.running).length + '/' + sv.length + '</b>');
   bits.push('进程 <b>' + (d.apps || []).length + '</b> 个');
-  html += '<div class="hw-note">' + bits.join('') + '</div>';
+  html += '<div class="hw-note">' + bits.join(' ') + '</div>';
+  const ip = (m.ips || []).filter(x => x.primary)[0] || (m.ips || [])[0];
+  const wf = m.wifi || null;
+  const nb = [];
+  if (ip && ip.ip) nb.push('IP <b>' + esc(ip.ip) + '</b>' + (ip.if ? ' · ' + esc(ip.if) : ''));
+  if (wf && wf.ssid) {
+    const sq = wf.signal_dbm != null ? ' ' + wf.signal_dbm + ' dBm'
+      : (wf.signal_pct != null ? ' ' + wf.signal_pct + '%' : '');
+    nb.push('WiFi <b>' + esc(wf.ssid) + '</b>' + sq
+      + (wf.band ? ' · ' + esc(wf.band) : '') + (wf.channel ? ' · 信道 ' + wf.channel : ''));
+  }
+  if (nb.length) html += '<div class="hw-note">' + nb.join(' ') + '</div>';
+  const cfg = m.netcfg || null;
+  const ts = m.tailscale || null;
+  const cb = [];
+  if (cfg && cfg.gw) cb.push('网关 <b>' + esc(cfg.gw) + '</b>');
+  if (cfg && (cfg.dns || []).length) cb.push('DNS <b>' + esc(cfg.dns.join(', ')) + '</b>');
+  if (ts) {
+    const tsTxt = ts.up ? ('在线' + (ts.ip ? ' ' + esc(ts.ip) : ''))
+      : ({ NeedsLogin: '未登录', Stopped: '已停', NoState: '未启动' }[ts.state] || esc(ts.state || '离线'));
+    cb.push('Tailscale <b>' + tsTxt + '</b>');
+  }
+  if (cb.length) html += '<div class="hw-note">' + cb.join(' ') + '</div>';
+  const sw = m.swap || null, pg = m.ping || null, tc = m.tcp || null, dio = m.diskio || null;
+  const nt = m.ntp || null, up = m.updates || null, co = m.cores || null;
+  const sb = [];
+  if (sw && sw.total_gb) sb.push('交换 <b>' + Number(sw.used_gb || 0).toFixed(1) + '/' + Number(sw.total_gb).toFixed(1) + 'G</b>');
+  if (pg) sb.push(pg.ok ? ('延迟 <b>' + (pg.ms != null ? pg.ms + 'ms' : '通') + '</b>') : '外网 <b>不通</b>');
+  if (tc && tc.established != null) sb.push('连接 <b>' + tc.established + '</b>');
+  if (dio) {
+    sb.push('磁盘 <b>读 ' + rate(dio.read_bps) + ' 写 ' + rate(dio.write_bps) + '</b>'
+      + (dio.inode_pct != null ? ' · inode ' + dio.inode_pct + '%' : ''));
+  }
+  if (co && co.items && co.items.length) sb.push('每核 均 <b>' + co.avg + '%</b> 峰 <b>' + co.max + '%</b>');
+  if (nt) sb.push('NTP <b>' + (nt.synced ? '已同步' : '未同步') + '</b>');
+  if (up && up.count != null) sb.push('更新 <b>' + up.count + ' 项</b>');
+  if (sb.length) html += '<div class="hw-note">' + sb.join(' ') + '</div>';
   // 机器走势（磁盘 / 内存）：原来长在「用量走势」卡第三段。那张卡是 token 的账本，
   // 机器曲线挂在那儿名不正，搬回机器这张卡上。
   // 注意 hwLineSvg 吃的是 [时间, 值] 成对的数据，别先 map 成数字 —— 老那段就是这么
@@ -13841,10 +13881,21 @@ function renderMSSw(d) {
 
 function msSvcData() {
   const u = (HR.data || {}).units || {};
-  const user = (u.user || []).slice().sort((a, b) =>
+  let user = (u.user || []).slice().sort((a, b) =>
     (b.running - a.running) || a.label.localeCompare(b.label));
-  return { user: user, glob: u.global || [], daem: u.daemon || [],
-           on: (u.user || []).filter(x => x.running).length };
+  let fallback = false;
+  if (!user.length) {
+    // 非 macOS 没有 launchd 清单：用 machine.services（systemd / Windows 计划任务）
+    const sv = (((HR.data || {}).machine || {}).services || {}).items || [];
+    if (sv.length) {
+      fallback = true;
+      user = sv.map(x => ({ label: x.name, short: x.name, running: !!x.running,
+        pid: x.pid || 0, prog: x.state || '' }))
+        .sort((a, b) => (b.running - a.running) || a.label.localeCompare(b.label));
+    }
+  }
+  return { user: user, glob: u.global || [], daem: u.daemon || [], fallback: fallback,
+           on: user.filter(x => x.running).length };
 }
 
 function msPaintSvc() {
@@ -13861,14 +13912,16 @@ function msPaintSvc() {
   const grp = (t, list, sub) => '<div class="msgrp"><b>' + t + '</b>'
     + (sub ? ' <span>' + esc(sub) + '</span>' : '') + '<u></u><span>' + list.length + '</span></div>'
     + (list.length ? list.map(row).join('') : '<div class="msempty">空</div>');
-  box.innerHTML = grp('用户级 LaunchAgents', f(d.user), d.on + ' 在跑')
-    + grp('全局 LaunchAgents', f(d.glob))
-    + grp('系统级 LaunchDaemons', f(d.daem), '仅列清单');
+  box.innerHTML = d.fallback
+    ? grp('常驻服务', f(d.user), d.on + ' 在跑')
+    : (grp('用户级 LaunchAgents', f(d.user), d.on + ' 在跑')
+      + grp('全局 LaunchAgents', f(d.glob))
+      + grp('系统级 LaunchDaemons', f(d.daem), '仅列清单'));
   const note = $('msSvcNote');
   if (note) {
     const n = f(d.user).length + f(d.glob).length + f(d.daem).length;
     note.innerHTML = '<span>' + (q ? '筛出 ' + n + ' 个 · ' : '')
-      + '系统级要 root 才能问状态 · 绿点＝正在跑</span>';
+      + (d.fallback ? '绿点＝正在跑' : '系统级要 root 才能问状态 · 绿点＝正在跑') + '</span>';
   }
 }
 
