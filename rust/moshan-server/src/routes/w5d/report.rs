@@ -139,11 +139,26 @@ fn sample(ctx: &Ctx, full: bool) -> Value {
         m.insert("cpu_pct".into(), json!(util::py_round(pct, 1)));
     }
 
+    // 温度 / 网卡 IP / WiFi：跨平台同口径（hostwork/sysinfo.rs）。读不到就省略，不写假值。
+    let t = crate::hostwork::sysinfo::temp();
+    if !t.is_null() {
+        m.insert("temp".into(), t);
+    }
+    let ips = crate::hostwork::sysinfo::ips();
+    if ips.as_array().map(|a| !a.is_empty()).unwrap_or(false) {
+        m.insert("ips".into(), ips);
+    }
+    let wifi = crate::hostwork::sysinfo::wifi();
+    if !wifi.is_null() {
+        m.insert("wifi".into(), wifi);
+    }
+
     if full {
         let p = procs(5);
         if !p.is_empty() {
             m.insert("procs".into(), Value::Array(p));
         }
+        m.insert("services".into(), crate::hostwork::sysinfo::services());
     }
     Value::Object(m)
 }
