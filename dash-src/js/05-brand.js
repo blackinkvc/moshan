@@ -1014,6 +1014,31 @@ function renderHWKpi() {
       + (wf.band ? ' · ' + esc(wf.band) : '') + (wf.channel ? ' · 信道 ' + wf.channel : ''));
   }
   if (nb.length) html += '<div class="hw-note">' + nb.join(' ') + '</div>';
+  const cfg = m.netcfg || null;
+  const ts = m.tailscale || null;
+  const cb = [];
+  if (cfg && cfg.gw) cb.push('网关 <b>' + esc(cfg.gw) + '</b>');
+  if (cfg && (cfg.dns || []).length) cb.push('DNS <b>' + esc(cfg.dns.join(', ')) + '</b>');
+  if (ts) {
+    const tsTxt = ts.up ? ('在线' + (ts.ip ? ' ' + esc(ts.ip) : ''))
+      : ({ NeedsLogin: '未登录', Stopped: '已停', NoState: '未启动' }[ts.state] || esc(ts.state || '离线'));
+    cb.push('Tailscale <b>' + tsTxt + '</b>');
+  }
+  if (cb.length) html += '<div class="hw-note">' + cb.join(' ') + '</div>';
+  const sw = m.swap || null, pg = m.ping || null, tc = m.tcp || null, dio = m.diskio || null;
+  const nt = m.ntp || null, up = m.updates || null, co = m.cores || null;
+  const sb = [];
+  if (sw && sw.total_gb) sb.push('交换 <b>' + Number(sw.used_gb || 0).toFixed(1) + '/' + Number(sw.total_gb).toFixed(1) + 'G</b>');
+  if (pg) sb.push(pg.ok ? ('延迟 <b>' + (pg.ms != null ? pg.ms + 'ms' : '通') + '</b>') : '外网 <b>不通</b>');
+  if (tc && tc.established != null) sb.push('连接 <b>' + tc.established + '</b>');
+  if (dio) {
+    sb.push('磁盘 <b>读 ' + rate(dio.read_bps) + ' 写 ' + rate(dio.write_bps) + '</b>'
+      + (dio.inode_pct != null ? ' · inode ' + dio.inode_pct + '%' : ''));
+  }
+  if (co && co.items && co.items.length) sb.push('每核 均 <b>' + co.avg + '%</b> 峰 <b>' + co.max + '%</b>');
+  if (nt) sb.push('NTP <b>' + (nt.synced ? '已同步' : '未同步') + '</b>');
+  if (up && up.count != null) sb.push('更新 <b>' + up.count + ' 项</b>');
+  if (sb.length) html += '<div class="hw-note">' + sb.join(' ') + '</div>';
   // 机器走势（磁盘 / 内存）：原来长在「用量走势」卡第三段。那张卡是 token 的账本，
   // 机器曲线挂在那儿名不正，搬回机器这张卡上。
   // 注意 hwLineSvg 吃的是 [时间, 值] 成对的数据，别先 map 成数字 —— 老那段就是这么
