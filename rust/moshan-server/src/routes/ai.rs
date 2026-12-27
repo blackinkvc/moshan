@@ -493,6 +493,7 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
         "temperature": temp,
         "stream": false
     });
+    let nest_url = format!("{}/llm/v1/chat/completions?device={}", nest, device);
     let r = if c.is_cherry() {
         if c.api_key.is_empty() {
             return json!({
@@ -509,10 +510,28 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
             .send()
             .await
     } else {
-        let url = format!("{}/llm/v1/chat/completions?device={}", nest, device);
-        nest_client().post(&url).json(&payload).send().await
+        // 虫巢被重启 / 连接被重置（error sending request）是一过性的：隔 1 秒再发一次就过，
+        // 别让用户对着「在问模型…」干等一分钟后才看到一句英文报错。
+        let mut last = None;
+        let mut got = None;
+        for attempt in 0..2 {
+            match nest_client().post(&nest_url).json(&payload).send().await {
+                Ok(x) => {
+                    got = Some(x);
+                    break;
+                }
+                Err(e) => last = Some(e),
+            }
+            if attempt == 0 {
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+            }
+        }
+        match got {
+            Some(x) => Ok(x),
+            None => Err(last.unwrap()),
+        }
     };
-    let took = t0.elapsed().as_millis() as u64;
+    let mut took = t0.elapsed().as_millis() as u64;
     let resp = match r {
         Ok(x) => x,
         Err(e) => {
@@ -524,9 +543,20 @@ async fn run_chat(ctx: &Arc<Ctx>, b: Value) -> Value {
             });
         }
     };
-    let st = resp.status();
-    let raw = resp.text().await.unwrap_or_default();
-    let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    let mut st = resp.status();
+    let mut raw = resp.text().await.unwrap_or_default();
+    let mut v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    // EVO 那边偶发「拉起任务进程失败：…访问被拒绝」：任务根本没跑起来，重发不会重复跑模型。
+    // 只对这种一过性启动失败重试一次；「执行超时」不重试（模型可能已经在算）。
+    if !c.is_cherry() && !st.is_success() && err_text(&v, &raw).contains("拉起任务进程失败") {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        if let Ok(resp2) = nest_client().post(&nest_url).json(&payload).send().await {
+            st = resp2.status();
+            raw = resp2.text().await.unwrap_or_default();
+            v = serde_json::from_str(&raw).unwrap_or(Value::Null);
+            took = t0.elapsed().as_millis() as u64;
+        }
+    }
     if !st.is_success() {
         return json!({
             "ok": false,

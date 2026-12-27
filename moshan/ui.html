@@ -1904,7 +1904,7 @@ function renderAi(){
   const list=$('#aiList'); if(!list) return;
   let h=aiMsgs.map(aiBubble).join('');
   if(aiErr) h+='<div class="bubble err">'+esc(aiErr)+'</div>';
-  if(aiBusy) h+='<div class="ai-wait">'+(aiMode==='web'?'在搜网页、读正文，再问模型…':'在问模型…')+'（可能要一两分钟）</div>';
+  if(aiBusy) h+='<div class="ai-wait">'+(aiMode==='web'?'在搜网页、读正文，再问模型…':'在问模型…')+'（35B 模型要思考，通常 20–60 秒；已等 <b id="aiWaitT">0</b> 秒）</div>';
   if(!h) h='<div class="ai-empty">有什么想问的，直接写下面。<br>切到「上网」会先搜网页再回答，并在答案后附来源。</div>';
   list.innerHTML=h;
   list.scrollTop=list.scrollHeight;
@@ -1945,6 +1945,17 @@ function initAi(){
     });
   }
 }
+let aiWaitTimer=null, aiWaitT0=0;
+function aiWaitUpdate(){
+  const el=document.getElementById('aiWaitT');
+  if(!el){ aiWaitStop(); return; }
+  el.textContent=String(Math.max(0,Math.round((Date.now()-aiWaitT0)/1000)));
+}
+function aiWaitStart(){
+  aiWaitStop(); aiWaitT0=Date.now();
+  aiWaitTimer=setInterval(aiWaitUpdate, 1000);
+}
+function aiWaitStop(){ if(aiWaitTimer){ clearInterval(aiWaitTimer); aiWaitTimer=null; } }
 async function aiSend(){
   if(aiBusy) return;
   const ta=$('#aiIn'); const text=(ta.value||'').trim();
@@ -1952,7 +1963,7 @@ async function aiSend(){
   ta.value=''; ta.style.height='auto';
   aiMsgs.push({role:'user', content:text});
   if(aiMsgs.length>24) aiMsgs=aiMsgs.slice(-24);
-  aiErr=''; aiBusy=true; aiSave(); renderAi();
+  aiErr=''; aiBusy=true; aiSave(); renderAi(); aiWaitStart();
   const btn=$('#aiSend'); btn.disabled=true;
   try{
     const d=await api('/api/ai/chat',{
@@ -1972,6 +1983,7 @@ async function aiSend(){
       if(d.offline) aiRefreshStatus();
     }
   }catch(e){ aiErr='请求失败：'+((e&&e.message)||e); }
+  aiWaitStop();
   aiBusy=false; btn.disabled=false; renderAi();
   const list=$('#aiList'); if(list) list.scrollTop=list.scrollHeight;
 }
