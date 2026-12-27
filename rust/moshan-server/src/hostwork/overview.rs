@@ -552,6 +552,10 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
     mmachine.insert("gpu".into(), machine::gpu());
     mmachine.insert("cpus".into(), json!(cpus));
     mmachine.insert("uptime_h".into(), fnum(machine::uptime_h()));
+    mmachine.insert("temp".into(), super::sysinfo::temp());
+    mmachine.insert("ips".into(), super::sysinfo::ips());
+    mmachine.insert("wifi".into(), super::sysinfo::wifi());
+    mmachine.insert("services".into(), super::sysinfo::services());
     mmachine.insert("cpu_pct".into(), fnum(cpu_pct));
     mmachine.insert(
         "cpu_ready".into(),
