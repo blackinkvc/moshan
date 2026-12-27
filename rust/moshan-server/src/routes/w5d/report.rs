@@ -153,12 +153,51 @@ fn sample(ctx: &Ctx, full: bool) -> Value {
         m.insert("wifi".into(), wifi);
     }
 
+    // 网关/DNS、swap、延迟、连接数、磁盘 IO：随每次采样写（快照里可回溯）。
+    let swap = crate::hostwork::sysinfo_ext::swap();
+    if !swap.is_null() {
+        m.insert("swap".into(), swap);
+    }
+    let ping = crate::hostwork::sysinfo_ext::ping();
+    if !ping.is_null() {
+        m.insert("ping".into(), ping);
+    }
+    let tcp = crate::hostwork::sysinfo_ext::tcp();
+    if !tcp.is_null() {
+        m.insert("tcp".into(), tcp);
+    }
+    let dio = crate::hostwork::sysinfo_ext::diskio();
+    if !dio.is_null() {
+        m.insert("diskio".into(), dio);
+    }
+
     if full {
         let p = procs(5);
         if !p.is_empty() {
             m.insert("procs".into(), Value::Array(p));
         }
         m.insert("services".into(), crate::hostwork::sysinfo::services());
+        // 变化慢的那几项只在 full（10 分钟）里写，别把每条轻快照撑胖。
+        let netcfg = crate::hostwork::sysinfo_ext::netcfg();
+        if !netcfg.is_null() {
+            m.insert("netcfg".into(), netcfg);
+        }
+        let ts = crate::hostwork::sysinfo_ext::tailscale();
+        if !ts.is_null() {
+            m.insert("tailscale".into(), ts);
+        }
+        let cores = crate::hostwork::sysinfo_ext::cores();
+        if !cores.is_null() {
+            m.insert("cores".into(), cores);
+        }
+        let ntp = crate::hostwork::sysinfo_ext::ntp();
+        if !ntp.is_null() {
+            m.insert("ntp".into(), ntp);
+        }
+        let upd = crate::hostwork::sysinfo_ext::updates();
+        if !upd.is_null() {
+            m.insert("updates".into(), upd);
+        }
     }
     Value::Object(m)
 }

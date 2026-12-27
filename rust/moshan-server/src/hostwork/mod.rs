@@ -37,6 +37,7 @@ pub mod quota;
 pub mod sessions;
 pub mod spec;
 pub mod sysinfo;
+pub mod sysinfo_ext;
 pub mod tasks;
 pub mod trae;
 pub mod util;
