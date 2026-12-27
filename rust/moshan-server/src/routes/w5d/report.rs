@@ -45,6 +45,21 @@ fn snap_path(ctx: &Ctx) -> PathBuf {
 /// `metrics._procs(limit=5)`：ps 按 CPU 降序取前 40 行，同名合并。
 /// rss 列是 KB；Python 是 `int(rss) * 1024 / 1048576` = KB/1024（MB）。
 fn procs(limit: usize) -> Vec<Value> {
+    // Linux 的 procps 不认 macOS 的 `-A ... -r`（按 CPU 排序要 --sort=-%cpu）；
+    // Windows 没有 ps，返回空（进程榜由 hostwork 那套 10 秒采样负责）。
+    #[cfg(windows)]
+    {
+        let _ = limit;
+        return Vec::new();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let argv = vec![
+        "ps".to_string(),
+        "-eo".into(),
+        "%cpu=,rss=,comm=".into(),
+        "--sort=-%cpu".into(),
+    ];
+    #[cfg(target_os = "macos")]
     let argv = vec![
         "/bin/ps".to_string(),
         "-A".into(),
@@ -52,6 +67,8 @@ fn procs(limit: usize) -> Vec<Value> {
         "%cpu=,rss=,comm=".into(),
         "-r".into(),
     ];
+    #[cfg(windows)]
+    let argv: Vec<String> = Vec::new();
     let Some((_, out, _)) = util::run_cmd(&argv, 6, None) else {
         return Vec::new();
     };

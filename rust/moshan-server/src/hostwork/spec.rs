@@ -206,6 +206,10 @@ fn round_or_zero(x: f64) -> Value {
 }
 
 fn compute_specs(ctx: &Ctx) -> Value {
+    #[cfg(not(target_os = "macos"))]
+    {
+        return compute_specs_other(ctx);
+    }
     let now = now_secs();
     let prof = profiler();
     let chip = {
@@ -307,6 +311,164 @@ fn compute_specs(ctx: &Ctx) -> Value {
     Value::Object(o)
 }
 
+/// Windows / Linux 的规格：只取能稳定拿到的几项（os / model / chip / cpu / mem / disk），
+/// 结构键与 macOS 分支保持一致，前端不用分平台。
+#[cfg(not(target_os = "macos"))]
+fn compute_specs_other(ctx: &Ctx) -> Value {
+    let now = now_secs();
+    let is_win = cfg!(windows);
+
+    let sh = |cmd: &str| -> String {
+        platform::run_cmd(
+            &["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+            Duration::from_secs(8),
+        )
+        .trim()
+        .trim_start_matches('\u{feff}')
+        .to_string()
+    };
+    let read = |p: &str| -> String {
+        std::fs::read_to_string(p)
+            .unwrap_or_default()
+            .trim()
+            .trim_matches('\0')
+            .to_string()
+    };
+
+    let (os_name, os_ver, os_build, os_kernel, model_name, cpu_name, arch) = if is_win {
+        let (on, ov, ob) = {
+            let t = sh("$o=Get-CimInstance Win32_OperatingSystem; Write-Output ($o.Caption+'|'+$o.Version+'|'+$o.BuildNumber)");
+            let mut it = t.splitn(3, '|');
+            (
+                it.next().unwrap_or("Windows").trim().to_string(),
+                it.next().unwrap_or("").trim().to_string(),
+                it.next().unwrap_or("").trim().to_string(),
+            )
+        };
+        let mn = {
+            let t = sh("$c=Get-CimInstance Win32_ComputerSystem; Write-Output ($c.Manufacturer+' '+$c.Model)");
+            t.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let cn = sh("(Get-CimInstance Win32_Processor | Select-Object -First 1).Name");
+        let arch = std::env::var("PROCESSOR_ARCHITECTURE").unwrap_or_default();
+        (
+            on,
+            ov,
+            ob,
+            String::new(),
+            mn,
+            cn,
+            if arch.eq_ignore_ascii_case("ARM64") { "arm64".to_string() } else { "x86_64".to_string() },
+        )
+    } else {
+        let rel = read("/etc/os-release");
+        let pick = |k: &str| -> String {
+            rel.lines()
+                .find_map(|l| l.strip_prefix(&format!("{k}=")))
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .unwrap_or_default()
+        };
+        let kernel = platform::run_cmd(&["uname", "-r"], Duration::from_secs(3)).trim().to_string();
+        let arch = platform::run_cmd(&["uname", "-m"], Duration::from_secs(3)).trim().to_string();
+        let mn = {
+            let a = read("/sys/firmware/devicetree/base/model");
+            let b = read("/proc/device-tree/model");
+            let c = read("/sys/class/dmi/id/product_name");
+            let d = read("/sys/firmware/devicetree/base/compatible");
+            [a, b, c, d].into_iter().find(|x| !x.is_empty()).unwrap_or_default()
+        };
+        let cpuinfo = read("/proc/cpuinfo");
+        let cn = cpuinfo
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                let k = k.trim();
+                if k == "model name" || k == "Hardware" || k == "Processor" {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+        (
+            pick("PRETTY_NAME"),
+            pick("VERSION_ID"),
+            String::new(),
+            kernel,
+            mn,
+            cn,
+            arch,
+        )
+    };
+
+    let cores = platform::cpu_count();
+    let mem_b = platform::mem_total().unwrap_or(0);
+    let disk = super::disk::metrics_disk(&disk_target(ctx));
+    let arch_disp = if arch.is_empty() { "—".to_string() } else { arch.clone() };
+    let isa = match arch.as_str() {
+        "arm64" | "aarch64" => "ARM64".to_string(),
+        "x86_64" | "amd64" => "X64".to_string(),
+        other => other.to_uppercase(),
+    };
+
+    let mut os = Map::new();
+    os.insert("name".into(), Value::String(if os_name.is_empty() { "Linux".into() } else { os_name }));
+    os.insert("ver".into(), Value::String(os_ver));
+    os.insert("build".into(), Value::String(os_build));
+    os.insert("kernel".into(), Value::String(os_kernel));
+
+    let mut model = Map::new();
+    model.insert("id".into(), Value::String(platform::hostname_short()));
+    model.insert("name".into(), Value::String(model_name));
+    model.insert("number".into(), Value::String(String::new()));
+    model.insert("board".into(), Value::String(String::new()));
+    model.insert("soc".into(), Value::String(String::new()));
+    model.insert("fw".into(), Value::String(String::new()));
+
+    let mut chipm = Map::new();
+    chipm.insert("name".into(), Value::String(if cpu_name.is_empty() { "—".into() } else { cpu_name }));
+    chipm.insert("arch".into(), Value::String(arch_disp));
+    chipm.insert("isa".into(), Value::String(isa));
+
+    let mut cpu = Map::new();
+    cpu.insert("cores".into(), json!(cores));
+    cpu.insert("perf".into(), Value::Null);
+    cpu.insert("eff".into(), Value::Null);
+    cpu.insert("l1_kb".into(), Value::Null);
+    cpu.insert("l1d_kb".into(), Value::Null);
+    cpu.insert("l2_mb".into(), Value::Null);
+    cpu.insert("page_kb".into(), round_or_zero(platform::page_size() as f64 / 1024.0));
+    cpu.insert("cacheline".into(), Value::Null);
+
+    let mut gpu = Map::new();
+    gpu.insert("cores".into(), Value::Null);
+    gpu.insert("metal".into(), Value::String(String::new()));
+
+    let mut mem = Map::new();
+    mem.insert(
+        "total_gb".into(),
+        if mem_b != 0 { fnum(round_n(mem_b as f64 / 1073741824.0, 1)) } else { json!(0) },
+    );
+    mem.insert("type".into(), Value::String("内存".into()));
+
+    let mut dsk = Map::new();
+    dsk.insert("total_gb".into(), disk.get("total_gb").cloned().unwrap_or(Value::Null));
+    dsk.insert("free_gb".into(), disk.get("free_gb").cloned().unwrap_or(Value::Null));
+    dsk.insert("ssd".into(), Value::String(String::new()));
+
+    let mut o = Map::new();
+    o.insert("at".into(), fnum(round_n(now, 1)));
+    o.insert("os".into(), Value::Object(os));
+    o.insert("model".into(), Value::Object(model));
+    o.insert("chip".into(), Value::Object(chipm));
+    o.insert("cpu".into(), Value::Object(cpu));
+    o.insert("gpu".into(), Value::Object(gpu));
+    o.insert("mem".into(), Value::Object(mem));
+    o.insert("disk".into(), Value::Object(dsk));
+    o.insert("displays".into(), json!([]));
+    Value::Object(o)
+}
+
 fn str_of(m: &Map<String, Value>, k: &str) -> String {
     m.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string()
 }
@@ -363,6 +525,10 @@ fn brew_bin() -> String {
 }
 
 fn compute_software() -> Value {
+    #[cfg(not(target_os = "macos"))]
+    {
+        return compute_software_other();
+    }
     let now = now_secs();
     let env = [
         ("HOMEBREW_NO_AUTO_UPDATE", "1"),
@@ -410,6 +576,81 @@ fn compute_software() -> Value {
     o.insert("leaves".into(), json!(leaves));
     o.insert("cask".into(), json!(cask));
     o.insert("brew".into(), Value::String(brew));
+    Value::Object(o)
+}
+
+/// Windows / Linux 的已装软件：Windows 读卸载注册表，Linux 读 dpkg 清单。
+#[cfg(not(target_os = "macos"))]
+fn compute_software_other() -> Value {
+    let now = now_secs();
+    let mut apps: Vec<Value> = Vec::new();
+    let mut formula: Vec<String> = Vec::new();
+    if cfg!(windows) {
+        let ps = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; \
+            $p='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', \
+               'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', \
+               'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; \
+            Get-ItemProperty $p -ErrorAction SilentlyContinue | Where-Object {$_.DisplayName} | \
+            Select-Object DisplayName,DisplayVersion | ConvertTo-Json -Compress";
+        let raw = platform::run_cmd(
+            &["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            Duration::from_secs(10),
+        );
+        if let Ok(v) = serde_json::from_str::<Value>(raw.trim().trim_start_matches('\u{feff}')) {
+            let arr = match v {
+                Value::Array(a) => a,
+                other => vec![other],
+            };
+            for x in arr {
+                let nm = x.get("DisplayName").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                if nm.is_empty() {
+                    continue;
+                }
+                let ver = x.get("DisplayVersion").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+                apps.push(json!({"name": nm, "ver": ver, "user": false}));
+            }
+        }
+    } else {
+        let raw = platform::run_cmd(
+            &["dpkg-query", "-W", "-f=${Package}\t${Version}\n"],
+            Duration::from_secs(8),
+        );
+        for ln in raw.lines() {
+            let mut it = ln.splitn(2, '\t');
+            let (Some(nm), Some(_ver)) = (it.next(), it.next()) else { continue };
+            let nm = nm.trim();
+            if !nm.is_empty() {
+                formula.push(nm.to_string());
+            }
+        }
+        formula.sort();
+        // 桌面应用：/usr/share/applications/*.desktop 的 Name=
+        if let Ok(rd) = std::fs::read_dir("/usr/share/applications") {
+            let mut names: Vec<String> = rd
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".desktop"))
+                .filter_map(|e| {
+                    let t = std::fs::read_to_string(e.path()).ok()?;
+                    t.lines()
+                        .find_map(|l| l.strip_prefix("Name="))
+                        .map(|s| s.trim().to_string())
+                })
+                .filter(|s| !s.is_empty())
+                .collect();
+            names.sort();
+            names.dedup();
+            for nm in names {
+                apps.push(json!({"name": nm, "ver": "", "user": false}));
+            }
+        }
+    }
+    let mut o = Map::new();
+    o.insert("at".into(), fnum(round_n(now, 1)));
+    o.insert("apps".into(), Value::Array(apps));
+    o.insert("formula".into(), json!(formula));
+    o.insert("leaves".into(), json!([]));
+    o.insert("cask".into(), json!([]));
+    o.insert("brew".into(), Value::String(String::new()));
     Value::Object(o)
 }
 
