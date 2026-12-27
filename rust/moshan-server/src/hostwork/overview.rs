@@ -334,7 +334,9 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
     procs_state::start_at(ctx.runtime_dir.join("_本机工作"));
     let (proc, hist) = procs_state::snapshot();
     let mem = machine::mem();
-    let disk = machine::disk(&ctx.library_dir);
+    // 机器指标与采样/报告同源：都在运行数据根的 10-系统记录 下（Windows/Linux 的
+    // library 与 runtime 是两个目录，读 library 会永远拿不到快照）。
+    let disk = machine::disk(&ctx.runtime_dir);
     let load: Vec<Value> = machine::load();
 
     let clients_v = clients::clients_view(ctx, days);
@@ -563,7 +565,7 @@ pub fn overview(ctx: &Ctx, range_key: &str, fresh: bool) -> Value {
 
     // days = 0 是「全部」：直接交下去，由 snapshots 走「不设起点」那一路。
     // 以前这里兜成 7 —— 于是 chip 点「全部」画的是「7 天」，两张图一模一样。
-    let series = machine::snapshots(&ctx.library_dir, days);
+    let series = machine::snapshots(&ctx.runtime_dir, days);
 
     let apps_v = apps_with_icons(
         &ctx.runtime_dir.join("_本机工作").join("图标"),

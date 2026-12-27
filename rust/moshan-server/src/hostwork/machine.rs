@@ -214,7 +214,7 @@ pub fn net() -> Value {
 /// 必须带 `-n`：不带时 netstat 会对每个接口地址做反向 DNS 解析，本机实测卡 5 秒
 /// （3 秒超时被杀、返回空串），拖得 /api/overview 每次重算都慢 3 秒；带 -n 仅 4 毫秒，
 /// 且 `f[2]` 的 `<Link#...>`、`f[6]`/`f[9]` 列位置完全不变。
-#[cfg(not(any(windows, feature = "sim_windows")))]
+#[cfg(all(not(windows), not(feature = "sim_windows"), not(feature = "sim_linux"), not(target_os = "linux")))]
 pub fn net() -> Value {
     let out = platform::run_cmd(&["/usr/sbin/netstat", "-ibn"], Duration::from_secs(3));
     if out.is_empty() {
@@ -233,6 +233,36 @@ pub fn net() -> Value {
         }
     }
     net_rate(bin, bout)
+}
+
+/// `_net()`（Linux）：/proc/net/dev 累计字节差分，排除 lo。
+#[cfg(any(target_os = "linux", feature = "sim_linux"))]
+pub fn net() -> Value {
+    let Ok(text) = std::fs::read_to_string("/proc/net/dev") else {
+        return json!({"in_bps": 0.0, "out_bps": 0.0, "in_total": 0.0, "out_total": 0.0});
+    };
+    let (mut bin, mut bout) = (0.0f64, 0.0f64);
+    for line in text.lines().skip(2) {
+        let Some((name, rest)) = line.split_once(':') else { continue };
+        if name.trim() == "lo" {
+            continue;
+        }
+        let f: Vec<&str> = rest.split_whitespace().collect();
+        if f.len() < 9 {
+            continue;
+        }
+        if let (Ok(rx), Ok(tx)) = (f[0].parse::<f64>(), f[8].parse::<f64>()) {
+            bin += rx;
+            bout += tx;
+        }
+    }
+    net_rate(bin, bout)
+}
+
+/// `_net()` 兜底（其它非 Windows/macOS/Linux 平台）。
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos"), not(feature = "sim_linux"), not(feature = "sim_windows")))]
+pub fn net() -> Value {
+    json!({"in_bps": 0.0, "out_bps": 0.0, "in_total": 0.0, "out_total": 0.0})
 }
 
 /// `_power()`（Windows）：Win32_Battery 提供电量/充电态；台式机无功率遥测，watts 恒 0。
@@ -343,7 +373,7 @@ pub fn mem() -> Value {
 }
 
 /// `_mem()`（macOS）：active + wired + compressor（口径同 metrics.py / syscheck.py）。
-#[cfg(not(any(windows, feature = "sim_windows")))]
+#[cfg(all(not(windows), not(feature = "sim_windows"), not(feature = "sim_linux"), not(target_os = "linux")))]
 pub fn mem() -> Value {
     let out = platform::run_cmd(&["/usr/bin/vm_stat"], Duration::from_secs(4));
     let mut page = 4096i64;
@@ -370,6 +400,30 @@ pub fn mem() -> Value {
     })
 }
 
+/// `_mem()`（Linux）：MemTotal − MemAvailable（psutil 的 available 口径）。
+#[cfg(any(target_os = "linux", feature = "sim_linux"))]
+pub fn mem() -> Value {
+    let Some(total) = platform::mem_total() else {
+        return json!({"mem_pct": 0.0, "mem_gb": 0.0, "mem_total_gb": 0.0});
+    };
+    let Some((avail_pages, _, _, _, _)) = platform::vm_counts() else {
+        return json!({"mem_pct": 0.0, "mem_gb": 0.0, "mem_total_gb": 0.0});
+    };
+    let avail = avail_pages as f64 * platform::page_size() as f64;
+    let used = (total as f64 - avail).max(0.0);
+    json!({
+        "mem_pct": fnum(round1(if total != 0 { used * 100.0 / total as f64 } else { 0.0 })),
+        "mem_gb": fnum(round1(used / GB)),
+        "mem_total_gb": fnum(round1(total as f64 / GB)),
+    })
+}
+
+/// `_mem()` 兜底（其它非 Windows/macOS/Linux 平台）。
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos"), not(feature = "sim_linux"), not(feature = "sim_windows")))]
+pub fn mem() -> Value {
+    json!({"mem_pct": 0.0, "mem_gb": 0.0, "mem_total_gb": 0.0})
+}
+
 /// `_uptime_h()`（Windows）：GetTickCount64。
 #[cfg(any(windows, feature = "sim_windows"))]
 pub fn uptime_h() -> f64 {
@@ -380,7 +434,7 @@ pub fn uptime_h() -> f64 {
 }
 
 /// `_uptime_h()`（macOS）：kern.boottime。
-#[cfg(not(any(windows, feature = "sim_windows")))]
+#[cfg(all(not(windows), not(feature = "sim_windows"), not(feature = "sim_linux"), not(target_os = "linux")))]
 pub fn uptime_h() -> f64 {
     let bt = platform::run_cmd(&["/usr/sbin/sysctl", "-n", "kern.boottime"], Duration::from_secs(4));
     let re_bt = regex::Regex::new(r"sec = (\d+)").unwrap();
@@ -391,6 +445,21 @@ pub fn uptime_h() -> f64 {
         }
         None => 0.0,
     }
+}
+
+/// `_uptime_h()`（Linux）：/proc/stat 的 btime。
+#[cfg(any(target_os = "linux", feature = "sim_linux"))]
+pub fn uptime_h() -> f64 {
+    match platform::boot_time_secs() {
+        Some(bt) => round1((now_secs() - bt).max(0.0) / 3600.0),
+        None => 0.0,
+    }
+}
+
+/// `_uptime_h()` 兜底。
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos"), not(feature = "sim_linux"), not(feature = "sim_windows")))]
+pub fn uptime_h() -> f64 {
+    0.0
 }
 
 /// `_load()`：os.getloadavg()。
