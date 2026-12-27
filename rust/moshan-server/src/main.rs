@@ -260,6 +260,14 @@ async fn main() {
     // 明文口要「手机一输就能开」：Tailscale IP 管在外面用，局域网 IP 管在家用。
     // 只绑 Tailscale IP 的老毛病有两处 —— Tailscale 没起来时一个明文口都不绑，
     // 以及在家同一 Wi-Fi 下手机也只剩自签 https（每次都要点「继续」）。
+    //
+    // 绑不上的不能就此作罢（2026-12-27）：开机自启时 Tailscale 往往晚于本体就绪，
+    // `tailscale ip -4` 可能已经报出 100.x 而 utun 还没配上地址，bind 直接
+    // EADDRNOTAVAIL —— 之后一直只听局域网口，手机在外一整天打不开。
+    // 这里把「该有但没绑上」的记下来，起完服务交给 `watch_plain_ports` 每 10 秒补绑。
+    let mut plain_bound: Vec<String> = Vec::new();
+    let mut plain_failed: Vec<String> = Vec::new();
+    let mut plain_missing = false;
     if tls_cfg.is_some() && plain_port != 0 {
         let mut plain_addrs: Vec<(String, &'static str)> = Vec::new();
         if let Some(ip) = ts_ip.as_deref() {
@@ -267,24 +275,37 @@ async fn main() {
                 format!("{ip}:{plain_port}"),
                 "手机在外用这个（Tailscale 要开着），无证书警告",
             ));
+        } else {
+            plain_missing = true; // Tailscale 还没拿到地址
         }
         if let Some(ip) = lan_ip.as_deref() {
             let a = format!("{ip}:{plain_port}");
             if !plain_addrs.iter().any(|(x, _)| *x == a) {
                 plain_addrs.push((a, "手机在家用这个（同一 Wi-Fi），无证书警告"));
             }
+        } else {
+            plain_missing = true;
         }
         plain_addrs.retain(|(a, _)| *a != main_addr);
         for (a, tip) in plain_addrs {
             match TcpListener::bind(&a).await {
-                Ok(l) => bounds.push(Bound {
-                    addr: l.local_addr().unwrap(),
-                    listener: l,
-                    tls: None,
-                    role: Role::Network,
-                    tip: Some(tip),
-                }),
-                Err(_) => eprintln!("[警告] 明文端口 {a} 绑定失败（可能被占用）"),
+                Ok(l) => {
+                    plain_bound.push(a);
+                    bounds.push(Bound {
+                        addr: l.local_addr().unwrap(),
+                        listener: l,
+                        tls: None,
+                        role: Role::Network,
+                        tip: Some(tip),
+                    });
+                }
+                Err(e) => {
+                    plain_missing = true;
+                    eprintln!(
+                        "[警告] 明文端口 {a} 绑定失败（可能被占用；{e}）。稍后会自动重试补绑"
+                    );
+                    plain_failed.push(a);
+                }
             }
         }
     }
@@ -370,6 +391,19 @@ async fn main() {
         }
     }
 
+    // 启动时没绑全的明文口：后台补绑（Tailscale/网卡迟到是开机自启的常态）。
+    if plain_missing {
+        tasks.push(tokio::spawn(watch_plain_ports(
+            app.clone(),
+            stop_rx.clone(),
+            plain_port,
+            main_addr.clone(),
+            token.clone(),
+            plain_bound,
+            plain_failed,
+        )));
+    }
+
     // SIGINT（终端 Ctrl-C）与 SIGTERM（kill / 桌面壳 stop / launchd）都要收。
     // 只等 ctrl_c 的话，被 `kill` 掉那一刻进程是直接没的 —— 账本里就少一条 quit，
     // 下次启动会把它判成「崩溃」，那条假崩溃比漏记更难查。
@@ -379,6 +413,74 @@ async fn main() {
     let _ = stop_tx.send(true);
     for t in tasks {
         let _ = t.await;
+    }
+}
+
+/// 明文口补绑：启动那一下绑不上的口（开机时 Tailscale 晚到、网卡还没就绪）在这里补。
+/// 每 10 秒重看一次候选地址（Tailscale IP + 局域网 IP），能绑上就把监听接进同一个路由，
+/// 并把启动日志那两行补打出来，事后翻日志看着和一开始就绑上的一样。
+async fn watch_plain_ports(
+    app: Router,
+    mut stop: watch::Receiver<bool>,
+    plain_port: u16,
+    main_addr: String,
+    token: String,
+    mut bound: Vec<String>,
+    mut failed: Vec<String>,
+) {
+    loop {
+        // 停止信号来了就退；10 秒到点则继续补绑。
+        if tokio::time::timeout(std::time::Duration::from_secs(10), stop.changed())
+            .await
+            .is_ok()
+        {
+            break;
+        }
+        let mut cands: Vec<(String, &'static str)> = Vec::new();
+        if let Some(ip) = tls::tailscale_ip() {
+            cands.push((
+                format!("{ip}:{plain_port}"),
+                "手机在外用这个（Tailscale 要开着），无证书警告",
+            ));
+        }
+        if let Some(ip) = tls::lan_ip() {
+            let a = format!("{ip}:{plain_port}");
+            if !cands.iter().any(|(x, _)| *x == a) {
+                cands.push((a, "手机在家用这个（同一 Wi-Fi），无证书警告"));
+            }
+        }
+        for (a, tip) in cands {
+            if a == main_addr || bound.iter().any(|x| *x == a) {
+                continue;
+            }
+            match TcpListener::bind(&a).await {
+                Ok(l) => {
+                    let Ok(addr) = l.local_addr() else { continue };
+                    eprintln!("口袋服务 http://{addr}/?k={token}   （{tip}）");
+                    eprintln!("[moshan-rs] 监听 http://{addr}");
+                    bound.push(a);
+                    let app = app.clone();
+                    let mut rx = stop.clone();
+                    tokio::spawn(async move {
+                        let _ = axum::serve(
+                            l,
+                            app.into_make_service_with_connect_info::<SocketAddr>(),
+                        )
+                        .with_graceful_shutdown(async move {
+                            let _ = rx.changed().await;
+                        })
+                        .await;
+                    });
+                }
+                Err(e) => {
+                    // 同一地址只在第一次失败时说一句，别每 10 秒刷屏。
+                    if !failed.iter().any(|x| *x == a) {
+                        eprintln!("[警告] 明文端口 {a} 仍绑不上（{e}），10 秒后再试");
+                        failed.push(a);
+                    }
+                }
+            }
+        }
     }
 }
 
