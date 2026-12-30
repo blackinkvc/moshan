@@ -88,10 +88,17 @@ jobs:
       - name: 打包
         run: |
           V="${{ steps.ver.outputs.version }}"
-          mkdir -p dist
+          mkdir -p dist/assets
           cp "rust/target/${{ matrix.target }}/release/moshan-server" dist/moshan-server
+          # 页面资源必须随包走：服务端按可执行文件旁边的 assets/ 认 app_dir，
+          # 缺了它首页只回「ui.html 缺失」、/dash 回「工作台页面还没生成」（2026-12-30 板子上踩过）。
+          for f in dash.html ui.html hostwork_ui.html molu.html gray.html \
+                   article.py judge.py naming.py textfmt.py paths.py; do
+            cp "moshan/${f}" "dist/assets/${f}"
+          done
+          test -f dist/assets/dash.html && test -f dist/assets/ui.html
           FILE="moshan-server-${V}-linux-${{ matrix.arch }}.tar.gz"
-          tar -czf "$FILE" -C dist moshan-server
+          tar -czf "$FILE" -C dist moshan-server assets
           sha256sum "$FILE" > "${FILE}.sha256"
           ls -lh "$FILE"
 

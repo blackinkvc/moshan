@@ -238,6 +238,16 @@ for a in d.get("assets") or []:
   bin="$(find "${tmp}/unp" -maxdepth 3 -type f -name 'moshan-server*' ! -name '*.tar.gz' | head -1)"
   [ -n "$bin" ] || die "包里没找到 moshan-server"
   install -m 755 "$bin" /opt/moshan/moshan-server
+  # 页面资源：服务端按可执行文件旁边的 assets/ 认 app_dir（ui.html / dash.html / 文章链路的 .py）。
+  local adir
+  adir="$(find "${tmp}/unp" -maxdepth 3 -type d -name assets | head -1)"
+  if [ -n "$adir" ] && [ -f "${adir}/dash.html" ]; then
+    mkdir -p /opt/moshan/assets
+    cp -f "${adir}/"* /opt/moshan/assets/ 2>/dev/null || true
+    say "页面资源已就位: /opt/moshan/assets（$(ls /opt/moshan/assets 2>/dev/null | wc -l | tr -d ' ') 个文件）"
+  else
+    say "警告：服务端包里没有 assets/（旧版包），Web 首页会显示 ui.html 缺失；请换新版服务端包"
+  fi
   rm -rf "$tmp"
   say "可执行文件已就位: /opt/moshan/moshan-server ($(du -h /opt/moshan/moshan-server | cut -f1))"
 
