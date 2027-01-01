@@ -2027,7 +2027,9 @@ pub fn push_only(data: &Value, dry: bool, only: Option<&[String]>) -> Value {
         if ok {
             sent.push(sid);
         } else {
-            fail.push(json!({"id": sid, "error": "网关返回失败"}));
+            let why = crate::wechat::last_error();
+            let why = if why.trim().is_empty() { "网关返回失败".to_string() } else { why };
+            fail.push(json!({"id": sid, "error": why}));
         }
     }
     json!({
