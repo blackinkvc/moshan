@@ -24,9 +24,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PUSH_FROM: u32 = 8;
-const PUSH_TO: u32 = 11;
-const PUSH_TRIES: i64 = 5;
+const PUSH_TO: u32 = 24;
 const TICK_SECS: u64 = 60;
+/// 失败后的退避（秒）：第一次 10 分钟，之后 30、60 分钟封顶。
+/// 不再「试 5 次就收手」——微信 contextToken 过期能持续一整天，
+/// 收手了当天就永远不会再补。用户给 bot 发消息刷新 token 后会立刻提前重试。
+const RETRY_STEPS: [i64; 3] = [600, 1800, 3600];
 
 fn env_flag(key: &str) -> bool {
     match std::env::var(key) {
@@ -125,23 +128,81 @@ fn str_list(v: Option<&Value>) -> Vec<String> {
 
 // ---------------------------------------------------------------- 账
 
-/// `_sent_state`：今天哪几段已经发成功、试过几跳。
-fn sent_state(day: &str, root: &Path) -> (Vec<String>, i64) {
+/// 今天的推送账：哪几段已成功、试了几次、下次什么时候再试、上次试的时刻。
+#[derive(Default, Clone)]
+struct SentState {
+    ids: Vec<String>,
+    tries: i64,
+    /// 下一次允许重试的 epoch 秒（0 = 随时可试）。
+    next_at: i64,
+    /// 上一次尝试的 epoch 秒。用来判断「这之后 token 有没有被刷新过」。
+    last_try: i64,
+}
+
+/// `_sent_state`：读 `<day>.sent.json`，兼容只有 ids/tries 的旧格式。
+fn sent_state(day: &str, root: &Path) -> SentState {
     let st = util::read_json(&sent_path(day, root)).unwrap_or(Value::Null);
-    let ids = str_list(st.get("ids"));
-    let tries = int_of(st.get("tries"));
-    (ids, tries)
+    SentState {
+        ids: str_list(st.get("ids")),
+        tries: int_of(st.get("tries")),
+        next_at: int_of(st.get("next_at")),
+        last_try: int_of(st.get("last_try")),
+    }
 }
 
 /// `_save_sent`：`json.dumps` 默认分隔符、单行、ensure_ascii=False。
-fn save_sent(day: &str, root: &Path, ids: &[String], tries: i64) {
-    let uniq: BTreeSet<String> = ids.iter().filter(|x| !x.is_empty()).cloned().collect();
+fn save_sent(day: &str, root: &Path, st: &SentState) {
+    let uniq: BTreeSet<String> = st.ids.iter().filter(|x| !x.is_empty()).cloned().collect();
     let body = json!({
         "ids": uniq.into_iter().collect::<Vec<_>>(),
-        "tries": tries,
+        "tries": st.tries,
+        "next_at": st.next_at,
+        "last_try": st.last_try,
         "at": now_stamp(),
     });
     let _ = crate::jsonio::atomic_write(&sent_path(day, root), &util::py_json_compact(&body));
+}
+
+/// 微信插件的上下文令牌文件（`~/.openclaw/openclaw-weixin/accounts/*.context-tokens.json`）。
+/// 它只在用户给 bot 发消息时刷新；发送成功与否完全取决于它没过期。
+fn accounts_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(
+        PathBuf::from(home)
+            .join(".openclaw")
+            .join("openclaw-weixin")
+            .join("accounts"),
+    )
+}
+
+/// `since` 之后令牌文件有没有被写过 = 用户刚跟 bot 说过话。
+fn token_refreshed_since(since: i64) -> bool {
+    if since <= 0 {
+        return false;
+    }
+    let Some(dir) = accounts_dir() else {
+        return false;
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if !name.ends_with(".context-tokens.json") {
+            continue;
+        }
+        if let Ok(md) = e.metadata() {
+            if let Ok(mt) = md.modified() {
+                if let Ok(d) = mt.duration_since(UNIX_EPOCH) {
+                    if d.as_secs() as i64 > since {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// `_claim`：`O_CREAT|O_EXCL`。建不出来（权限/磁盘）时返回 true ——
@@ -211,22 +272,11 @@ pub fn tick(ctx: &Ctx) -> &'static str {
         return "done";
     }
 
-    let (ids, tries) = sent_state(&today, &root);
-    if tries >= PUSH_TRIES {
-        // 到点了就收手，只记一次 —— 否则整段窗口每分钟刷一行同样的放弃。
-        if tries == PUSH_TRIES {
-            save_sent(&today, &root, &ids, PUSH_TRIES + 1);
-            log_event(
-                ctx,
-                Map::from_iter([
-                    ("event".to_string(), json!("brief_push_giveup")),
-                    ("day".to_string(), json!(today)),
-                    ("sent".to_string(), json!(ids.len())),
-                    ("tries".to_string(), json!(PUSH_TRIES)),
-                ]),
-            );
-        }
-        return "giveup";
+    let now_s = now.timestamp();
+    let mut st = sent_state(&today, &root);
+    // 退避中：还没到点，且这之后用户没有给 bot 发过消息（token 没刷新）。
+    if st.next_at > now_s && !token_refreshed_since(st.last_try) {
+        return "wait";
     }
 
     // 牌子可能上一跳就抢到了（发了一半失败），那就跳过抢占直接续推。
@@ -246,7 +296,7 @@ pub fn tick(ctx: &Ctx) -> &'static str {
     let todo: Vec<String> = sections
         .iter()
         .map(|s| util::py_str(s.get("id").unwrap_or(&Value::Null)))
-        .filter(|id| !ids.iter().any(|x| x == id))
+        .filter(|id| !st.ids.iter().any(|x| x == id))
         .collect();
 
     if todo.is_empty() {
@@ -270,9 +320,9 @@ pub fn tick(ctx: &Ctx) -> &'static str {
         .and_then(|x| x.as_array())
         .map(|a| str_list(Some(&Value::Array(a.clone()))))
         .unwrap_or_default();
-    let mut sent = ids.clone();
-    sent.extend(got.iter().cloned());
-    save_sent(&today, &root, &sent, tries + 1);
+    st.ids.extend(got.iter().cloned());
+    st.tries += 1;
+    st.last_try = now_s;
     let left: Vec<String> = todo
         .iter()
         .filter(|x| !got.iter().any(|g| g == *x))
@@ -280,19 +330,26 @@ pub fn tick(ctx: &Ctx) -> &'static str {
         .collect();
     let ok = r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
     if ok && left.is_empty() {
+        st.next_at = 0;
+        save_sent(&today, &root, &st);
         write_push_state(&root, &today);
-        let uniq: BTreeSet<&String> = sent.iter().collect();
+        let uniq: BTreeSet<&String> = st.ids.iter().collect();
         log_event(
             ctx,
             Map::from_iter([
                 ("event".to_string(), json!("brief_push")),
                 ("day".to_string(), json!(today)),
                 ("sent".to_string(), json!(uniq.len())),
-                ("tries".to_string(), json!(tries + 1)),
+                ("tries".to_string(), json!(st.tries)),
             ]),
         );
         return "done";
     }
+    // 没发出去：不一定收手。退避后继续试到当天结束；
+    // 用户给 bot 发条消息刷新令牌，下一跳就会提前重试。
+    let step = RETRY_STEPS[st.tries.clamp(1, RETRY_STEPS.len() as i64) as usize - 1];
+    st.next_at = now_s + step;
+    save_sent(&today, &root, &st);
     log_event(
         ctx,
         Map::from_iter([
@@ -303,7 +360,8 @@ pub fn tick(ctx: &Ctx) -> &'static str {
                 "fail".to_string(),
                 r.get("fail").cloned().unwrap_or(Value::Null),
             ),
-            ("tries".to_string(), json!(tries + 1)),
+            ("tries".to_string(), json!(st.tries)),
+            ("next_at".to_string(), json!(st.next_at)),
         ]),
     );
     "retry"

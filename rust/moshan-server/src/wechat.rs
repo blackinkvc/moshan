@@ -423,6 +423,70 @@ pub fn send(text: &str) -> bool {
     send_to(text, "main", CHANNEL)
 }
 
+// ---------------------------------------------------------------- 发后核验
+//
+// 网关的 `conversations.send` 只代表「已入队」：微信侧真发失败（典型是
+// contextToken 过期 → `ret=-2 prepare failed`）时 RPC 仍回 ✓，插件只把
+// 失败写进自己的日志（`/tmp/openclaw/openclaw-<本地日期>.log`，一行一个
+// JSON）。所以「入队成功」必须再瞟一眼这次发送之后的日志里有没有失败行，
+// 否则简报会被记成已推送，实际上手机一条没收到（12-30 起连续三天如此）。
+
+fn plugin_log_dir() -> std::path::PathBuf {
+    std::env::var_os("MOSHAN_WECHAT_LOG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/tmp/openclaw"))
+}
+
+fn plugin_log_path() -> Option<std::path::PathBuf> {
+    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let p = plugin_log_dir().join(format!("openclaw-{day}.log"));
+    if p.exists() { Some(p) } else { None }
+}
+
+fn log_size(p: &Option<std::path::PathBuf>) -> u64 {
+    p.as_ref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map(|m| m.len())
+        .unwrap_or(0)
+}
+
+/// 读 offset 之后新增的内容（日志跨日轮转、文件变短时从头读）。
+fn read_since(p: &std::path::Path, off: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(p) else {
+        return String::new();
+    };
+    let sz = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = if sz < off { 0 } else { off };
+    if f.seek(SeekFrom::Start(start)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    let cut = buf.len().saturating_sub(256 * 1024);
+    String::from_utf8_lossy(&buf[cut..]).to_string()
+}
+
+/// 这段时间里有没有 `sendMessageWeixin: failed`。有就给出末尾摘录。
+fn plugin_failure_since(p: &Option<std::path::PathBuf>, off: u64) -> Option<String> {
+    let p = p.as_ref()?;
+    let text = read_since(p, off);
+    for line in text.lines() {
+        if line.contains("sendMessageWeixin: failed") {
+            // 只要 err= 之后那截（"Error: sendMessage ret=-2 errmsg=prepare failed"），
+            // 别把整行 JSON 尾巴都塞进 last_error。
+            let detail = line
+                .split_once("err=")
+                .map(|(_, rest)| rest)
+                .unwrap_or(line);
+            let detail: String = detail.chars().take(120).collect();
+            return Some(detail.trim_end_matches('"').to_string());
+        }
+    }
+    None
+}
+
 pub fn send_to(text: &str, agent: &str, channel: &str) -> bool {
     let body = text.trim().to_string();
     if body.is_empty() {
@@ -432,19 +496,27 @@ pub fn send_to(text: &str, agent: &str, channel: &str) -> bool {
     let cut: String = body.chars().take(1500).collect();
     let agent = if agent.trim().is_empty() { "main".to_string() } else { agent.to_string() };
     let channel = if channel.trim().is_empty() { CHANNEL.to_string() } else { channel.to_string() };
+    let lp = plugin_log_path();
+    let off = log_size(&lp);
     match run(do_send(cut, agent, channel)) {
         Ok(r) => {
             let status = s_or(r.get("status").unwrap_or(&Value::Null));
             let ok = matches!(status.as_str(), "sent" | "queued" | "suppressed");
-            if ok {
-                set_last_error("");
-            } else {
+            if !ok {
                 set_last_error(&format!(
                     "状态 {}",
                     status_text(r.get("status").unwrap_or(&Value::Null))
                 ));
+                return false;
             }
-            ok
+            // 入队 ≠ 送达：留一点时间让插件把失败写进日志，再确认一眼。
+            std::thread::sleep(Duration::from_millis(700));
+            if let Some(err) = plugin_failure_since(&lp, off) {
+                set_last_error(&format!("微信侧未送达：{err}"));
+                return false;
+            }
+            set_last_error("");
+            true
         }
         Err(e) => {
             set_last_error(&e);
